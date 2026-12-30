@@ -1,6 +1,6 @@
 ---
 name: queue-data
-description: Read the live state of claude-queue from its server - what the runner is doing, the queue and tasks, the bot's open PRs and their checks, reviews and auto-merge time, run logs and metrics. Use when a question is about what the queue did, is doing or will do ("why didn't this PR merge?", "what failed last night?", "what needs me?"), rather than about its code. Read-only.
+description: Read the live state of agent-queue from its server - what the runner is doing, the queue and tasks, the bot's open PRs and their checks, reviews and auto-merge time, run logs and metrics. Use when a question is about what the queue did, is doing or will do ("why didn't this PR merge?", "what failed last night?", "what needs me?"), rather than about its code. Read-only.
 ---
 
 # Queue data

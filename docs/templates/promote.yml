@@ -1,11 +1,11 @@
-# Promote: the `release-promote` item in claude-queue's STANDARDS.md.
+# Promote: the `release-promote` item in agent-queue's STANDARDS.md.
 #
 # Promotes what edge already built to `test` or `stable` with scripts/release.sh (copied from
-# claude-queue's docs/templates/release.sh): no rebuild, a vX.Y.Z (or vX.Y.Z-rc.N) GitHub release with generated
+# agent-queue's docs/templates/release.sh): no rebuild, a vX.Y.Z (or vX.Y.Z-rc.N) GitHub release with generated
 # notes, the channel's git tag moved, and each image retagged `:<channel>` and `:vX.Y.Z`.
 # Three ways to run it, all this same workflow:
 #   - the Actions tab: "Promote", then "Run workflow";
-#   - a claude-queue release issue (the runner runs `gh workflow run promote.yml -f channel=...`);
+#   - a agent-queue release issue (the runner runs `gh workflow run promote.yml -f channel=...`);
 #   - `gh workflow run promote.yml -f channel=stable` from a terminal.
 #
 # Copy to .github/workflows/promote.yml, then:
@@ -14,7 +14,7 @@
 #      (space separated, no tag) or leave it empty for a repo that ships no image;
 #   3. a repo that attaches build artifacts (a desktop app): build them in a step before the release and list the
 #      files in RELEASE_ASSETS.
-# It passes claude-queue's workflow checks: `contents: write` and `packages: write` are the only writes, it runs
+# It passes agent-queue's workflow checks: `contents: write` and `packages: write` are the only writes, it runs
 # only from `workflow_dispatch` on the default branch, the inputs reach the shell only through `env`, and the only
 # action is actions/checkout.
 name: Promote

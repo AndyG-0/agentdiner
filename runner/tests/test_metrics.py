@@ -122,7 +122,7 @@ class Prs(test_burn.Burn):
 
     def pr(self, number: int, state: str = "OPEN", ended: str | None = None) -> dict:
         url = f"https://github.com/o/app/pull/{number}"
-        about = {"number": number, "url": url, "state": state, "headRefName": f"claude/{number}-x"}
+        about = {"number": number, "url": url, "state": state, "headRefName": f"agent/{number}-x"}
         merged = ended if state == "MERGED" else None
         return {**about, "createdAt": "2026-01-01T00:00:00Z", "mergedAt": merged, "closedAt": ended}
 

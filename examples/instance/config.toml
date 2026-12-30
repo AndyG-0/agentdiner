@@ -36,7 +36,7 @@ max_open_proposals_per_repo = 10 # no new proposal for a repo while it has this 
 [claude]
 model = "opus"                   # passed to --model
 claude_code_version = "2.1.348"  # pinned in the container image; set it to the server's `claude --version`
-image = "localhost/claude-queue-agent:latest"
+image = "localhost/agent-queue-agent:latest"
 
 [claude.models]
 # The model for one kind of run, instead of the one above (manual, "Which model runs what"). A key is a maintenance item

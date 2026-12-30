@@ -19,6 +19,8 @@ from collections.abc import Callable, Iterator
 from pathlib import Path
 from typing import Any
 
+import names as N
+
 log = logging.getLogger("runner")
 
 STORES = ("github", "local")
@@ -26,10 +28,10 @@ ACTIVE_FILE = "task-store.json"  # in state/: the store in use. config.toml says
 DB_FILE = "tasks.db"  # in state/
 LOCAL_START = 10_001  # local task numbers start here, clear of every issue number (branches and state files use them)
 LOCAL_COMMENT_START = 10**15  # the same for comment ids: GitHub's stay far below
-MOVED_MARK = "<!-- claude-queue:moved -->"  # in the comment left on an issue that moved to this server
-COPIED_MARK = "<!-- claude-queue:copied -->"  # in a comment that carries local comments back to GitHub
-STATUS_MARK = "<!-- claude-queue:status -->"  # runner.py's ISSUE_STATUS_MARKER
-AGENT_STATUS_MARK = "<!-- agent-queue:status -->"  # agent-queue's, see BRANCH_PREFIXES in runner.py
+MOVED_MARK = N.mark("moved")  # in the comment left on an issue that moved to this server
+COPIED_MARK = N.mark("copied")  # in a comment that carries local comments back to GitHub
+STATUS_MARK = N.mark("status")  # runner.py's ISSUE_STATUS_MARKER
+STATUS_MARKS = (STATUS_MARK, *(N.mark("status", old) for old in N.OLD_NAMES))
 GITHUB_TEXT_MAX = 60_000  # GitHub refuses a body or comment over 65,536 characters
 ISSUE_URL = re.compile(r"/issues/(\d+)$")
 # Labels that approve or start something. They count only when the owner adds them, so a move never carries them over.
@@ -364,7 +366,7 @@ class LocalTasks:
                     db.executescript(SCHEMA)
                     db.execute("INSERT OR REPLACE INTO meta VALUES ('schema', ?)", (str(SCHEMA_VERSION),))
             if self._version(db) > SCHEMA_VERSION:
-                raise RuntimeError(f"{self.path} was written by a newer version of claude-queue")
+                raise RuntimeError(f"{self.path} was written by a newer version of agent-queue")
 
     @staticmethod
     def _version(db: sqlite3.Connection) -> int:
@@ -823,14 +825,14 @@ class LocalTasks:
         sql = """
             SELECT number FROM tasks t WHERE EXISTS (
                 SELECT 1 FROM comments c WHERE c.number = t.number AND c.id > t.seen_comment
-                AND lower(c.author) = lower(:bot) AND instr(c.body, :status) = 0 AND instr(c.body, :agent) = 0
+                AND lower(c.author) = lower(:bot) AND instr(c.body, :status) = 0 AND instr(c.body, :old_status) = 0
             ) OR EXISTS (
                 SELECT 1 FROM events e WHERE e.number = t.number AND e.id > t.seen_event
                 AND lower(e.actor) = lower(:bot)
                 AND (e.event = 'closed' OR e.event = 'labeled' AND e.label IN ('review', 'blocked'))
             )"""
         with self._db() as db:
-            marks = {"status": STATUS_MARK, "agent": AGENT_STATUS_MARK}
+            marks = dict(zip(("status", "old_status"), STATUS_MARKS, strict=True))
             return {r["number"] for r in db.execute(sql, {"bot": self.bot, **marks})}
 
     def mark_seen(self, number: int, comment: int, event: int) -> None:
@@ -993,7 +995,7 @@ class LocalTasks:
             ours = have_ours.fetchone() is not None
             for c in issue.get("comments") or []:
                 by_bot = ((c.get("author") or {}).get("login") or "").lower() == self.bot.lower()
-                text = (c.get("body") or "").replace("<!-- agent-queue:", "<!-- claude-queue:")
+                text = N.current(c.get("body"))
                 if by_bot and (MOVED_MARK in text or ours and COPIED_MARK in text):
                     continue  # written by a move: the originals are here
                 m = re.search(r"#issuecomment-(\d+)$", c.get("url") or "")
@@ -1114,7 +1116,7 @@ def transcript(comments: list[dict], head: str) -> str:
         f"**{c['author']['login']}**, {c['createdAt'][:16].replace('T', ' ')} UTC:\n\n"
         + re.sub(r"<!--.*?-->\n?", "", c["body"], flags=re.S).strip()
         for c in comments
-        if STATUS_MARK not in c["body"] and AGENT_STATUS_MARK not in c["body"]
+        if STATUS_MARK not in N.current(c["body"])
     ]
     return "\n\n---\n\n".join([head, *parts]) if parts else ""
 

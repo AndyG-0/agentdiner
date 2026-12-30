@@ -32,17 +32,21 @@ fi
 chmod 600 "$env_file"
 
 mkdir -p "$units"
-# The dashboard starts claude-actions and claude-chat when it needs them.
-for unit in claude-dashboard.service claude-actions.service claude-chat.service; do
+# The dashboard starts agent-actions and agent-chat when it needs them.
+for unit in agent-dashboard.service agent-actions.service agent-chat.service; do
   sed "s#/srv/claude-runner#$home#g" "$home/app/runner/systemd/$unit" > "$units/$unit"
 done
 systemctl --user daemon-reload
-systemctl --user enable claude-dashboard.service
-systemctl --user restart claude-dashboard.service
+# An install from before the rename: the old dashboard has the port. Its unit file stays, so that you can go back.
+if systemctl --user is-enabled --quiet claude-dashboard.service 2>/dev/null; then
+  systemctl --user disable --now claude-dashboard.service
+fi
+systemctl --user enable agent-dashboard.service
+systemctl --user restart agent-dashboard.service
 sleep 2
-systemctl --user is-active --quiet claude-dashboard.service || {
+systemctl --user is-active --quiet agent-dashboard.service || {
   echo "the dashboard didn't start:" >&2
-  journalctl --user -u claude-dashboard -n 20 --no-pager >&2 || true
+  journalctl --user -u agent-dashboard -n 20 --no-pager >&2 || true
   exit 1; }
 echo "Dashboard: http://$host:$port  (home network or VPN only)"
 echo "Password:  sed -n 's/^DASHBOARD_PASSWORD=//p' $env_file"

@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
-# Create or refresh the claude-queue label set. Safe to re-run.
-# Usage: scripts/create-labels.sh owner/claude-queue
+# Create or refresh the agent-queue label set. Safe to re-run.
+# Usage: scripts/create-labels.sh owner/my-queue
 set -euo pipefail
-repo="${1:?usage: $0 owner/claude-queue}"
+repo="${1:?usage: $0 owner/my-queue}"
 
 label() { gh label create "$1" --repo "$repo" --color "$2" --description "$3" --force; }
 

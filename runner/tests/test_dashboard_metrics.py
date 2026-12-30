@@ -131,7 +131,7 @@ class Reports(unittest.TestCase):
         return {
             "url": f"{branch}/{ago}",
             "number": number,
-            "headRefName": branch if "/" in branch else f"claude/{branch}",
+            "headRefName": branch if "/" in branch else f"agent/{branch}",
             "state": state,
         } | {
             "createdAt": M.stamp(opened),
@@ -148,11 +148,11 @@ class Reports(unittest.TestCase):
         self.store.add_proposals([self.proposal(5)], NOW)
         prs = [
             self.pr("5-a", took=1),
-            self.pr("agent/6-b", took=3),
+            self.pr("claude/6-b", took=3),
             self.pr("6-b", "CLOSED", ago=19),
-            self.pr("agent/maint-deps-20261219", "OPEN"),
+            self.pr("claude/maint-deps-20261219", "OPEN"),
             self.pr("memory-1"),
-            self.pr("agent/memory-2"),
+            self.pr("claude/memory-2"),
             self.pr("something"),
             self.pr("7-old", ago=24 * 20),
         ]

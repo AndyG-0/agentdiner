@@ -36,7 +36,7 @@ import mcp_servers as M
 if TYPE_CHECKING:
     import dashboard as D
 
-log = logging.getLogger("claude-dashboard")
+log = logging.getLogger("agent-dashboard")
 
 PREFIX = "/api/v1"
 SPEC_FILE = Path(__file__).resolve().with_name("openapi.json")

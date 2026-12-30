@@ -33,19 +33,19 @@ def plan(head, failed=(), pending=False, conflicting=False, feedback=(), st=None
 
 class PushRefTests(unittest.TestCase):
     def test_allows_claude_branches(self):
-        self.assertEqual(runner.validate_push_ref("claude/12-fix-thing", "main"), "refs/heads/claude/12-fix-thing")
-        self.assertEqual(runner.validate_push_ref("claude/maint-lint-fix-20261217-r2", "develop"),
-                         "refs/heads/claude/maint-lint-fix-20261217-r2")
+        self.assertEqual(runner.validate_push_ref("agent/12-fix-thing", "main"), "refs/heads/agent/12-fix-thing")
+        self.assertEqual(runner.validate_push_ref("agent/maint-lint-fix-20261217-r2", "develop"),
+                         "refs/heads/agent/maint-lint-fix-20261217-r2")
 
     def test_refuses_default_and_protected(self):
         for bad, default in [("main", "main"), ("develop", "develop"), ("master", "trunk"), ("HEAD", "main"),
-                             ("claude/x", "claude/x")]:
+                             ("agent/x", "agent/x")]:
             with self.assertRaises(runner.PushRefused, msg=bad):
                 runner.validate_push_ref(bad, default)
 
     def test_refuses_everything_not_claude(self):
-        for bad in ["feature/x", "refs/heads/main", "claude/../main", "main:refs/heads/main", "+claude/x",
-                    "claude/", "claude/X-Upper", "claude/x.lock", "Claude/x", "claudex/y", "", "dependabot/npm/x"]:
+        for bad in ["feature/x", "refs/heads/main", "claude/../main", "main:refs/heads/main", "+agent/x",
+                    "claude/", "claude/X-Upper", "agent/x.lock", "Claude/x", "claudex/y", "", "dependabot/npm/x"]:
             with self.assertRaises(runner.PushRefused, msg=bad):
                 runner.validate_push_ref(bad, "main")
 
@@ -293,9 +293,9 @@ class GuardrailNoteTests(unittest.TestCase):
 
 class ClosingRefTests(unittest.TestCase):
     def test_queue_issue_ref_rewritten(self):
-        out = runner.neutralize_closing_refs("Closes #1.\nfixes: #1", 1, "octo-owner/claude-queue")
+        out = runner.neutralize_closing_refs("Closes #1.\nfixes: #1", 1, "octo-owner/agent-queue")
         self.assertNotIn("Closes #1", out)
-        self.assertEqual(out.count("Queue issue: octo-owner/claude-queue#1"), 2)
+        self.assertEqual(out.count("Queue issue: octo-owner/agent-queue#1"), 2)
 
     def test_other_refs_kept(self):
         text = "Fixes #42 (a real issue in the target repo). See #1."
@@ -406,38 +406,50 @@ class FollowupTests(unittest.TestCase):
         self.assertNotIn("secret hole", text + hint)  # the PR can be public
 
     def test_pr_origin(self):
-        self.assertEqual(runner.pr_origin("claude/12-fix-login"), ("issue", 12))
-        self.assertEqual(runner.pr_origin("claude/maint-lint-fix-20261217"), ("maint", "lint-fix"))
-        self.assertEqual(runner.pr_origin("claude/maint-deps-audit-20261217-r2"), ("maint", "deps-audit"))
+        self.assertEqual(runner.pr_origin("agent/12-fix-login"), ("issue", 12))
+        self.assertEqual(runner.pr_origin("agent/maint-lint-fix-20261217"), ("maint", "lint-fix"))
+        self.assertEqual(runner.pr_origin("agent/maint-deps-audit-20261217-r2"), ("maint", "deps-audit"))
         self.assertEqual(runner.pr_origin("dependabot/npm/x"), (None, None))
 
-    def test_agent_queue_names_count_as_the_bots(self):
-        """What agent-queue leaves on GitHub is still the bot's after a switch back to this code."""
-        self.assertEqual(runner.pr_origin("agent/12-fix-login"), ("issue", 12))
-        self.assertEqual(runner.pr_origin("agent/maint-deps-audit-20270101-r2"), ("maint", "deps-audit"))
-        self.assertTrue(runner.STD_BRANCH.match("agent/maint-standards-uplift-20270101"))
-        self.assertEqual(runner.auto_merge_category("agent/memory-20270101-1", None, "bot"), "memory")
-        self.assertEqual(runner.validate_push_ref("agent/12-x", "main"), "refs/heads/agent/12-x")
-        for bad in ("agents/12-x", "agent/", "agent/../main", "x/agent/12"):
+    def test_old_names_count_as_the_bots(self):
+        """What the bot left on GitHub as claude-queue is still its own."""
+        self.assertEqual(runner.pr_origin("claude/12-fix-login"), ("issue", 12))
+        self.assertEqual(runner.pr_origin("claude/maint-deps-audit-20261217-r2"), ("maint", "deps-audit"))
+        self.assertTrue(runner.STD_BRANCH.match("claude/maint-standards-uplift-20261217"))
+        self.assertEqual(runner.auto_merge_category("claude/memory-20261217-1", None, "bot"), "memory")
+        self.assertEqual(runner.validate_push_ref("claude/12-x", "main"), "refs/heads/claude/12-x")
+        for bad in ("agents/12-x", "agent/", "agent/../main", "x/agent/12", "claude/", "claude/../main", "claudes/12-x"):
             with self.assertRaises(runner.PushRefused, msg=bad):
                 runner.validate_push_ref(bad, "main")
         bot = {"login": "bot"}
-        comment = {"author": bot, "body": "<!-- agent-queue:confidence -->\nx", "url": "https://x/1#issuecomment-5"}
+        comment = {"author": bot, "body": "<!-- claude-queue:confidence -->\nx", "url": "https://x/1#issuecomment-5"}
         self.assertEqual(runner.existing_comment_id({"comments": [comment]}, "bot", runner.CONFIDENCE_MARKER), 5)
-        self.assertTrue(runner.is_uplift({"author": bot, "body": "<!-- agent-queue:standard o/r::ci -->"}, "bot"))
-        text = runner.own_names("<!-- agent-queue -->\nProposed by agent-queue from x. See agent-queue.")
-        self.assertEqual(text, f"{runner.MARKER}{runner.PROPOSED_BY}from x. See agent-queue.")
+        self.assertTrue(runner.is_uplift({"author": bot, "body": "<!-- claude-queue:standard o/r::ci -->"}, "bot"))
+        text = runner.own_names("<!-- claude-queue -->\nProposed by claude-queue from x. See claude-queue.")
+        self.assertEqual(text, f"{runner.MARKER}{runner.PROPOSED_BY}from x. See claude-queue.")
+        self.assertEqual(runner.own_names("<!-- claude-queued -->"), "<!-- claude-queued -->")
         self.assertEqual(runner.own_names(None), "")
+        # the old label says the same, so the PR doesn't get a second one
+        self.assertEqual(runner.pr_label_changes(["claude-queue", "cq:issue"], "claude/12-x", None), ([], []))
 
-    def test_agent_queue_statuses_count_as_our_own(self):
+    def test_new_names_are_the_ones_written(self):
+        """The last claude-queue release reads exactly these, so a server can go back to it."""
+        self.assertEqual(runner.MARKER, "<!-- agent-queue -->")
+        self.assertEqual(runner.CONFIDENCE_MARKER, "<!-- agent-queue:confidence -->")
+        self.assertEqual(runner.PROPOSED_BY, "\nProposed by agent-queue ")
+        self.assertEqual(runner.PREVIEW_E2E_CONTEXT, "agent-queue/preview-e2e")
+        self.assertEqual(runner.MEMORY_BRANCH_PREFIX, "agent/memory-")
+        self.assertEqual(runner.Runner.EDGE_MARKER.format("o/r"), "<!-- agent-queue:edge o/r -->")
+
+    def test_old_statuses_count_as_our_own(self):
         def status(name, state, at=""):
             return {"context": f"{name}/preview-e2e", "state": state, "startedAt": at}
         ci = {"name": "test", "status": "COMPLETED", "conclusion": "SUCCESS"}
-        got = runner.own_statuses([status("agent-queue", "ERROR"), ci])
+        got = runner.own_statuses([status("claude-queue", "ERROR"), ci])
         self.assertEqual([c.get("context") for c in got], [runner.PREVIEW_E2E_CONTEXT, None])
         self.assertEqual(runner.ci_summary(got), ("✅", "1 passed"))
-        # one that agent-queue left pending doesn't hold up a PR whose e2e has passed here since, in either order
-        old, new = status("agent-queue", "PENDING", "2027-01-01T00:00:00Z"), status("claude-queue", "SUCCESS", "2027-01-02T00:00:00Z")
+        # one left pending under the old name doesn't hold up a PR whose e2e has passed since, in either order
+        old, new = status("claude-queue", "PENDING", "2027-01-01T00:00:00Z"), status("agent-queue", "SUCCESS", "2027-01-02T00:00:00Z")
         for both in ([old, new], [new, old]):
             self.assertEqual(runner.own_statuses(both), [new])
         self.assertEqual(runner.own_statuses(None), [])
@@ -763,7 +775,7 @@ class WorkflowsAllowedTests(unittest.TestCase):
 class WorkflowHoldTests(WorkflowRepoCase):
     def hold(self, base="https://x/blob/data"):
         r, self.comments, self.writes, self.saved, self.stored = self.r, [], [], {}, {}
-        r.owner, r.queue_repo, r.readonly = "octo-owner", "octo-owner/claude-queue", False
+        r.owner, r.queue_repo, r.readonly = "octo-owner", "octo-owner/agent-queue", False
         r.read_json = lambda name, default: default
         r.write_json = lambda name, data: self.saved.update(data)
         r.comment = lambda n, body: self.comments.append(body)
@@ -771,7 +783,7 @@ class WorkflowHoldTests(WorkflowRepoCase):
         r.set_state = lambda issue, state: None
         r.data_commit = lambda files, msg: self.stored.update(files) or base
         task = runner.Task("code", "i8-x", "o/app", issue={"number": 8, "labels": [], "title": "t"})
-        return r.hold_for_workflow_review(task, self.repo, self.repo, "work", "claude/8-x", "main", "t", "b",
+        return r.hold_for_workflow_review(task, self.repo, self.repo, "work", "agent/8-x", "main", "t", "b",
                                           [".github/workflows/ci.yml"], "s")[0]
 
     def test_hold_lists_old_problems_and_drops_a_stale_approval(self):
@@ -788,7 +800,7 @@ class WorkflowHoldTests(WorkflowRepoCase):
         self.assertLess(self.comments[0].index("Check these before approving"), self.comments[0].index("Workflow diff"))
 
     def test_a_version_bump_adds_no_warning(self):
-        # claude-queue#117: an existing write permission and a job named `secrets:` blocked a Python version bump
+        # An existing write permission and a job named `secrets:` blocked a Python version bump
         old = OLD_WORKFLOW.replace("contents: read, id-token: write", "contents: read, security-events: write") \
             + "  secrets:\n    runs-on: ubuntu-latest\n    steps:\n      - run: gitleaks\n"
         self.git("switch", "-q", "main")
@@ -828,8 +840,8 @@ class WorkflowPushTests(unittest.TestCase):
         git("update-ref", "refs/pending/i8", self.sha)
 
         r = runner.Runner.__new__(runner.Runner)
-        r.owner, r.queue_repo, r.readonly = "octo-owner", "octo-owner/claude-queue", False
-        self.held = {"repo": "octo-owner/games", "sha": self.sha, "branch": "claude/8-ci", "title": "t",
+        r.owner, r.queue_repo, r.readonly = "octo-owner", "octo-owner/agent-queue", False
+        self.held = {"repo": "octo-owner/games", "sha": self.sha, "branch": "agent/8-ci", "title": "t",
                      "pr_body": "b", "summary": "s", "files": [".github/workflows/ci.yml"],
                      "held_at": "2026-12-17T03:00:00+00:00"}
         r.read_json = lambda name, default: {"8": self.held}
@@ -855,7 +867,7 @@ class WorkflowPushTests(unittest.TestCase):
 
     def test_pushes_approved_commit_with_workflow_token(self):
         self.assertEqual(self.go(), ("review (workflow token)", "https://example.invalid/pr/1"))
-        self.assertEqual(self.pushed, [(self.sha, "claude/8-ci", True)])
+        self.assertEqual(self.pushed, [(self.sha, "agent/8-ci", True)])
 
     def test_refuses_when_held_ref_moved(self):
         import subprocess
@@ -894,7 +906,7 @@ class WorkflowPushTests(unittest.TestCase):
         r.set_state = lambda issue, state: did.append(("state", state))
         r.drop_held = lambda n, repo: did.append(("drop", n))
         self.assertEqual(self.go(), ("review (workflow token)", url))
-        self.assertEqual(self.pushed, [(self.sha, "claude/8-ci", True)])
+        self.assertEqual(self.pushed, [(self.sha, "agent/8-ci", True)])
         self.assertEqual(did, [("gate", url, self.sha), ("pr", 7, "I pushed 1 commit(s)"), ("state", "review"), ("drop", 8)])
         self.pushed.clear()
         now["headRefOid"] = "new"
@@ -1002,9 +1014,9 @@ class ProposeLessonsTests(unittest.TestCase):
         import base64
         r = runner.Runner.__new__(runner.Runner)
         r.args = argparse.Namespace()
-        r.readonly, r.owner, r.bot, r.queue_repo = False, "octo-owner", "octo-bot", "octo-owner/claude-queue"
+        r.readonly, r.owner, r.bot, r.queue_repo = False, "octo-owner", "octo-bot", "octo-owner/agent-queue"
         r.repos = {"octo-owner/webapp": {}}
-        r._default_branch_cache = {"octo-owner/claude-queue": "main"}
+        r._default_branch_cache = {"octo-owner/agent-queue": "main"}
         r.cfg, r.new_repos = {"review": {"enabled": True}, "automerge": {"levels": {"memory": "low"}}}, {}
         r.writes, r.saved = [], {}
         r.read_json = lambda name, default: r.saved.get(name, default)
@@ -1013,14 +1025,14 @@ class ProposeLessonsTests(unittest.TestCase):
         def gh_json(*args, check_ok=False):
             if args[:2] == ("pr", "list"):
                 return open_prs
-            path = args[1].split("?")[0].removeprefix("repos/octo-owner/claude-queue/contents/")
+            path = args[1].split("?")[0].removeprefix("repos/octo-owner/agent-queue/contents/")
             if path in files:
                 return {"content": base64.b64encode(files[path].encode()).decode(), "sha": "s-" + path}
             return None
         r.gh_json = gh_json
         r.gh = lambda *a, **k: "basesha\n"
         r.gh_write = lambda desc, *a, input=None, **k: r.writes.append((desc, a, input)) or (
-            "https://github.com/octo-owner/claude-queue/pull/99" if a[:2] == ("pr", "create") else
+            "https://github.com/octo-owner/agent-queue/pull/99" if a[:2] == ("pr", "create") else
             json.dumps({"commit": {"sha": f"c{len(r.writes)}"}}) if "PUT" in a else "")
         r.request_review = lambda repo, url: r.writes.append(("review", (url,), None))
         r.pr_comment = lambda repo, n, body: r.writes.append(("pr comment", (n,), body))
@@ -1034,7 +1046,7 @@ class ProposeLessonsTests(unittest.TestCase):
         r.propose_lessons(self.task(), [{"text": "general lesson, ping @someone"},
                                         {"text": "webapp needs TZ=UTC", "repo": "octo-owner/webapp"}])
         descs = [w[0] for w in r.writes]
-        self.assertTrue(descs[0].startswith("create branch octo-owner/claude-queue:claude/memory-"))
+        self.assertTrue(descs[0].startswith("create branch octo-owner/agent-queue:agent/memory-"))
         self.assertEqual(sum(d.startswith("propose memory") for d in descs), 2)
         self.assertTrue(any(d.startswith("open memory PR") for d in descs))
         self.assertIn("review", descs)
@@ -1047,28 +1059,28 @@ class ProposeLessonsTests(unittest.TestCase):
         self.assertFalse(any(a.startswith("sha=") for a in new_file))  # created, not updated
 
     def test_appends_to_open_pr(self):
-        r = self.make([{"number": 7, "url": "u", "headRefName": "claude/memory-20261201-000000"}], {})
+        r = self.make([{"number": 7, "url": "u", "headRefName": "agent/memory-20261201-000000"}], {})
         r.propose_lessons(self.task(), ["a lesson worth keeping"])
         descs = [w[0] for w in r.writes]
         self.assertFalse(any(d.startswith(("create branch", "open memory PR")) for d in descs))
-        self.assertIn("propose memory memory/LESSONS.md on claude/memory-20261201-000000", descs)
+        self.assertIn("propose memory memory/LESSONS.md on agent/memory-20261201-000000", descs)
         self.assertIn("pr comment", descs)
 
     def test_records_the_gate_for_the_last_commit(self):
         lessons = ["a lesson worth keeping", {"text": "webapp needs TZ=UTC", "repo": "octo-owner/webapp"}]
         r = self.make([], {})
-        r.repos["octo-owner/claude-queue"] = {"auto_merge": "low"}
+        r.repos["octo-owner/agent-queue"] = {"auto_merge": "low"}
         r.propose_lessons(self.task(), lessons)
-        gate = r.saved["gates.json"]["octo-owner/claude-queue#99"]
+        gate = r.saved["gates.json"]["octo-owner/agent-queue#99"]
         self.assertEqual((gate["sha"], gate["kind"]), ("c3", "memory"))  # branch, commit, commit
         body = next(w[2] for w in r.writes if w[0].startswith("open memory PR"))
         self.assertIn("merges by itself", body)
         self.assertIn("for 4 h", body)
-        pr = {"number": 7, "url": "https://github.com/octo-owner/claude-queue/pull/7",
-              "headRefName": "claude/memory-20261201-000000"}
+        pr = {"number": 7, "url": "https://github.com/octo-owner/agent-queue/pull/7",
+              "headRefName": "agent/memory-20261201-000000"}
         r = self.make([pr], {})
         r.propose_lessons(self.task(), lessons)
-        self.assertEqual(r.saved["gates.json"]["octo-owner/claude-queue#7"]["sha"], "c2")
+        self.assertEqual(r.saved["gates.json"]["octo-owner/agent-queue#7"]["sha"], "c2")
         r = self.make([pr], {})
         write = r.gh_write
         r.gh_write = lambda desc, *a, **k: write(desc, *a, **k) and "not json"
@@ -1077,7 +1089,7 @@ class ProposeLessonsTests(unittest.TestCase):
 
     def test_pr_says_so_when_it_waits_for_the_owner(self):
         r = self.make([], {})
-        r.repos["octo-owner/claude-queue"] = {"auto_merge": "off"}
+        r.repos["octo-owner/agent-queue"] = {"auto_merge": "off"}
         r.propose_lessons(self.task(), ["a lesson worth keeping"])
         self.assertIn("doesn't merge this by itself", next(w[2] for w in r.writes if w[0].startswith("open memory PR")))
 
@@ -1095,7 +1107,7 @@ class ProposeLessonsTests(unittest.TestCase):
         """A runner whose memory PR already holds an almost-full webapp file; agent(workdir) plays the agent run."""
         import shutil
         import tempfile
-        branch = "claude/memory-20261201-000000"
+        branch = "agent/memory-20261201-000000"
         r = self.make([{"number": 7, "url": "u", "headRefName": branch}], {"memory/repos/octo-owner__webapp.md": self.BIG})
         tmp = Path(tempfile.mkdtemp())
         self.addCleanup(shutil.rmtree, tmp, True)
@@ -1593,7 +1605,7 @@ class ReviewGateTests(unittest.TestCase):
         self.assertNotIn("not shown", private)
 
     def test_ci_summary_leaves_out_our_own_statuses(self):
-        e2e = {"context": "claude-queue/preview-e2e", "state": "FAILURE"}
+        e2e = {"context": "agent-queue/preview-e2e", "state": "FAILURE"}
         ok = {"name": "test", "status": "COMPLETED", "conclusion": "SUCCESS"}
         self.assertEqual(runner.ci_summary([e2e, ok]), ("✅", "1 passed"))
         self.assertEqual(runner.ci_summary([e2e]), ("➖", "no checks"))
@@ -1745,7 +1757,7 @@ class ReviewGateTests(unittest.TestCase):
             self.writes.append((desc, args, input))
             return json.dumps({"id": 99})
         r.gh_write = gh_write
-        self.pr = {"number": 4, "headRefOid": "h1", "headRefName": "claude/12-fix", "isDraft": False,
+        self.pr = {"number": 4, "headRefOid": "h1", "headRefName": "agent/12-fix", "isDraft": False,
                    "mergeable": "MERGEABLE", "statusCheckRollup": [], "comments": []}
         r.scan_prs = lambda repo: [self.pr]
         r.now = lambda: dt.datetime(2026, 12, 22, 16, 0, tzinfo=UTC)
@@ -1782,7 +1794,7 @@ class ReviewGateTests(unittest.TestCase):
             self.assertIn("To go on, comment on this PR", todo["help"])
             body = next(w for w in self.writes if w[0].startswith("Confidence"))[2]
             self.assertIn("👉 " + todo["help"], body)
-            self.assertIn("labels octo-owner/app#4: +blocked", " ".join(w[0] for w in self.writes))
+            self.assertRegex(" ".join(w[0] for w in self.writes), r"labels octo-owner/app#4: \+\S*blocked")
         with failing(failed, isDraft=True):  # left alone
             rows, todo = self.synced()
             self.assertEqual((rows["Automatic fixes"], todo["work"]), ("0 of 10 used on this PR (CI `tests` 0 of 2)", ""))
@@ -1872,7 +1884,7 @@ class ReviewGateTests(unittest.TestCase):
         self.assertEqual([w[0] for w in self.writes], ["Confidence comment on octo-owner/app#4"])
         self.assertIn("Independent review | queued", self.writes[0][2])
         self.assertEqual(self.state["confidence.json"]["octo-owner/app#4"]["comment_id"], 99)
-        self.pr["labels"] = [{"name": n} for n in ("claude-queue", "cq:issue", "cq:testing", "risk:med")]  # as now labelled
+        self.pr["labels"] = [{"name": n} for n in ("agent-queue", "cq:issue", "cq:testing", "risk:med")]  # as now labelled
         r.sync_confidence()
         self.assertEqual(len(self.writes), 1)  # nothing changed: no API call
         self.state["followups.json"] = {"octo-owner/app#4": {"review": {"sha": "h1", "verdict": "clean"}}}
@@ -1927,7 +1939,7 @@ class ReviewGateTests(unittest.TestCase):
         r = self.make_runner()
         self.pr["comments"] = [{"author": {"login": "octo-bot"}, "body": runner.CONFIDENCE_MARKER,
                                 "url": "https://github.com/octo-owner/app/pull/4#issuecomment-55"}]
-        self.pr["labels"] = [{"name": n} for n in ("claude-queue", "cq:issue", "cq:testing", "risk:med")]
+        self.pr["labels"] = [{"name": n} for n in ("agent-queue", "cq:issue", "cq:testing", "risk:med")]
         r.sync_confidence()
         self.assertEqual(self.writes[0][0], "update Confidence on octo-owner/app#4")
         self.assertIn("issues/comments/55", " ".join(self.writes[0][1]))
@@ -1946,15 +1958,15 @@ class ReviewRunTests(unittest.TestCase):
         subprocess.run(["git", "init", "-q", "-b", "main", src], check=True)
         (src / "app.py").write_text("x = 1\n")
         g("add", "."), g("commit", "-qm", "base")
-        g("switch", "-qc", "claude/3-docs")
+        g("switch", "-qc", "agent/3-docs")
         (src / "README.md").write_text("docs\n")
         g("add", "."), g("commit", "-qm", "docs")
         self.docs_head = g("rev-parse", "HEAD")
-        g("switch", "-qc", "claude/4-code", "main")
+        g("switch", "-qc", "agent/4-code", "main")
         (src / "app.py").write_text("x = 2\n")
         g("add", "."), g("commit", "-qm", "code")
         self.code_head = g("rev-parse", "HEAD")
-        g("switch", "-qc", "claude/memory-1", "main")
+        g("switch", "-qc", "agent/memory-1", "main")
         (src / "memory").mkdir()
         (src / "memory" / "LESSONS.md").write_text("- a lesson\n")
         g("add", "."), g("commit", "-qm", "lesson")
@@ -1998,26 +2010,26 @@ class ReviewRunTests(unittest.TestCase):
                            origin={"number": 9, "title": "do it", "body": "please", "state": "OPEN"})
 
     def test_docs_only_is_skipped_without_an_agent_run(self):
-        self.assertEqual(self.r._review(self.task("claude/3-docs", self.docs_head), self.tmp)[0], "no-op")
+        self.assertEqual(self.r._review(self.task("agent/3-docs", self.docs_head), self.tmp)[0], "no-op")
         self.assertEqual(self.prompts, [])
         self.assertEqual(self.state["followups.json"]["o/app#4"]["review"]["verdict"], "skipped")
 
     def test_memory_is_always_reviewed_with_its_own_prompt(self):
-        task = self.task("claude/memory-1", self.memory_head)
+        task = self.task("agent/memory-1", self.memory_head)
         self.assertEqual(self.r._review(task, self.tmp)[0], "no-op")  # another repo's memory/ is just docs
         self.assertEqual(self.prompts, [])
         self.r.queue_repo = "o/app"
         self.assertEqual(self.r._review(task, self.tmp)[0], "reviewed (clean)")
         self.assertIn("independent review of memory pull request", self.prompts[0][0])
-        self.r._review(self.task("claude/4-code", self.code_head), self.tmp)
+        self.r._review(self.task("agent/4-code", self.code_head), self.tmp)
         self.assertNotIn("independent review of memory pull request", self.prompts[1][0])
 
     def test_moved_branch_is_left_for_later(self):
-        self.assertEqual(self.r._review(self.task("claude/4-code", "0" * 40), self.tmp)[0], "no-op")
+        self.assertEqual(self.r._review(self.task("agent/4-code", "0" * 40), self.tmp)[0], "no-op")
         self.assertNotIn("followups.json", self.state)
 
     def test_clean_review_posts_nothing(self):
-        out = self.r._review(self.task("claude/4-code", self.code_head), self.tmp)
+        out = self.r._review(self.task("agent/4-code", self.code_head), self.tmp)
         self.assertEqual(out[0], "reviewed (clean)")
         prompt, turns, workdir = self.prompts[0]
         self.assertEqual(turns, 40)
@@ -2031,7 +2043,7 @@ class ReviewRunTests(unittest.TestCase):
         r.run_agent = lambda *a, **k: ("done", None, {
             "status": "done", "summary": "s", "findings": [], "risk": "MEDIUM", "risk_reason": "ping @someone",
             "brief": {"what": ["Bumps x to 2"], "look_at": [{"path": "app.py", "line": 1, "why": "new default"}]}})
-        r._review(self.task("claude/4-code", self.code_head), self.tmp)
+        r._review(self.task("agent/4-code", self.code_head), self.tmp)
         rv = self.state["followups.json"]["o/app#4"]["review"]
         self.assertEqual((rv["risk"], rv["risk_sha"]), ("medium", self.code_head))
         self.assertNotIn("@someone", rv["risk_reason"])
@@ -2039,14 +2051,14 @@ class ReviewRunTests(unittest.TestCase):
         self.assertEqual(rv["brief"]["sha"], self.code_head)
         r.run_agent = lambda *a, **k: ("done", None, {"status": "done", "summary": "s", "findings": [],
                                                       "risk": "whatever"})
-        r._review(self.task("claude/4-code", self.code_head), self.tmp)
+        r._review(self.task("agent/4-code", self.code_head), self.tmp)
         self.assertIsNone(self.state["followups.json"]["o/app#4"]["review"]["risk"])
 
     def test_high_finding_on_public_repo_then_draft(self):
         self.private = False
         self.findings = [{"severity": "high", "title": "token logged", "body": "details", "security": True},
                          {"severity": "low", "title": "rename"}]
-        out = self.r._review(self.task("claude/4-code", self.code_head), self.tmp)
+        out = self.r._review(self.task("agent/4-code", self.code_head), self.tmp)
         self.assertEqual(out[0], "reviewed (high)")
         st = self.state["followups.json"]["o/app#4"]["review"]
         self.assertEqual(st["fix_sha"], self.code_head)
@@ -2060,7 +2072,7 @@ class ReviewRunTests(unittest.TestCase):
         for draft in (False, True):  # two fix runs change nothing, and the reviewer still flags it
             self.answered([{"id": "F1", "action": "refused", "reason": "the log is private"}])
             self.writes.clear()
-            self.r._review(self.task("claude/4-code", self.code_head), self.tmp)
+            self.r._review(self.task("agent/4-code", self.code_head), self.tmp)
             self.assertEqual(any(w[0] == "draft o/app#4" for w in self.writes), draft)
         self.assertTrue(any("needs your call" in (w[2] or "") for w in self.writes if w[0] == "pr comment"))
         st = self.state["followups.json"]["o/app#4"]
@@ -2069,7 +2081,7 @@ class ReviewRunTests(unittest.TestCase):
 
     def answered(self, replies):
         """What a follow-up that only refuses findings leaves behind."""
-        task = self.task("claude/4-code", self.code_head)
+        task = self.task("agent/4-code", self.code_head)
         states = self.state["followups.json"]
         states["o/app#4"] = runner.followup_mark(states["o/app#4"], ["review"], self.code_head, [], False, False, [],
                                                  self.r.fix_limits()[0], self.r.fix_severities())
@@ -2077,7 +2089,7 @@ class ReviewRunTests(unittest.TestCase):
 
     def test_a_refused_finding_is_reviewed_again_until_clean(self):
         self.findings = [{"severity": "low", "title": "rename x"}, {"severity": "medium", "title": "no test"}]
-        self.r._review(self.task("claude/4-code", self.code_head), self.tmp)
+        self.r._review(self.task("agent/4-code", self.code_head), self.tmp)
         self.assertIn("this is the first review", self.prompts[0][0])
         said = self.answered([{"id": "F1", "action": "refused", "reason": "covered by test_app.py"}])
         self.assertIn("**F1** no test: refused. covered by test_app.py", said)
@@ -2086,7 +2098,7 @@ class ReviewRunTests(unittest.TestCase):
             "status": "done", "summary": "s", "findings": [],
             "settled": [{"id": "F1", "reason": "it is"}, {"id": "F2", "reason": "fine as it is"}]})
         self.writes.clear()
-        self.assertEqual(self.r._review(self.task("claude/4-code", self.code_head), self.tmp)[0], "reviewed (clean)")
+        self.assertEqual(self.r._review(self.task("agent/4-code", self.code_head), self.tmp)[0], "reviewed (clean)")
         self.assertIn("Nothing was committed since", self.prompts[1])
         self.assertIn("Answer: refused. covered by test_app.py", self.prompts[1])
         self.assertIn("Answer: unanswered", self.prompts[1])
@@ -2094,12 +2106,12 @@ class ReviewRunTests(unittest.TestCase):
         self.assertFalse({"fix_sha", "recheck_sha", "replies"} & set(st["review"]))
         self.assertIn("- no test: it is", self.writes[0][2])
         # the next commit's review still knows what was settled
-        self.r._review(self.task("claude/4-code", self.code_head), self.tmp)
+        self.r._review(self.task("agent/4-code", self.code_head), self.tmp)
         self.assertIn("rename x: fine as it is", self.prompts[2])
 
     def test_a_clean_review_gives_no_fixes_back(self):
         self.state["followups.json"] = {"o/app#4": {"fixes_used": 3, "tries": {"conflict": 1}}}
-        self.r._review(self.task("claude/4-code", self.code_head), self.tmp)
+        self.r._review(self.task("agent/4-code", self.code_head), self.tmp)
         st = self.state["followups.json"]["o/app#4"]
         self.assertEqual((st["fixes_used"], st["tries"]), (3, {"conflict": 1}))
 
@@ -2111,7 +2123,7 @@ class ReviewRunTests(unittest.TestCase):
             reviews += 1
             self.assertLess(reviews, 15)
             self.findings = findings(reviews)
-            self.r._review(self.task("claude/4-code", self.code_head), self.tmp)
+            self.r._review(self.task("agent/4-code", self.code_head), self.tmp)
             st = self.state["followups.json"]["o/app#4"]
             if plan(self.code_head, st=st, max_total=self.r.fix_limits()[1])[0] != ["review"]:
                 return fixes, reviews
@@ -2137,10 +2149,10 @@ class ReviewRunTests(unittest.TestCase):
     def test_only_the_configured_severities_are_fixed(self):
         self.r.cfg["review"]["fix_severities"] = ["high", "medium"]
         self.findings = [{"severity": "low", "title": "rename"}]
-        self.r._review(self.task("claude/4-code", self.code_head), self.tmp)
+        self.r._review(self.task("agent/4-code", self.code_head), self.tmp)
         self.assertNotIn("fix_sha", self.state["followups.json"]["o/app#4"]["review"])
         self.findings.append({"severity": "medium", "title": "no test"})
-        self.r._review(self.task("claude/4-code", self.code_head), self.tmp)
+        self.r._review(self.task("agent/4-code", self.code_head), self.tmp)
         self.assertIn("fix_sha", self.state["followups.json"]["o/app#4"]["review"])
         self.assertEqual([f["title"] for f in self.r.review_findings("o/app#4")], ["no test"])
         self.assertNotIn("rename", self.answered([{"id": "F1", "action": "fixed", "reason": "tested"}]))
@@ -2153,21 +2165,21 @@ class ReviewRunTests(unittest.TestCase):
     def test_no_fix_run_when_follow_ups_are_off(self):
         self.r.cfg["followup"] = {"enabled": False}
         self.findings = [{"severity": "medium", "title": "m"}]
-        self.r._review(self.task("claude/4-code", self.code_head), self.tmp)
+        self.r._review(self.task("agent/4-code", self.code_head), self.tmp)
         self.assertNotIn("fix_sha", self.state["followups.json"]["o/app#4"]["review"])
 
     def test_a_failed_review_passes_the_answers_on(self):
         self.findings = [{"severity": "low", "title": "rename x"}]
-        self.r._review(self.task("claude/4-code", self.code_head), self.tmp)
+        self.r._review(self.task("agent/4-code", self.code_head), self.tmp)
         self.answered([{"id": "F1", "action": "fixed", "reason": "renamed"}])
         good = self.r.run_agent
         self.r.run_agent = lambda *a, **k: ("timeout", None, {})
         for _ in range(2):
-            self.assertEqual(self.r._review(self.task("claude/4-code", self.code_head), self.tmp)[0], "review-error")
+            self.assertEqual(self.r._review(self.task("agent/4-code", self.code_head), self.tmp)[0], "review-error")
         rv = self.state["followups.json"]["o/app#4"]["review"]
         self.assertEqual((rv["verdict"], rv["findings"], rv.get("recheck_sha")), ("error", [], None))
         self.r.run_agent = good
-        self.r._review(self.task("claude/4-code", self.code_head), self.tmp)
+        self.r._review(self.task("agent/4-code", self.code_head), self.tmp)
         self.assertIn("Answer: fixed. renamed", self.prompts[-1][0])
 
 
@@ -2355,7 +2367,7 @@ class SecurityScanRunTests(unittest.TestCase):
         subprocess.run(["git", "init", "-q", "-b", "main", src], check=True)
         (src / "a.py").write_text("x = 1\n")
         g("add", "."), g("commit", "-qm", "base")
-        g("switch", "-qc", "claude/1-x")
+        g("switch", "-qc", "agent/1-x")
         (src / "a.py").write_text("x = 1\nimport subprocess\nsubprocess.call(c, shell=True)\n")
         g("add", "."), g("commit", "-qm", "change")
         self.head = g("rev-parse", "HEAD")
@@ -2643,7 +2655,7 @@ class StandardsRunnerTests(unittest.TestCase):
                        check=True)
         subprocess.run(["git", "clone", "-q", "--mirror", src, self.mirror_path], check=True)
         r = runner.Runner.__new__(runner.Runner)
-        r.owner, r.bot, r.readonly, r.queue_repo = "octo-owner", "octo-bot", False, "octo-owner/claude-queue"
+        r.owner, r.bot, r.readonly, r.queue_repo = "octo-owner", "octo-bot", False, "octo-owner/agent-queue"
         r.cfg = {"standards": {"enabled": True}, "limits": {"max_open_bot_prs_per_repo": 2}}
         r.repos = {"o/app": {"test_cmd": "pytest"}, "o/skip": {"standards": False}}
         r.standards = StandardsTests.ITEMS
@@ -2669,7 +2681,7 @@ class StandardsRunnerTests(unittest.TestCase):
             return {}
         r.gh_json = gh_json
         r.gh_write = lambda desc, *a, input=None, check=True: (
-            self.calls.append(("write", desc, a, input)) or "https://github.com/octo-owner/claude-queue/issues/77")
+            self.calls.append(("write", desc, a, input)) or "https://github.com/octo-owner/agent-queue/issues/77")
         self.published = []
         r.data_commit = lambda files, msg, append=False: self.published.append(files) or "url"
         self.closed, self.issues = [], []
@@ -2698,11 +2710,11 @@ class StandardsRunnerTests(unittest.TestCase):
         self.assertNotIn("o/skip", self.state["standards.json"]["audit"])
         self.assertEqual(self.calls[n:], [("api", "repos/o/app")])  # checked again before the run
         self.assertIsNone(self.r.pick_maintenance(now))  # never from the weekly rotation
-        self.prs = [{"headRefName": "claude/maint-standards-uplift-20261219", "number": 1, "title": "t"}]
+        self.prs = [{"headRefName": "agent/maint-standards-uplift-20261219", "number": 1, "title": "t"}]
         self.assertIsNone(self.r.pick_uplift(now))  # its PR is open: wait for the merge
-        self.assertIsNone(runner.STD_BRANCH.match("claude/maint-standards-uplift-20261219-r2").group(1))
-        self.assertEqual(runner.STD_BRANCH.match("claude/maint-standards-fix-claude-md-20261219").group(1), "claude-md")
-        self.assertIsNone(runner.STD_BRANCH.match("claude/maint-lint-fix-20261219"))
+        self.assertIsNone(runner.STD_BRANCH.match("agent/maint-standards-uplift-20261219-r2").group(1))
+        self.assertEqual(runner.STD_BRANCH.match("agent/maint-standards-fix-claude-md-20261219").group(1), "claude-md")
+        self.assertIsNone(runner.STD_BRANCH.match("agent/maint-lint-fix-20261219"))
 
     def test_uplift_before_ready_issues_and_the_gate(self):
         self.r.sync_standards()
@@ -2753,16 +2765,16 @@ class StandardsRunnerTests(unittest.TestCase):
         now = dt.datetime(2026, 12, 19, tzinfo=UTC)
         self.assertNotIn("claude-md", [s.id for s in self.r.std_debt("o/app", now)])  # left to the owner now
         task = runner.Task("maintenance", "m", "o/app", item=item, standards=[by["architecture"], by["deps-updates"]],
-                           branch="claude/maint-standards-uplift-20261219")
+                           branch="agent/maint-standards-uplift-20261219")
         self.r.record_rotation(task, "review")
         self.assertEqual(self.state["standards.json"]["uplifts"],
-                         {"o/app::claude/maint-standards-uplift-20261219": ["architecture", "deps-updates"]})
+                         {"o/app::agent/maint-standards-uplift-20261219": ["architecture", "deps-updates"]})
         self.assertIsNone(self.r.pick_uplift(now + dt.timedelta(hours=1)))  # retry_hours after the last run
-        self.closed = [{"headRefName": "claude/maint-standards-uplift-20261219", "mergedAt": None,
+        self.closed = [{"headRefName": "agent/maint-standards-uplift-20261219", "mergedAt": None,
                         "closedAt": "2099-01-01T00:00:00Z"},
-                       {"headRefName": "claude/maint-standards-fix-container-20261212", "mergedAt": None,
+                       {"headRefName": "agent/maint-standards-fix-container-20261212", "mergedAt": None,
                         "closedAt": "2026-12-18T00:00:00Z"},
-                       {"headRefName": "claude/maint-standards-fix-preview-20261212",
+                       {"headRefName": "agent/maint-standards-fix-preview-20261212",
                         "mergedAt": "2026-12-18T00:00:00Z", "closedAt": "2026-12-18T00:00:00Z"}]
         self.r.sync_standards(force=True)
         fixes = self.state["standards.json"]["fixes"]
@@ -2858,7 +2870,7 @@ class ReleaseIssueTests(unittest.TestCase):
 
     def setUp(self):
         r = runner.Runner.__new__(runner.Runner)
-        r.owner, r.bot, r.readonly, r.queue_repo = "octo-owner", "octo-bot", False, "octo-owner/claude-queue"
+        r.owner, r.bot, r.readonly, r.queue_repo = "octo-owner", "octo-bot", False, "octo-owner/agent-queue"
         r.cfg, r.new_repos = {}, {}
         r.repos = {"o/app": {}}
         r.repo_cfg = lambda repo: r.repos.get(repo)
@@ -3194,11 +3206,11 @@ class ProposalTests(unittest.TestCase):
 
 
 class PrLabelTests(unittest.TestCase):
-    """The labels on bot PRs: who made it (claude-queue, cq:issue / cq:maint) and where it stands."""
+    """The labels on bot PRs: who made it (agent-queue, cq:issue / cq:maint) and where it stands."""
 
     def test_source_label(self):
-        self.assertEqual(runner.pr_source_label("claude/12-fix-thing"), "cq:issue")
-        self.assertEqual(runner.pr_source_label("claude/maint-deps-dependabot-20261220"), "cq:maint")
+        self.assertEqual(runner.pr_source_label("agent/12-fix-thing"), "cq:issue")
+        self.assertEqual(runner.pr_source_label("agent/maint-deps-dependabot-20261220"), "cq:maint")
         self.assertIsNone(runner.pr_source_label("dependabot/pip/x"))
 
     def test_state_label(self):
@@ -3214,13 +3226,13 @@ class PrLabelTests(unittest.TestCase):
         self.assertEqual(f([("❌", "Tests (runner)", "")], False), "blocked")  # not fixable by itself
 
     def test_label_changes(self):
-        add, remove = runner.pr_label_changes([], "claude/12-x", "cq:testing")
-        self.assertEqual((add, remove), (["claude-queue", "cq:issue", "cq:testing"], []))
-        add, remove = runner.pr_label_changes(["claude-queue", "cq:issue", "cq:testing", "preview", "bug"],
-                                              "claude/12-x", "review")
+        add, remove = runner.pr_label_changes([], "agent/12-x", "cq:testing")
+        self.assertEqual((add, remove), (["agent-queue", "cq:issue", "cq:testing"], []))
+        add, remove = runner.pr_label_changes(["agent-queue", "cq:issue", "cq:testing", "preview", "bug"],
+                                              "agent/12-x", "review")
         self.assertEqual((add, remove), (["review"], ["cq:testing"]))  # other labels are never touched
-        self.assertEqual(runner.pr_label_changes(["claude-queue", "cq:maint", "review"],
-                                                 "claude/maint-x-20261220", None), ([], []))
+        self.assertEqual(runner.pr_label_changes(["agent-queue", "cq:maint", "review"],
+                                                 "agent/maint-x-20261220", None), ([], []))
 
 
 class DependencyPolicyTests(unittest.TestCase):
@@ -3352,7 +3364,7 @@ class IssueLifecycleTests(unittest.TestCase):
                                     "2026-12-19T00:00:00Z")])
         r.waiting_issues = lambda: {12: iss}
         r.gh_json = lambda *a, **k: {"number": 7, "url": "https://github.com/o/app/pull/7", "state": "MERGED",
-                                     "mergedAt": "2026-12-20T00:00:00Z", "headRefName": "claude/12-fix",
+                                     "mergedAt": "2026-12-20T00:00:00Z", "headRefName": "agent/12-fix",
                                      "author": {"login": "octo-bot"}}
 
         def gh_write(desc, *a, input=None, check=True):
@@ -3370,7 +3382,7 @@ class IssueLifecycleTests(unittest.TestCase):
         self.assertEqual(state["issue-status.json"]["12"]["comment_id"], 31)
         # a PR that isn't the issue's own (another branch) is never used to close it
         writes.clear()
-        r.gh_json = lambda *a, **k: {"number": 7, "state": "MERGED", "headRefName": "claude/99-other",
+        r.gh_json = lambda *a, **k: {"number": 7, "state": "MERGED", "headRefName": "agent/99-other",
                                      "author": {"login": "octo-bot"}}
         iss["labels"] = [{"name": "review"}]
         r.sync_issues()
@@ -3462,7 +3474,7 @@ class FixedIssuesTests(unittest.TestCase):
         self.assertIsNotNone(pick())
         self.prs = [self.pr(7, "2026-12-19T00:00:00Z")]  # merged before the issue was filed
         self.assertIsNone(pick())
-        self.prs = [self.pr(7, head="claude/memory-20261221-000000")]
+        self.prs = [self.pr(7, head="agent/memory-20261221-000000")]
         self.assertIsNone(pick())
         self.prs = [self.pr(7)]
         self.r.cfg = {"issues": {"close_fixed": False}}
@@ -3527,7 +3539,7 @@ class AlreadyDoneTests(unittest.TestCase):
         r.gh_write = lambda desc, *a, input=None, check=True: self.writes.append((desc, input)) or json.dumps({"id": 31})
         r.mirror = lambda repo: Path(d.name) / "m.git"
         r.default_branch = lambda repo: "main"
-        r.prepare_checkout = lambda *a: (Path(d.name), "claude/12-x")
+        r.prepare_checkout = lambda *a: (Path(d.name), "agent/12-x")
         r.workflows_allowed = lambda *a, **k: False
         r._open_pr_cache = {"o/app": []}  # no open PR when the run starts
         r.open_bot_prs = lambda repo: []
@@ -3537,7 +3549,7 @@ class AlreadyDoneTests(unittest.TestCase):
         r.touches_workflows = lambda *a: False
         self.issue = self.make(12)
         self.pr = {"number": 7, "url": "https://github.com/o/app/pull/7", "state": "CLOSED", "closedAt": "2026-12-20T00:00:00Z",
-                   "headRefName": "claude/12-x", "author": {"login": "octo-bot"}}
+                   "headRefName": "agent/12-x", "author": {"login": "octo-bot"}}
         r.gh_json = lambda *a, **k: self.pr if a[0] == "pr" else self.issue
 
     @staticmethod
@@ -3674,7 +3686,7 @@ class ReviewStreamlineTests(unittest.TestCase):
         self.assertEqual(self.rate("a.py", "tests/t.py", review=scan)[0], "low")
 
     def test_risk_label_is_swapped(self):
-        add, remove = runner.pr_label_changes(["claude-queue", "cq:issue", "review", "risk:high"], "claude/1-x",
+        add, remove = runner.pr_label_changes(["agent-queue", "cq:issue", "review", "risk:high"], "agent/1-x",
                                               "review", "low")
         self.assertEqual((add, remove), (["risk:low"], ["risk:high"]))
         for name in runner.RISK_LABELS.values():
@@ -3835,14 +3847,14 @@ class ReviewStreamlineTests(unittest.TestCase):
         def cat(branch, author=None, *labels):
             issue = {"author": {"login": author}, "labels": [{"name": n} for n in labels]} if author else None
             return runner.auto_merge_category(branch, issue, "octo-bot")
-        self.assertEqual(cat("claude/maint-deps-dependabot-20261227"), "deps-dependabot")
-        self.assertEqual(cat("claude/maint-standards-fix-e2e-20261227-r2"), "standards-fix-e2e")
-        self.assertEqual(cat("claude/12-x", "octo-owner", "code"), "features")
-        self.assertEqual(cat("claude/12-x", "someone"), "features")
-        self.assertEqual(cat("claude/12-x", "octo-owner", "bug"), "bugs")
-        self.assertEqual(cat("claude/12-x", "Octo-Bot", "bug"), "proposals")
-        self.assertIsNone(cat("claude/12-x"))  # the issue couldn't be read
-        self.assertEqual(cat("claude/memory-20261227-101010"), "memory")
+        self.assertEqual(cat("agent/maint-deps-dependabot-20261227"), "deps-dependabot")
+        self.assertEqual(cat("agent/maint-standards-fix-e2e-20261227-r2"), "standards-fix-e2e")
+        self.assertEqual(cat("agent/12-x", "octo-owner", "code"), "features")
+        self.assertEqual(cat("agent/12-x", "someone"), "features")
+        self.assertEqual(cat("agent/12-x", "octo-owner", "bug"), "bugs")
+        self.assertEqual(cat("agent/12-x", "Octo-Bot", "bug"), "proposals")
+        self.assertIsNone(cat("agent/12-x"))  # the issue couldn't be read
+        self.assertEqual(cat("agent/memory-20261227-101010"), "memory")
 
     def test_auto_merge_level_lookup(self):
         f = runner.auto_merge_level
@@ -3875,20 +3887,20 @@ class ReviewStreamlineTests(unittest.TestCase):
         r = self.level_runner()
         issue = {"number": 12, "body": "repo: o/app", "author": {"login": "octo-owner"}, "labels": []}
         self.gh["issue"] = [issue]
-        self.assertEqual(self.level_step(r, "claude/12-x"), ("", "🤖 Not merged automatically: `features` is off."))
+        self.assertEqual(self.level_step(r, "agent/12-x"), ("", "🤖 Not merged automatically: `features` is off."))
         issue["labels"] = [{"name": "bug"}]
-        self.assertTrue(self.level_step(r, "claude/12-x")[0])
-        self.assertIn("`maintenance` is set to low", self.level_step(r, "claude/maint-lint-fix-20261222", "medium")[1])
-        self.assertIn("48 h", self.level_step(r, "claude/maint-deps-dependabot-20261222", "medium")[1])
+        self.assertTrue(self.level_step(r, "agent/12-x")[0])
+        self.assertIn("`maintenance` is set to low", self.level_step(r, "agent/maint-lint-fix-20261222", "medium")[1])
+        self.assertIn("48 h", self.level_step(r, "agent/maint-deps-dependabot-20261222", "medium")[1])
         self.now += dt.timedelta(hours=49)
-        self.assertEqual(self.level_step(r, "claude/maint-deps-dependabot-20261222", "medium")[0], "merged")
+        self.assertEqual(self.level_step(r, "agent/maint-deps-dependabot-20261222", "medium")[0], "merged")
         self.assertIn("medium risk (code)", self.writes[-1][2])
 
     def test_auto_merge_waits_when_the_issue_cannot_be_read(self):
         r = self.level_runner()
         ok = [{"number": 12, "body": "repo: o/app", "author": {"login": "octo-owner"}, "labels": [{"name": "bug"}]}]
         self.gh["issue"] = ok
-        self.assertTrue(self.level_step(r, "claude/12-x")[0])
+        self.assertTrue(self.level_step(r, "agent/12-x")[0])
         timer = dict(self.state["automerge.json"]["o/app#4"])
         self.now += dt.timedelta(hours=30)
 
@@ -3896,18 +3908,18 @@ class ReviewStreamlineTests(unittest.TestCase):
             if not check_ok:
                 raise runner.RunnerError("network")
         good, r.gh_json, r._open_issue_cache = r.gh_json, fail, None
-        when, note = self.level_step(r, "claude/12-x")
+        when, note = self.level_step(r, "agent/12-x")
         self.assertEqual(when, "")
         self.assertIn("couldn't be read", note)
         self.assertEqual(self.writes, [])
         self.assertEqual(self.state["automerge.json"]["o/app#4"], timer)
-        self.assertIn("cq:hold", self.level_step(r, "claude/12-x", labels=["cq:hold"])[1])  # other checks still count
+        self.assertIn("cq:hold", self.level_step(r, "agent/12-x", labels=["cq:hold"])[1])  # other checks still count
         self.assertNotIn("o/app#4", self.state["automerge.json"])
         r.gh_json, r._open_issue_cache = good, None
-        self.assertTrue(self.level_step(r, "claude/12-x")[0])
+        self.assertTrue(self.level_step(r, "agent/12-x")[0])
         ok[0]["body"] = "repo: o/other"  # an issue for another repo says nothing about this PR
         r._open_issue_cache, r.gh_json = ok, lambda *a, check_ok=False: None
-        self.assertIn("couldn't be read", self.level_step(r, "claude/12-x")[1])
+        self.assertIn("couldn't be read", self.level_step(r, "agent/12-x")[1])
 
     def test_bot_namespace_repos_never_inherit_the_levels(self):
         r = runner.Runner.__new__(runner.Runner)
@@ -3960,7 +3972,7 @@ class ReviewStreamlineTests(unittest.TestCase):
         self.assertTrue(step("octo-owner/queue", "README.md", "docs/x.md")[0])  # its docs may still merge
         self.assertTrue(step("o/app", "prompts/system.md")[0])  # only the queue repo's own files
 
-    def memory_step(self, r, *paths, verdict="clean", age=5.0, head="h", labels=(), branch="claude/memory-1", **pr):
+    def memory_step(self, r, *paths, verdict="clean", age=5.0, head="h", labels=(), branch="agent/memory-1", **pr):
         at = (self.now - dt.timedelta(hours=age)).isoformat()
         pr = {"number": 4, "headRefOid": head, "headRefName": branch, "comments": [], "reviews": [],
               "createdAt": "2026-12-01T00:00:00Z", "files": self.files(*(paths or ("memory/LESSONS.md",))), **pr}
@@ -4010,7 +4022,7 @@ class ReviewStreamlineTests(unittest.TestCase):
         for paths in (["memory/PREFERENCES.md"], ["memory/LESSONS.md", "README.md"], ["memory/README.md"]):
             self.assertIn("more than the lessons", self.memory_step(r, *paths)[1])
         for path in ("memory/LESSONS.md", "memory/PREFERENCES.md"):
-            self.assertIn("goes into later prompts", self.memory_step(r, path, branch="claude/12-x")[1])
+            self.assertIn("goes into later prompts", self.memory_step(r, path, branch="agent/12-x")[1])
         self.assertFalse(r.owner_only("octo-owner/queue", "memory/LESSONS.md"))  # the dashboard's button still works
         self.assertEqual(self.writes, [])
 
@@ -4115,9 +4127,9 @@ class ReviewStreamlineTests(unittest.TestCase):
         r.args = type("A", (), {"task": None, "pr": None})()
         r.state = Path("/nonexistent")
         self.state["gates.json"] = {"o/app#4": {"sha": "h"}, "o/app#5": {"sha": "h5"}}
-        prs = [{"number": 4, "headRefOid": "h", "headRefName": "claude/maint-lint-fix-20261220", "isDraft": False,
+        prs = [{"number": 4, "headRefOid": "h", "headRefName": "agent/maint-lint-fix-20261220", "isDraft": False,
                 "statusCheckRollup": [], "comments": [], "reviews": [], "createdAt": "2026-12-20T00:00:00Z"},
-               {"number": 5, "headRefOid": "h5", "headRefName": "claude/maint-x-20261220", "isDraft": False,
+               {"number": 5, "headRefOid": "h5", "headRefName": "agent/maint-x-20261220", "isDraft": False,
                 "statusCheckRollup": [], "comments": [], "reviews": [], "createdAt": "2026-12-20T00:00:00Z",
                 "mergeable": "CONFLICTING"}]
         r.scan_prs = lambda repo: prs
@@ -4309,7 +4321,7 @@ class ContinueTests(unittest.TestCase):
         self.labels("ready", "review")
         self.events = [self.event("review", "03:00", "octo-bot"), self.event("ready", "03:18")]
         self.prs, self.pr = [], {"number": 7, "url": "https://github.com/o/app/pull/7", "state": "OPEN",
-                                 "headRefName": "claude/12-t", "author": {"login": "octo-bot"}}
+                                 "headRefName": "agent/12-t", "author": {"login": "octo-bot"}}
 
         def gh_json(*a, check_ok=False):
             if a[0] == "api":
@@ -4365,7 +4377,7 @@ class ContinueTests(unittest.TestCase):
 
     def test_a_bundled_issue_continues_on_the_shared_pr(self):
         self.state["bundles.json"] = {"12": 30}
-        self.prs = [{**self.pr, "headRefName": "claude/30-x"}]
+        self.prs = [{**self.pr, "headRefName": "agent/30-x"}]
         self.assertEqual([i["number"] for i in self.followups()[0].asked], [12])
 
     def run_task(self, task):
@@ -4404,7 +4416,7 @@ class ContinueTests(unittest.TestCase):
         self.labels("ready")
         task = self.r.issue_task(self.issue, "relabelled")
         task.bundle = [{**self.issue, "number": 13}, {**self.issue, "number": 14}]
-        self.prs = [{**self.pr, "headRefName": "claude/13-t"}]
+        self.prs = [{**self.pr, "headRefName": "agent/13-t"}]
         outcome, states, _, ran = self.run_task(task)
         self.assertEqual((outcome, ran), ("review", [[14]]))
         self.assertNotIn((13, "in-progress"), states)
@@ -4574,7 +4586,7 @@ class ContinueTests(unittest.TestCase):
                 src.mkdir()
                 git(src, "init", "-q", "-b", "main")
                 commit(src, wf + "ci.yml", "one")
-                git(src, "switch", "-q", "-c", "claude/12-t")
+                git(src, "switch", "-q", "-c", "agent/12-t")
                 commit(src, wf + "pr.yml", "approved")
                 head = git(src, "rev-parse", "HEAD")
                 git(src, "switch", "-q", "main")
@@ -4688,7 +4700,7 @@ class ContinueTests(unittest.TestCase):
         self.assertEqual(go(mock.Mock()), "review")
         self.assertEqual(self.review["replies"]["F1"]["action"], "fixed")
         # lessons of a follow-up on the memory PR would move its branch, and the push would be refused
-        for branch, times in (("claude/12-t", 1), (runner.MEMORY_BRANCH_PREFIX + "20261230", 0)):
+        for branch, times in (("agent/12-t", 1), (runner.MEMORY_BRANCH_PREFIX + "20261230", 0)):
             self.pr["headRefName"], self.lessons = branch, mock.Mock()
             self.assertEqual(go(mock.Mock()), "review")
             self.assertEqual(self.lessons.call_count, times, branch)
@@ -4769,7 +4781,7 @@ class ContinueTests(unittest.TestCase):
             self.assertEqual(r.resumable(mirror, sha, base, allow_wf), ok, name)
             shutil.rmtree(clone.parent)
         task, clone = start("i12-202612252100")
-        git(clone, "switch", "-qc", "agent/12-t")  # agent-queue's run of the task, before a switch back to this code
+        git(clone, "switch", "-qc", "claude/12-t")  # a run of the task from before the rename
         fifth = commit(clone, "five")
         task, clone = start("i12-202612252200")
         self.assertEqual(git(clone, "rev-parse", "HEAD"), fifth)
@@ -4789,7 +4801,7 @@ class ContinueTests(unittest.TestCase):
         (root / "src").mkdir()
         git(root / "src", "init", "-q", "-b", "main")
         git(root / "src", "commit", "-q", "--allow-empty", "-m", "base")
-        git(root / "src", "switch", "-q", "-c", "claude/12-x")
+        git(root / "src", "switch", "-q", "-c", "agent/12-x")
         git(root / "src", "commit", "-q", "--allow-empty", "-m", "pr")
         head = git(root / "src", "rev-parse", "HEAD")
         git(root, "clone", "-q", "--bare", "src", "m.git")
@@ -4802,7 +4814,7 @@ class ContinueTests(unittest.TestCase):
         r.run_agent = agent
         for t in ("0100", "0200"):
             r._followup(runner.Task("followup", f"f-o-app-7-20261225{t}", "o/app", origin=self.issue, reasons=["asked"],
-                                    asked=[self.issue], pr={**self.pr, "headRefName": "claude/12-x", "headRefOid": head,
+                                    asked=[self.issue], pr={**self.pr, "headRefName": "agent/12-x", "headRefOid": head,
                                                             "baseRefName": "main", "title": "t"}), root)
         self.assertEqual(seen, [("", False), ("step 1", True)])
 
@@ -5108,9 +5120,9 @@ class MainLoop(unittest.TestCase):
             self.assertEqual(runner.work_effort(found, self.r.bot), want)
         self.r._tasks = mock.Mock(kind="local")
         self.r.tasks.view.side_effect = lambda n, *_, **__: issue("bug") if n == 5 else None
-        for branch, want in (("claude/5-x", "bug"), ("claude/6-x", ""), ("other", ""),
-                             ("claude/maint-deps-20261201", "maintenance"),
-                             ("claude/maint-standards-uplift-20261201", "uplift")):
+        for branch, want in (("agent/5-x", "bug"), ("agent/6-x", ""), ("other", ""),
+                             ("agent/maint-deps-20261201", "maintenance"),
+                             ("agent/maint-standards-uplift-20261201", "uplift")):
             self.assertEqual(self.r.pr_effort(branch), want, branch)
 
     def test_ui_sync_groups_prs_and_lists_blocked_issues(self):

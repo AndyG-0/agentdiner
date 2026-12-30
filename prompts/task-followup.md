@@ -70,7 +70,7 @@ The runner opened this PR from an earlier run of yours. It is running you again 
 
 Write `/out/result.json` with `summary`, `tests`, and `comment`. If your commits change what {{owner}} should
 check by hand, include the full updated `test_plan`. If {{owner}}'s feedback states a preference that applies beyond
-this PR, record it in `lessons`. If this PR's own branch starts with `claude/memory-` or `agent/memory-`, `lessons` is ignored: edit the
+this PR, record it in `lessons`. If this PR's own branch starts with `agent/memory-` or `claude/memory-`, `lessons` is ignored: edit the
 files in `memory/` instead, if a lesson belongs there. `comment` is posted on the PR as your reply to
 {{owner}}: for each point of feedback and each failure, say what you changed, or why you didn't.
 With review findings, add your answers, one per finding id:

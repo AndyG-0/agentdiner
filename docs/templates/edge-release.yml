@@ -1,4 +1,4 @@
-# Edge channel: the `release` item in claude-queue's STANDARDS.md.
+# Edge channel: the `release` item in agent-queue's STANDARDS.md.
 #
 # Every push to the default branch runs the unit tests, then builds each app image and pushes
 # ghcr.io/<owner>/<image>:edge and :sha-<commit>, and last moves the git tag `edge` to the commit. The server's edge
@@ -14,8 +14,8 @@
 #   3. name the same images in the repo's .preview/preview.toml (promote.yml retags them from there):
 #        [edge]
 #        backend = "ghcr.io/<owner>/<image>"
-#   4. if the default branch isn't `main`, change `branches` (claude-queue's workflow check expects exactly it).
-# It passes claude-queue's workflow checks: `packages: write` and `contents: write` are the only writes, and only on
+#   4. if the default branch isn't `main`, change `branches` (agent-queue's workflow check expects exactly it).
+# It passes agent-queue's workflow checks: `packages: write` and `contents: write` are the only writes, and only on
 # push to the default branch; the only action is actions/checkout; the token is passed through `env`, never on a
 # command line.
 name: Edge release

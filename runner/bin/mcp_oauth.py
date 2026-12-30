@@ -29,11 +29,11 @@ from urllib.parse import parse_qs, quote_plus, urlencode, urlsplit
 
 import vault as V
 
-log = logging.getLogger("claude-queue")
+log = logging.getLogger("agent-queue")
 
 FILE = "mcp-oauth.cred"  # in secrets/
 REDIRECT = "http://localhost:18090/callback"  # nothing listens there
-CLIENT_NAME = "claude-queue"
+CLIENT_NAME = "agent-queue"
 SIGN_IN_S = 600  # how long a started sign-in can be finished
 REFRESH_S = 600  # refresh a token that ends sooner than this
 RETRY_S = 60  # after a refresh that got no answer

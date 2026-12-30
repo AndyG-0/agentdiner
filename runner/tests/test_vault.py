@@ -66,7 +66,7 @@ class Vault(unittest.TestCase):
         self.file.write(DATA)
         other = V.File(self.home / "mcp-oauth.cred")
         self.file.path.rename(other.path)
-        with self.assertLogs("claude-queue", "WARNING") as logs, self.assertRaises(V.Unreadable) as e:
+        with self.assertLogs("agent-queue", "WARNING") as logs, self.assertRaises(V.Unreadable) as e:
             other.read()
         self.assertNotIn("s3cr3t", str(e.exception) + str(logs.output))
 

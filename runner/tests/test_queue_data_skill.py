@@ -73,12 +73,14 @@ class RequestTests(unittest.TestCase):
         self.addCleanup(tmp.cleanup)
         self.url = Path(tmp.name) / "url"
         self.url.write_text(f"http://127.0.0.1:{server.server_port}\n")
+        self.old_url = self.url.with_name("old")
 
     def call(self, path, token=TOKEN):
         done = mock.Mock(returncode=0 if token else 44, stdout=f"{token}\n", stderr="")
         out, err = io.StringIO(), io.StringIO()
         with (
             mock.patch.object(cq, "URL_FILE", self.url),
+            mock.patch.object(cq, "OLD_URL_FILE", self.old_url),
             mock.patch.object(cq.subprocess, "run", return_value=done),
             contextlib.redirect_stdout(out),
             contextlib.redirect_stderr(err),
@@ -98,6 +100,19 @@ class RequestTests(unittest.TestCase):
         self.assertIn("HTTP 302", err)
         self.assertEqual(len(self.seen), 1)
         self.assertIn("HTTP 403", self.call("/denied")[2])
+
+    def test_the_setup_from_before_the_rename_still_works(self):
+        self.url.rename(self.old_url)
+        none, old = mock.Mock(returncode=44, stdout=""), mock.Mock(returncode=0, stdout=f"{TOKEN}\n")
+        with (
+            mock.patch.object(cq, "URL_FILE", self.url),
+            mock.patch.object(cq, "OLD_URL_FILE", self.old_url),
+            mock.patch.object(cq.subprocess, "run", side_effect=[none, old]) as run,
+            contextlib.redirect_stdout(io.StringIO()),
+        ):
+            self.assertEqual(cq.main(["/status"]), 0)
+        self.assertEqual([c.args[0][3] for c in run.call_args_list], ["agent-queue-api", "claude-queue-api"])
+        self.assertEqual(len(self.seen), 1)
 
     def test_missing_setup_is_explained(self):
         self.assertIn("no token in the Keychain", self.call("/status", token="")[2])

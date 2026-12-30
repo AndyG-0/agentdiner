@@ -116,7 +116,7 @@ class Chat(Lane):
         self.run_chat()
         cmd = self.calls[0]["cmd"]
         self.assertEqual((cmd[cmd.index("--cpus") + 1], cmd[cmd.index("--memory") + 1]), ("1", "2g"))
-        self.assertTrue(self.calls[0]["name"].startswith("cqchat-"))  # claude-queue.service removes cq-…
+        self.assertTrue(self.calls[0]["name"].startswith("cqchat-"))  # agent-queue.service removes cq-…
         self.assertTrue(any(str(c).endswith(":/work:ro,Z") for c in cmd))
         self.assertFalse(any(str(self.r.state) in str(c) for c in cmd))
 

@@ -34,7 +34,7 @@ export function Shell() {
   return (
     <div className={local ? "shell with-nav" : "shell"}>
       <header>
-        <Link to="/" className="name">claude-queue</Link>
+        <Link to="/" className="name">agent-queue</Link>
         <span className="quiet fresh">
           {status && (status.synced_at ? `GitHub synced ${clock(status.synced_at)}` : "Waiting for the first run")}
         </span>

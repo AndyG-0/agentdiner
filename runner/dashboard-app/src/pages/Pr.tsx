@@ -37,7 +37,7 @@ export function PrPage({owner, repo, n}: {owner: string; repo: string; n: number
   const [asking, setAsking] = useState<string | null>(null); // the commit that "Merge anyway" is about
   const p = query.data;
   useSeen(owner, repo, n, p);
-  useTitle(p ? `${p.title} · ${p.key}` : `${owner}/${repo}#${n} · claude-queue`);
+  useTitle(p ? `${p.title} · ${p.key}` : `${owner}/${repo}#${n} · agent-queue`);
   if (!p || nothing(query)) return <Pending query={query} />;
 
   const params = {owner, repo, n};

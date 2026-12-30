@@ -1,10 +1,10 @@
 #!/usr/bin/env python3
-"""claude-queue previewer: starts per-PR preview stacks on the server.
+"""agent-queue previewer: starts per-PR preview stacks on the server.
 
 Runs as the `claude-preview` user, which has no GitHub credential. The runner (`claude-runner`, which holds the bot
 token) talks to it only through files in the spool directory:
 
-    <spool>/code/       runner.py, previewer.py, previewer.json   written by the runner, run from here
+    <spool>/code/       runner.py, names.py, previewer.py, previewer.json   written by the runner, run from here
     <spool>/requests/   <id>.json (+ <id>.bundle, a git bundle)   written by the runner
     <spool>/results/    <id>.json                                 written by the previewer, read by the runner
 

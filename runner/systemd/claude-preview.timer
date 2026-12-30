@@ -1,5 +1,5 @@
 [Unit]
-Description=Run the claude-queue previewer every 10 minutes (deferred builds, expiry, missed requests)
+Description=Run the agent-queue previewer every 10 minutes (deferred builds, expiry, missed requests)
 
 [Timer]
 OnCalendar=*:0/10

@@ -16,7 +16,7 @@ const Part = ({title, count = 0, half, children}: {title: string; count?: number
 export function Home() {
   const {data: s} = useStatus();
   const working = s?.mode === "working";
-  useTitle(s && (working ? `● ${describe(s)[0]}` : `${describe(s)[0]} · claude-queue`));
+  useTitle(s && (working ? `● ${describe(s)[0]}` : `${describe(s)[0]} · agent-queue`));
   if (!s) return null;
 
   const local = s.store === "local";
@@ -117,7 +117,8 @@ const Version = ({version: v}: {version: Schemas["Status"]["version"]}) => (
   <Part title="Version">
     <p><Sha sha={v.sha} /> {v.subject}</p>
     <p className="quiet">
-      Channel {v.channel || "main"}.{v.last_pull && ` Last checked for updates ${clock(v.last_pull)}.`}
+      Channel {v.channel || "main"}.{v.last_pull && ` Last checked for updates ${clock(v.last_pull)}.`}{" "}
+      <SafeLink url={v.source}>Source code</SafeLink>
     </p>
     {v.waiting && <p>Newer version waiting: <Sha sha={v.waiting.sha} /> {v.waiting.subject}. The next run uses it.</p>}
   </Part>

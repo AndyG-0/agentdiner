@@ -1,7 +1,7 @@
 {
-  "name": "claude-queue",
+  "name": "agent-queue",
   "short_name": "Queue",
-  "description": "What the claude-queue runner is doing, and its tasks and PRs.",
+  "description": "What the agent-queue runner is doing, and its tasks and PRs.",
   "start_url": "./",
   "scope": "./",
   "display": "standalone",

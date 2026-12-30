@@ -7,7 +7,7 @@ export function Login() {
   const [password, setPassword] = useState("");
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
-  useTitle("Sign in · claude-queue");
+  useTitle("Sign in · agent-queue");
 
   async function submit(event: FormEvent) {
     event.preventDefault();
@@ -23,8 +23,8 @@ export function Login() {
 
   return (
     <form className="login" onSubmit={(e) => void submit(e)}>
-      <h1>claude-queue</h1>
-      <input type="text" name="username" autoComplete="username" value="claude-queue" readOnly hidden />
+      <h1>agent-queue</h1>
+      <input type="text" name="username" autoComplete="username" value="agent-queue" readOnly hidden />
       <label htmlFor="password">Password</label>
       <input id="password" type="password" autoComplete="current-password" required autoFocus value={password}
         onChange={(e) => setPassword(e.target.value)} />

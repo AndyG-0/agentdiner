@@ -33,15 +33,21 @@ fi
 CLAUDE_RUNNER_HOME="$home" "$home/app/runner/bin/build-image.sh"
 
 mkdir -p ~/.config/systemd/user
-sed "s#/srv/claude-runner#$home#g" "$home/app/runner/systemd/claude-queue.service" > ~/.config/systemd/user/claude-queue.service
-cp "$home/app/runner/systemd/claude-queue.timer" ~/.config/systemd/user/
+sed "s#/srv/claude-runner#$home#g" "$home/app/runner/systemd/agent-queue.service" > ~/.config/systemd/user/agent-queue.service
+cp "$home/app/runner/systemd/agent-queue.timer" ~/.config/systemd/user/
 systemctl --user daemon-reload
-systemd-analyze --user verify ~/.config/systemd/user/claude-queue.service ~/.config/systemd/user/claude-queue.timer || true
+# An install from before the rename has the same units as claude-queue. Only one timer may be on. The old unit files stay,
+# so that you can go back.
+old_timer=0
+if systemctl --user is-enabled --quiet claude-queue.timer 2>/dev/null; then old_timer=1; fi
+systemd-analyze --user verify ~/.config/systemd/user/agent-queue.service ~/.config/systemd/user/agent-queue.timer || true
 
 if [[ "${2:-}" == "--enable-timer" ]]; then
-  systemctl --user enable --now claude-queue.timer
-  systemctl --user list-timers claude-queue.timer
+  (( old_timer )) && systemctl --user disable --now claude-queue.timer
+  systemctl --user enable --now agent-queue.timer
+  systemctl --user list-timers agent-queue.timer
 else
   echo "Installed. Try: $home/app/runner/bin/run-queue.sh --dry-run"
-  echo "Enable when ready: systemctl --user enable --now claude-queue.timer"
+  (( old_timer )) && echo "claude-queue.timer is still on: turn it off first (systemctl --user disable --now claude-queue.timer)"
+  echo "Enable when ready: systemctl --user enable --now agent-queue.timer"
 fi

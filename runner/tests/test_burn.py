@@ -267,7 +267,7 @@ class Loop(Burn):
         return task and (task.kind, task.pr and task.pr["number"])
 
     def open_pr(self, **fields: Any) -> None:
-        pr = {"number": 7, "url": "u", "headRefName": "claude/maint-deps", "headRefOid": "abc", "labels": []}
+        pr = {"number": 7, "url": "u", "headRefName": "agent/maint-deps", "headRefOid": "abc", "labels": []}
         self.r.scan_prs = lambda repo: [{**pr, "createdAt": iso(self.now), **fields}] if repo == "o/app" else []
         self.r.open_bot_prs = lambda repo: [pr]
 
@@ -372,7 +372,7 @@ class Loop(Burn):
         number = self.add("One")
         self.press(number)
         self.bot.label(number, add="review", remove="ready")
-        pr = {"number": 7, "url": "u", "headRefName": f"claude/{number}-one", "headRefOid": "abc", "labels": []}
+        pr = {"number": 7, "url": "u", "headRefName": f"agent/{number}-one", "headRefOid": "abc", "labels": []}
         self.r.scan_prs = lambda repo: [{**pr, "mergeable": "CONFLICTING", "createdAt": iso(self.now)}]
         self.r.open_bot_prs = lambda repo: [pr]
         self.r.forget_continues()
@@ -569,9 +569,9 @@ class Finish(Burn):
 
 class FollowUp(Burn):
     def test_goes_on_and_restores_its_mark_when_it_starts_over(self) -> None:
-        self.git("-C", self.mirror, "branch", "claude/x")
-        head = self.git("-C", self.mirror, "rev-parse", "claude/x").strip()
-        pr = {"number": 7, "url": "u", "headRefName": "claude/x", "headRefOid": head, "baseRefName": "main"}
+        self.git("-C", self.mirror, "branch", "agent/x")
+        head = self.git("-C", self.mirror, "rev-parse", "agent/x").strip()
+        pr = {"number": 7, "url": "u", "headRefName": "agent/x", "headRefOid": head, "baseRefName": "main"}
         self.r.followup_context = lambda task: {}
         self.r.followup_candidates = lambda now: [
             R.Task("followup", f"f-o-app-7-{now:%Y%m%d%H%M}", "o/app", reasons=["conflict"], pr=pr, conflicting=True)

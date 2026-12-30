@@ -4,8 +4,8 @@ A self-hosted queue that lets a coding agent work through your GitHub tasks whil
 agent in a throwaway container, checks the result, and opens a pull request for you to review.
 
 **Status: in development, not ready to install.** The code comes from a private project that has run daily on one
-server. It still has that project's name, `claude-queue`, in file names, branches and services. Your settings already
-live in a private repo of your own, apart from the code. A setup command and the first release are still to come.
+server. Your settings live in a private repo of your own, apart from the code. A setup command and the first release are
+still to come.
 
 ## What it does
 

@@ -218,14 +218,14 @@ class PreviewerFlowTests(unittest.TestCase):
             f"entry = 'web'\nstartup_timeout_s = 10\n{extra}\n[expose.web]\nport = 3000\n")
         self.git("add", "-A")
         self.git("-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qm", "c", "--allow-empty")
-        self.git("branch", "-f", "claude/1-x")
+        self.git("branch", "-f", "agent/1-x")
         self.port = port
         return self.git("rev-parse", "HEAD")
 
     def request(self, pid: str, sha: str, at: str, action: str = "up", profile: str | None = None) -> None:
         if action == "up":
             self.git("bundle", "create", "--quiet", str(self.spool / "requests" / f"{pid}.bundle"),
-                     "refs/heads/claude/1-x")
+                     "refs/heads/agent/1-x")
         req = {"v": 1, "id": pid, "action": action, "repo": "o/app", "pr": 1, "sha": sha,
                "bundle": f"{pid}.bundle", "requested_at": at}
         if profile:
@@ -703,7 +703,7 @@ class RunnerPreviewTests(unittest.TestCase):
         self.assertIsNone(previewer.check_request(req))
         self.assertTrue((self.spool / "requests/pv-o-app-7.bundle").stat().st_size > 0)
         self.assertEqual(oct((self.spool / "requests/pv-o-app-7.json").stat().st_mode & 0o777), "0o640")
-        for name in ("runner.py", "previewer.py", "previewer.json", "install-previewer.sh", "claude-preview.path"):
+        for name in ("names.py", "runner.py", "previewer.py", "previewer.json", "install-previewer.sh", "claude-preview.path"):
             self.assertTrue((self.spool / "code" / name).exists(), name)
         self.assertEqual(json.loads((self.spool / "code/previewer.json").read_text())["host"], "192.168.1.5")
         desc, args, body = self.r.writes[0]
@@ -1349,7 +1349,7 @@ class RunnerEdgeTests(unittest.TestCase):
         self.commit("entry='web'\n[expose.web]\nport=1\n")
         r = runner.Runner.__new__(runner.Runner)
         r.args = argparse.Namespace()
-        r.readonly, r.owner, r.queue_repo = False, "octo-owner", "octo-owner/claude-queue"
+        r.readonly, r.owner, r.queue_repo = False, "octo-owner", "octo-owner/agent-queue"
         r.queue = Path(__file__).parents[2]
         r.home = t
         r.work, r.state = t / "work", t / "state"
@@ -1365,7 +1365,7 @@ class RunnerEdgeTests(unittest.TestCase):
 
         def gh_write(desc, *a, input=None, check=True):
             self.writes.append((desc, a, input))
-            return "https://github.com/octo-owner/claude-queue/issues/91" if a[:2] == ("issue", "create") else ""
+            return "https://github.com/octo-owner/agent-queue/issues/91" if a[:2] == ("issue", "create") else ""
         r.gh_write = gh_write
         r.comment = lambda n, body: self.writes.append(("comment", n, body))
         self.r = r

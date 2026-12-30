@@ -175,7 +175,7 @@ class Settings(Folders):
 
     def test_an_unreadable_file_is_kept(self) -> None:
         self.store.secrets.path.write_text("broken")
-        with self.assertLogs("claude-queue", "WARNING"):
+        with self.assertLogs("agent-queue", "WARNING"):
             with self.assertRaises(RuntimeError):
                 self.add("docs", WEB)
             self.assertEqual(self.store.secrets.path.read_text(), "broken")
@@ -558,7 +558,7 @@ class Limits(Folders):
     def test_a_broken_file_pauses_nothing(self) -> None:
         for text in ("broken", '{"context7": 5}', '{"context7": {"until": "soon", "hours": 1}}'):
             (self.state / M.PAUSES_FILE).write_text(text)
-            with self.assertLogs("claude-queue", "WARNING"):
+            with self.assertLogs("agent-queue", "WARNING"):
                 self.assertEqual(self.names(), ["context7", "playwright"])
                 self.assertEqual(self.note(LIMIT), {"context7": 1})
 
@@ -627,7 +627,7 @@ class Hiding(Home):
         self.dash.mcp.change("docs", {"values": {"Authorization": "Bearer the-next-value"}}, NOW)
         self.assertEqual(D.mask("the-next-value"), "[hidden]")
         self.dash.mcp.secrets.path.write_text("broken")
-        with self.assertLogs("claude-queue", "WARNING"):
+        with self.assertLogs("agent-queue", "WARNING"):
             self.assertEqual(D.mask("the-next-value"), "[hidden]")
 
 

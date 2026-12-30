@@ -443,7 +443,7 @@ describe("signed in", () => {
   test("a held commit is approved by its hash", async () => {
     const server = serve({"GET /status": status(), "POST /tasks/5/actions": {number: 5, message: "Pushing it."},
       "GET /tasks/5": detail({status: "approve", actions: ["approve_push", "queue"],
-        held: {sha: "abc123", repo: "me/app", branch: "claude/x", files: [".github/workflows/ci.yml"], tests_ok: false}})});
+        held: {sha: "abc123", repo: "me/app", branch: "agent/x", files: [".github/workflows/ci.yml"], tests_ok: false}})});
     open("#/task/5");
     expect(await button("Continue")).toBeTruthy();
     await userEvent.click(await button("Approve this commit"));

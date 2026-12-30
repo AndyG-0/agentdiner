@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Release script: the `release-promote` item in claude-queue's STANDARDS.md. Copy to scripts/release.sh.
+# Release script: the `release-promote` item in agent-queue's STANDARDS.md. Copy to scripts/release.sh.
 #
 # Promotes what is already built, never rebuilds:
 #   test    takes the commit tag `edge` points to: a GitHub pre-release vX.Y.Z-rc.N (which creates that tag),
@@ -14,7 +14,7 @@
 # Promoting test to stable keeps the version of the release candidate it promotes.
 #
 # Usage: scripts/release.sh <test|stable> [--version X.Y.Z] [--dry-run]
-# Runs in .github/workflows/promote.yml (the Actions "Promote" button and claude-queue's release issues), or
+# Runs in .github/workflows/promote.yml (the Actions "Promote" button and agent-queue's release issues), or
 # locally with your own `gh` login and `docker login ghcr.io`.
 # Settings (environment):
 #   RELEASE_IMAGES        images to retag, space separated, without a tag (ghcr.io/<owner>/<name>). Default: the

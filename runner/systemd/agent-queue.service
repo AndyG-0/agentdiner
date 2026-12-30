@@ -1,5 +1,5 @@
 [Unit]
-Description=claude-queue runner (works the Claude task queue in the burn window)
+Description=agent-queue runner (works the Claude task queue in the burn window)
 After=network-online.target
 Wants=network-online.target
 
@@ -7,7 +7,7 @@ Wants=network-online.target
 Type=oneshot
 Environment=CLAUDE_RUNNER_HOME=/srv/claude-runner
 ExecStart=/srv/claude-runner/app/runner/bin/run-queue.sh
-# A stop (systemctl --user stop claude-queue) must also kill the agent container, which runs in its own scope.
+# A stop (systemctl --user stop agent-queue) must also kill the agent container, which runs in its own scope.
 ExecStopPost=/bin/sh -c 'podman ps -q --filter name=^cq- | xargs -r podman rm -f'
 TimeoutStartSec=12h
 TimeoutStopSec=60

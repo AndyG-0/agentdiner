@@ -91,7 +91,7 @@ export function TaskPage({n}: {n: number}) {
   const task = query.data;
   const end = useNewest(task && (task.timeline.at(-1)?.id ?? "request"), task?.unread ?? false);
   useSeen(n, task);
-  useTitle(task ? `#${n} ${task.title}` : `#${n} · claude-queue`);
+  useTitle(task ? `#${n} ${task.title}` : `#${n} · agent-queue`);
   useEffect(() => {
     if (passed) void navigate(".", {replace: true, state: null}); // say it once
   }, [passed, navigate]);

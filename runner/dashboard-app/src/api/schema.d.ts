@@ -663,6 +663,8 @@ export interface components {
                     at: string;
                     subject: string;
                 } | null;
+                /** @description Where this server's code is. */
+                source: string;
                 last_pull: string;
                 stop_requested: boolean;
             };

@@ -1,8 +1,10 @@
 // The sign-in token, in localStorage.
 import {useSyncExternalStore} from "react";
 import {clearDrafts} from "./drafts";
+import {adoptOldKeys} from "./oldKeys";
 
-const KEY = "claude-queue-token";
+const KEY = "agent-queue-token";
+adoptOldKeys();
 const listeners = new Set<() => void>();
 const tell = () => listeners.forEach((listener) => listener());
 

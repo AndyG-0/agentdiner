@@ -1,13 +1,13 @@
 # Manual
 
-How to use and run it. The code still uses its earlier name, claude-queue, in file names, branches and services.
+How to use and run it.
 
 A queue of tasks for Claude, worked unattended by headless Claude Code on the server during
 the **last 48 hours before the weekly usage reset** (you set when that is), so leftover
 subscription capacity isn't wasted. When the queue is empty, the runner falls back to rotating
 maintenance (`MAINTENANCE.md`). When that is done too, it runs a weekly reflective "dream" pass.
 
-**Output is only `claude/*` branches, PRs, comments and `proposed` issues. The owner merges, except PRs within
+**Output is only `agent/*` branches, PRs, comments and `proposed` issues. The owner merges, except PRs within
 the risk level set for their kind of work, which [merge themselves](#reviewing-fast).**
 
 Contents: [How it works](#how-it-works) · [Safety model](#safety-model) · [Using it](#using-it) ·
@@ -34,7 +34,7 @@ Contents: [How it works](#how-it-works) · [Safety model](#safety-model) · [Usi
                                                          ▼
                                                     runner.py  4. classify  5. check diff
                                                                6. re-run tests in a clean container
-                                                               7. publish ──────────────────────► PR on claude/* branch,
+                                                               7. publish ──────────────────────► PR on agent/* branch,
                                                                                                     issue comment + label,
                                                                                                     RUN_LOG on runner-data
 ```
@@ -67,13 +67,13 @@ Contents: [How it works](#how-it-works) · [Safety model](#safety-model) · [Usi
    then new work: standards uplifts, then `ready` issues (security, bugs, features, maintenance), then due maintenance
    items, then the dream (if due). Finishing an open PR comes before starting new work. Within each step and group, the
    repo with the best [priority](#repo-priority) goes first, then the oldest or most overdue. Issues count only if the owner wrote them or relabelled them `ready`.
-5. **Run the agent** in a fresh clone on a pre-created `claude/<n>-<slug>` branch, with a 90-minute timeout
+5. **Run the agent** in a fresh clone on a pre-created `agent/<n>-<slug>` branch, with a 90-minute timeout
    and a 150-turn cap. Never for an issue that already has an open bot PR (checked against GitHub right before
    the run): more work on it goes on that PR as a follow-up, not into a second PR.
 6. **Check.** Classify the result as done, needs_input, failed, timeout or usage_limit. Reject diffs to
    `.github/workflows/` unless allowed; hold allowed ones for approval of the exact commit. Re-run `test_cmd` from `repos.toml` in a clean container.
 7. **Publish.**
-   - Push only the `claude/*` branch, then open a PR with the owner as reviewer and assignee, comment on the
+   - Push only the `agent/*` branch, then open a PR with the owner as reviewer and assignee, comment on the
      issue and set its label. The PR starts with **How to test this** (the agent's `test_plan`), and with a
      **Startup or setup may have changed** banner when it touches a Containerfile, compose file, `.env.example`,
      Makefile, `dev.sh`, `.preview/` or migrations.
@@ -122,7 +122,7 @@ window is closed.
 
 | Guardrail | How it is enforced |
 |---|---|
-| Never on a default branch | The agent container has **no GitHub credential**. `runner.py` pushes from a trusted bare mirror with an explicit refspec, and `validate_push_ref()` allows only `claude/*` and `agent/*` (unit-tested; the second is for follow-ups on PRs that agent-queue, the project that takes over from this code, opened). It never force-pushes. Without GitHub Pro there is no server-side branch protection, so this check is what stands in for it. |
+| Never on a default branch | The agent container has **no GitHub credential**. `runner.py` pushes from a trusted bare mirror with an explicit refspec, and `validate_push_ref()` allows only `agent/*` and the older `claude/*` (unit-tested; the second is for follow-ups on PRs from before the project was renamed). It never force-pushes. Without GitHub Pro there is no server-side branch protection, so this check is what stands in for it. |
 | Only the owner's tasks | An issue is executed only if `github.owner` wrote it or added `ready`/`run-now` last (checked via the API events, not the issue text; the bot re-adding `ready` after a usage limit doesn't count). Comments by others are dropped from the prompt. |
 | Prompt injection | Third-party text (Dependabot PRs, earlier bot output, web pages) is wrapped in `<untrusted>` blocks, and the system prompt says to treat it as data. Even a successful injection can't push, comment or read the bot token. |
 | Bot output can't trigger things | Every @mention in bot-posted text is broken except `@octo-owner`. That stops "@claude" from triggering webapp's Claude workflow, and stops the bot pinging strangers. |
@@ -132,7 +132,7 @@ window is closed.
 | Workflow files | Diffs touching `.github/workflows/` are rejected unless the repo has `allow_workflows = true` in `repos.toml` **or** the owner added `allow-workflows` to the queue issue (checked via the API events). Even then nothing is pushed straight away, because a pushed workflow runs at once. The runner pins the commit in its mirror, and posts the diff, what its workflow checks flag (see below) and the SHA with `workflow-review`. The owner's `approve-workflows`, added **after** that comment, is the one approval: the runner then pushes that commit, only if it is unchanged. Follow-ups on a PR work the same way, held on the PR's queue issue. Maintenance runs and PRs without an open queue issue can't change workflows, and a bundled run that does is split up, so each issue runs on its own. That push, and dispatching a repo's promote workflow for a `release` issue, are the only uses of the second, workflow-scoped PAT (`gh-bot-workflow.env`); the main PAT has no `workflow` scope. The checks refuse nothing: they tell the owner what to look at. What the change adds comes first in the comment, and what the file already had on the default branch is listed apart (a `write` counts as new if its job, that job's `if:` or the workflow's triggers change). They flag anything but: top-level `permissions:`; no `write` except `contents` and `packages` in a release workflow (one that runs only on `push` to the default branch or of tags, and/or `workflow_dispatch`; a dispatch workflow must guard each job with `if: github.ref == format('refs/heads/{0}', github.event.repository.default_branch)`); `workflow_dispatch` inputs only through `env:`; no `pull_request_target`/`workflow_run`/self-hosted, third-party actions pinned to a commit SHA, no secrets beyond `GITHUB_TOKEN` and the repo's `workflow_secrets`, no event text inside `${{ }}`. |
 | Failing upgrades | Tests are re-run in a **clean container** before any PR. A failure means no PR. |
 | Failures | One comment plus the `blocked` label, with no retry loop. |
-| PR follow-ups | Only new commits on the PR's own `claude/*` branch, fast-forward only, after the clean test re-run. Each CI failure or conflict is acted on once per commit, at most `max_auto_attempts` times per item and `max_total_attempts` times per PR, and recorded *before* the agent runs, so a crash can't loop. Only your PR comments are read; CI logs are `<untrusted>`. A draft PR is left alone. |
+| PR follow-ups | Only new commits on the PR's own `agent/*` branch, fast-forward only, after the clean test re-run. Each CI failure or conflict is acted on once per commit, at most `max_auto_attempts` times per item and `max_total_attempts` times per PR, and recorded *before* the agent runs, so a crash can't loop. Only your PR comments are read; CI logs are `<untrusted>`. A draft PR is left alone. |
 | Self-generated work | Bot-filed issues are `proposed` and wait for the owner to relabel them `ready`, except low-risk ones, which the runner queues itself (see [Proposals](#proposals)). It trusts its own record of them (`state/auto-ready.json`), not the label, and only while the title and body are unchanged. Commenting on one only gets a read-only answer, with no labels changed. |
 | Chat on a task page | The agent that answers has a fresh clone mounted read-only, no credential and no access to `state/`. It can't change a label, a file or a PR: it writes one reply, and may ask for one of three buttons (**Start work**, **Queue it**, **Close**) to be shown, or for work to start because the owner said so. It doesn't decide that: a second Claude call without tools does, and it sees only the owner's new messages and which button was shown, never the task, the repo or the reply. The runner then checks again that the message is the owner's and that the task's text is unchanged. It trusts its own record of this (`chat_starts` in `state/tasks.db`), not the label it adds. A message can never approve a workflow change, add `allow-workflows`, or merge a PR. |
 | Memory | Only files on `main` under `memory/` reach the prompt. Lessons the bot proposes go into a `memory` PR. It takes effect when the owner merges it, or by itself once a separate Claude run has checked every line for planted instructions, secrets and wrong claims, and it stayed unchanged for 4 hours. `PREFERENCES.md`, and any other bot PR that touches `memory/`, always wait for the owner. Each file is capped at 6000 bytes (CI fails above it; the runner truncates). |
@@ -184,7 +184,7 @@ checks, ready for you, merged. It shows where the work is without opening the PR
 
 | Label | Meaning |
 |---|---|
-| `claude-queue` | Opened by this bot, so it is easy to tell apart from Dependabot and your own PRs in the PR list. Filter with `label:claude-queue`. |
+| `agent-queue` | Opened by this bot, so it is easy to tell apart from Dependabot and your own PRs in the PR list. Filter with `label:agent-queue`. |
 | `cq:issue` / `cq:maint` | Where it came from: a queue issue, or a maintenance item (`MAINTENANCE.md`). |
 | `cq:testing` | Not ready yet: tests, CI, the independent review or the e2e run are still going, or a failure is still being fixed automatically. |
 | `review` | Ready for you: everything on the [Confidence comment](#the-confidence-comment-and-the-independent-review) passed, e2e included. |
@@ -260,8 +260,8 @@ issues you write.
 | Commit a `PAUSE` file to `main` (works from the phone; see `PAUSE.example`) | No new task starts, except one you [start with `run-now`](#run-one-task-during-a-pause), and the current one finishes. Open PRs [are still finished](#what-a-pause-still-does), unless the file has the line `mode: stop`. `until: YYYY-MM-DD` makes it expire by itself, e.g. to skip a heavy week. A session burn goes on: press **Stop burn**. |
 | `touch /srv/claude-runner/PAUSE` on the server | Same, local. |
 | **Stop burn** on the dashboard | Ends a session burn. The current task finishes. |
-| `systemctl --user stop claude-queue` (as `claude-runner`) | Kills the run **and** the agent container immediately. That issue is marked `blocked` on the next run. |
-| `systemctl --user disable --now claude-queue.timer` | Turns it off entirely. |
+| `systemctl --user stop agent-queue` (as `claude-runner`) | Kills the run **and** the agent container immediately. That issue is marked `blocked` on the next run. |
+| `systemctl --user disable --now agent-queue.timer` | Turns it off entirely. |
 
 ### What a pause still does
 
@@ -569,7 +569,7 @@ that is due and has waited longest.
 | `fixed-issues` | 1 d | Closes open queue issues that a merged PR already fixed (see [When an issue closes](#when-an-issue-closes)). Skipped without a Claude run when nothing was merged. |
 | `ci-performance` | 7 d | Report: what makes CI slow, from the job and step times of recent runs (the runner fetches them). Every job over 2 minutes except e2e is an outlier. Workflow changes come as one `proposed` issue for you to approve. |
 | `app-performance` | 30 d | Report: thread, memory and wasted-work problems in the app's own code, up to 3 proposals. |
-| `deps-dependabot` | 7 d | Combines the open Dependabot PRs (and fixes for failing ones) into one PR on a `claude/` branch. GitHub Actions bumps are left for you to merge. |
+| `deps-dependabot` | 7 d | Combines the open Dependabot PRs (and fixes for failing ones) into one PR on an `agent/` branch. GitHub Actions bumps are left for you to merge. |
 | `deps-audit` | 7 d | Patch/minor upgrades that fix known vulnerabilities, only if tests pass. |
 | `lint-fix` | 7 d | Mechanical lint fixes, at most about 300 lines. |
 | `test-coverage` | 14 d | If coverage is under 80%, adds tests to the weakest important modules. Reports before and after. |
@@ -602,7 +602,7 @@ suite, release channels (edge, optional test, stable) with promotion and generat
   checks and no Claude run. It writes the table, and what happens next for each gap, to
   [`STANDARDS.md` on the data branch](../../blob/runner-data/STANDARDS.md).
 - **Closing gaps.** Each item says how its gaps get closed:
-  - `fix: pr`: one **standards uplift** PR (`claude/maint-standards-uplift-<date>`) closes every such gap at once,
+  - `fix: pr`: one **standards uplift** PR (`agent/maint-standards-uplift-<date>`) closes every such gap at once,
     one commit per item. It runs before ready issues, and again `retry_hours` (6) after a run that left gaps;
   - `fix: issue`: changes to `.github/workflows/`. The runner files **one** "Standards uplift: <repo>" `proposed`
     issue listing every gap. You approve it with `ready` (the repo needs `allow_workflows = true` in
@@ -686,7 +686,7 @@ What the bot should know about you and your repos, on every run. It lives in [`m
 - **Edit your preferences** on GitHub, from the phone if you like. They take effect at the next task.
 - **The bot learns through PRs.** Any task (and the weekly dream) can return `lessons`: a repo quirk, a command
   that works, a preference you stated in review. The runner commits them to **one** open PR on a
-  `claude/memory-*` branch, labelled `memory`, and keeps adding to it until it is merged or closed.
+  `agent/memory-*` branch, labelled `memory`, and keeps adding to it until it is merged or closed.
   Delete or reword lines before merging. A comment on that PR gets a follow-up like any other bot PR.
 - **It merges by itself** (`memory` in `[automerge.levels]`; a plain `auto_merge` for your queue repo in `repos.toml` goes
   first). An hour after the last lesson, but at most 3 hours after the first one that nobody reviewed, a separate
@@ -710,7 +710,7 @@ e.g. `http://<server-ip>:18100/`, reachable on the LAN or over the VPN.
   `/srv/cq-spool/`. Every compose file is checked first (`lint_preview()`), and gets the runner's ports and caps.
 - At most `max_previews` (2) at once. Builds run **one at a time, in order**: every waiting PR says "queued, N
   ahead". A new build stops the oldest running stack. Its e2e result is kept, so every PR still gets its
-  `claude-queue/preview-e2e` status. Torn down when the PR closes, or after `ttl_days` (5). A build waits for
+  `agent-queue/preview-e2e` status. Torn down when the PR closes, or after `ttl_days` (5). A build waits for
   the running agent task for at most `max_defer_min` (20), then runs next to it. Results reach the PR at the next
   sync: when a run starts and ends, and between tasks (`[issues] sync_minutes`). One previewer run
   starts no new build after `run_budget_min` (30); the rest wait for the next run.
@@ -724,7 +724,7 @@ e.g. `http://<server-ip>:18100/`, reachable on the LAN or over the VPN.
   preview-only keys kept on the server, mounted as files). `preview_profile` in `repos.toml` sets the default; label
   a PR `preview:demo` or `preview:live` to override it. Automated tests only ever use `demo`.
 - E2E gate: a repo whose contract names an `e2e` service gets its tests run against the demo preview after the
-  seed. The result is in the PR comment and a `claude-queue/preview-e2e` commit status; a failure starts a
+  seed. The result is in the PR comment and a `agent-queue/preview-e2e` commit status; a failure starts a
   follow-up like failing CI. 
 - E2E in GitHub Actions instead: `e2e_ci = "<check name>"` in `repos.toml` names the repo's own e2e job. On a commit
   where that job ran, it is the gate, and the preview is only there for you to look at: a preview that is queued,
@@ -785,7 +785,7 @@ the password (this signs every device out and ends all [API tokens](#the-api)), 
 | Button | What it does |
 |---|---|
 | Pause / Stop everything / Resume | Creates or removes `/srv/claude-runner/PAUSE`. [Pause](#what-a-pause-still-does) still finishes open PRs. The current task finishes first. A `PAUSE` file in your queue repo is shown, but only you can remove it, on GitHub. |
-| Check for work | Starts `claude-queue.service` instead of waiting for the timer. The burn window still applies. Not shown while everything is stopped. |
+| Check for work | Starts `agent-queue.service` instead of waiting for the timer. The burn window still applies. Not shown while everything is stopped. |
 | Burn this session / Stop burn | Runs tasks until the current Claude session resets, [whatever the pause and the window say](#burning-one-session). |
 | Refresh (under Claude usage) | Makes one tiny Claude call on the server that reports both limits, even while paused. It starts a 5-hour session if none is active. |
 | Clear cooldown | Deletes `state/cooldown.json`. |
@@ -838,7 +838,7 @@ answers, usually within a few minutes. It doesn't wait for the timer, the burn w
   limit of 30 replies a day. The page says which one it is.
 - **PR comments** still work as [feedback on the PR](#pr-follow-ups).
 
-Settings are under `[chat]` in `config.toml`; `enabled = false` turns it off. It needs the `claude-chat` service, which
+Settings are under `[chat]` in `config.toml`; `enabled = false` turns it off. It needs the `agent-chat` service, which
 `install-dashboard.sh` installs: run it again if the dashboard was set up before this existed. Until then the runner
 answers at its next sync.
 
@@ -863,22 +863,22 @@ npm run check                                    # API types, typecheck, lint, t
 
 ### How the dashboard works
 
-- **How it works:** `runner/bin/dashboard.py` runs as its own service, `claude-dashboard`. It reads `state/ui.json`,
+- **How it works:** `runner/bin/dashboard.py` runs as its own service, `agent-dashboard`. It reads `state/ui.json`,
   `state/events.jsonl` and the task logs, and it reads and writes `state/tasks.db` when tasks live there. It never calls GitHub or reads the GitHub and Claude tokens, and it restarts
   itself when its code or settings change. PRs and issues are as fresh as the last sync, shown at the top right.
 - **Claude usage** on Home has no timer of its own: it is what Claude Code last reported to a run or chat reply on this
   server, read from the running task's log and `state/metrics.db`. The page looks every 4 seconds. What you use on
   another computer or on claude.ai shows after the next run here, so each number says how old it is. **Refresh** stores
-  a request in `state/usage-check.json` and starts `claude-chat`, which makes a one-word call to Haiku. It works with chat
+  a request in `state/usage-check.json` and starts `agent-chat`, which makes a one-word call to Haiku. It works with chat
   turned off too. If an answer to a message is being written, the check comes after it; after 10 minutes it is dropped.
-- **PR buttons** only store a request. The dashboard then starts `claude-actions`, a service that runs
+- **PR buttons** only store a request. The dashboard then starts `agent-actions`, a service that runs
   `runner.py --pr-actions`, checks the PR on GitHub again and does it with the bot's token. It doesn't wait for a
   running task. If the service can't start, the runner does it at its next sync. A merge or hold request older than 30
   minutes is dropped.
-- **Messages on a task** are stored the same way, and `claude-chat` (`runner.py --chat`) answers them, with its own lock
-  next to `claude-queue`. It keeps each conversation's Claude session in `work/chats/<task>/` for 7 days. After that,
+- **Messages on a task** are stored the same way, and `agent-chat` (`runner.py --chat`) answers them, with its own lock
+  next to `agent-queue`. It keeps each conversation's Claude session in `work/chats/<task>/` for 7 days. After that,
   or when the chat's rules or memory change, it starts a new session and reads the conversation from the database again. Work that a message asks for is stored too. The dashboard starts
-  `claude-queue` when the time to undo it is over; a run that is going on takes it up after its task.
+  `agent-queue` when the time to undo it is over; a run that is going on takes it up after its task.
 - **Security:** it listens only on the LAN address and needs the password for everything but the empty page. Five
   wrong passwords block an address for 15 minutes. Sign-in lasts 30 days and is kept in the page's own storage, not in
   a cookie, because a cookie would also be sent to the PR previews on the same address. Everything written on the task
@@ -922,8 +922,8 @@ answer questions like "why didn't this PR merge?" from the API. It only sends GE
 
 1. In **Settings**, make a token named `claude-code` with all four scopes.
 2. Store it in the Keychain. The command asks for it, so it stays out of your shell history:
-   `security add-generic-password -a "$USER" -s claude-queue-api -w`
-3. Save the address: `mkdir -p ~/.config/claude-queue && echo 'http://<server-ip>:18080' > ~/.config/claude-queue/url`
+   `security add-generic-password -a "$USER" -s agent-queue-api -w`
+3. Save the address: `mkdir -p ~/.config/agent-queue && echo 'http://<server-ip>:18080' > ~/.config/agent-queue/url`
 
 To end its access, revoke the token in **Settings**.
 
@@ -958,7 +958,7 @@ If nothing arrives, look for `notifier failed` in `logs/runner.log`. To send eve
   - issue comments, and PRs where you're the requested reviewer;
   - [`RUN_LOG.md`](../../blob/runner-data/RUN_LOG.md), plus `research/` and `dreams/`, on the `runner-data` branch.
 - **On the server** (`sudo machinectl shell claude-runner@`):
-  - `journalctl --user -u claude-queue`, and `/srv/claude-runner/logs/runner.log`.
+  - `journalctl --user -u agent-queue`, and `/srv/claude-runner/logs/runner.log`.
   - Per task, `/srv/claude-runner/logs/<date>/<task-id>/` holds (a chat reply's id starts with `c`, such as `c12-…`):
     - `prompt.md`: exactly what Claude saw;
     - `podman-cmd.txt`;
@@ -986,7 +986,7 @@ If nothing arrives, look for `notifier failed` in `logs/runner.log`. To send eve
 Useful one-liners:
 ```
 python3 -m json.tool /srv/claude-runner/logs/*/<task-id>/claude.json | less   # task ids look like i12-202612160427
-systemctl --user list-timers claude-queue.timer          # next fire
+systemctl --user list-timers agent-queue.timer          # next fire
 ```
 
 ---
@@ -1213,7 +1213,7 @@ PR names one as "queue task 10001", without a link, because project repos can be
 | `run-queue.sh --no-publish --task <N> --ignore-window` | Runs Claude on issue N for real. Logs every "would push / would open PR". | No. It does use Claude capacity. |
 | `run-queue.sh --once --task <N> --ignore-window` | One real task, end to end. | Yes |
 | `run-queue.sh --no-publish --pr <owner/repo#N> --ignore-window` | A follow-up on one open bot PR (if it has feedback, failed CI or conflicts). Logs what it would push and comment. | No. It does use Claude capacity. |
-| `systemctl --user enable --now claude-queue.timer` | Turns on the schedule. | Yes |
+| `systemctl --user enable --now agent-queue.timer` | Turns on the schedule. | Yes |
 
 `run-queue.sh` lives at `/srv/claude-runner/app/runner/bin/run-queue.sh`. Use `octo-bot-playground` for experiments.
 
@@ -1262,14 +1262,14 @@ wants it needs `Bash(blender *)` in its `allowed_tools`.
 |---|---|
 | Nothing ever runs | `run-queue.sh --dry-run`: the gate line says why (window, PAUSE, cooldown). `systemctl --user list-timers` shows whether the timer is on. |
 | An issue is ignored | The dry run lists the reason: not written or relabelled by you, another state label, or the repo isn't in `repos.toml`. |
-| Every task fails right away | `claude.stderr`: an expired Claude token or an image problem. Run the smoke test: `podman run --rm --env-file secrets/claude.env localhost/claude-queue-agent:latest claude -p "Reply with just: ok"`. |
+| Every task fails right away | `claude.stderr`: an expired Claude token or an image problem. Run the smoke test: `podman run --rm --env-file secrets/claude.env localhost/agent-queue-agent:latest claude -p "Reply with just: ok"`. |
 | PRs never appear, the issue goes `blocked` | `verify.log` in the task's log dir: the clean test re-run failed. Fix `setup_cmd`/`test_cmd`. |
 | Claude can't run a command | `permission_denials` in `claude.json`. Add the rule to that repo's `allowed_tools`. |
 | "GitHub rate limit: waiting until …" in the log | Nothing to do. The runner waits and tries again: until the reset for the hourly limit, otherwise a minute at first and twice as long each time, for up to 65 minutes (3 for the dashboard's PR buttons). |
-| An MCP server didn't connect | Settings in the dashboard shows the last status. For a local one, start its command by hand in the agent's image: `podman run --rm -it localhost/claude-queue-agent:latest <command>`. |
+| An MCP server didn't connect | Settings in the dashboard shows the last status. For a local one, start its command by hand in the agent's image: `podman run --rm -it localhost/agent-queue-agent:latest <command>`. |
 | MCP secrets can't be saved or read | `echo ok \| systemd-creds encrypt --user --name=t - - \| systemd-creds decrypt --user --name=t - -` as `claude-runner` must print `ok`. It needs systemd 256 or newer (`systemctl --version`). |
 | Stuck "cooldown" | `cat state/cooldown.json`. Deleting it is safe. |
-| The dashboard doesn't open | `journalctl --user -u claude-dashboard`. No password or address: run `install-dashboard.sh`. Otherwise check the firewall for port 18080. |
+| The dashboard doesn't open | `journalctl --user -u agent-dashboard`. No password or address: run `install-dashboard.sh`. Otherwise check the firewall for port 18080. |
 | `systemctl --user` errors | Use `sudo machinectl shell claude-runner@`, not `su`. |
 
 ---
@@ -1367,7 +1367,7 @@ What deploys by itself after a merge:
 | `runner.py`, prompts, `MAINTENANCE.md`, `config.toml`, `repos.toml`, `settings.json` | At the next run (within 15 min) |
 | `runner/container/` or `claude_code_version` | `run-queue.sh` rebuilds the image before the next run (takes a few minutes; a failed build keeps the old image) |
 | `runner/bin/dashboard.py`, `runner/bin/api.py`, `runner/bin/mcp_servers.py`, `runner/bin/mcp_oauth.py`, `runner/bin/vault.py`, `runner/bin/dashboard-ui/` | Once the server has pulled it (at the next run); the dashboard restarts itself |
-| `runner/systemd/*` | **Not automatic**: re-run `app/runner/bin/install.sh octo-owner/my-queue` on the server (`install-dashboard.sh` for `claude-dashboard.service` and `claude-actions.service`) |
+| `runner/systemd/*` | **Not automatic**: re-run `app/runner/bin/install.sh octo-owner/my-queue` on the server (`install-dashboard.sh` for `agent-dashboard.service` and `agent-actions.service`) |
 
 ### CI and branch rules
 

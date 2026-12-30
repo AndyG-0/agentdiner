@@ -16,7 +16,7 @@ This README itself is not sent.
   comment says which, so review the rewrite. You can also prune by hand: fold related lessons into one line, delete
   what's no longer true.
 - **How the bot adds lessons:** a task's result can carry `lessons`. The runner commits them to one open PR on a
-  `claude/memory-*` branch, labelled `memory`, and keeps adding to it until it is merged or closed. It merges by
+  `agent/memory-*` branch, labelled `memory`, and keeps adding to it until it is merged or closed. It merges by
   itself after a clean review and a few quiet hours (the manual, "Memory"); `cq:hold` stops it. You can edit or delete
   lines before that, or comment on the PR to have the bot revise it.
 - Repo facts that a human contributor would also want (how to run, test, structure) belong in that repo's own

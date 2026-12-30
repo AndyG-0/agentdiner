@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""claude-queue runner.
+"""agent-queue runner.
 
 Works a GitHub-Issues queue with headless Claude Code (`claude -p`) running inside a rootless Podman
 container, during the last hours before the weekly usage reset. Python 3.11+ standard library only.
@@ -7,7 +7,7 @@ container, during the last hours before the weekly usage reset. Python 3.11+ sta
 Safety model (see docs/manual.md):
   * The container never gets a GitHub credential. Every GitHub write (push, PR, comment, label) happens
     in this process.
-  * The only refs ever pushed are explicit `refs/heads/claude/*` (or the queue repo's data branch),
+  * The only refs ever pushed are explicit `refs/heads/agent/*` (or the queue repo's data branch),
     and validate_push_ref() checks them first. There is no force push.
   * After the agent has run, this process never runs git inside the agent-writable checkout. The agent's
     branch is fetched into the trusted bare mirror, and all checks and pushes happen there.
@@ -45,9 +45,12 @@ from collections.abc import Callable, Collection
 from pathlib import Path
 from zoneinfo import ZoneInfo
 
-log = logging.getLogger("claude-queue")
+sys.path.insert(0, str(Path(__file__).resolve().parent))  # some load this file by its path
+import names as N  # noqa: E402
 
-MARKER = "<!-- claude-queue -->"
+log = logging.getLogger(N.NAME)
+
+MARKER = N.mark()
 NEEDS_USER = "needs-user"  # runner label: a proposal only the owner can carry out (a setting, an account, a key)
 RUN_NOW = "run-now"  # label: run this issue even outside the burn window
 MODEL_LABELS = {"model:opus": "opus", "model:sonnet": "sonnet"}  # owner labels: the model for this issue's runs
@@ -57,26 +60,26 @@ STATE_LABELS = ("ready", "in-progress", "review", "blocked", "done")
 ALLOW_WORKFLOWS = "allow-workflows"      # owner label: may change .github/workflows/ (or the repo's allow_workflows)
 WORKFLOW_REVIEW = "workflow-review"      # runner label: a workflow change is held for the owner's review
 APPROVE_WORKFLOWS = "approve-workflows"  # owner label: push the held commit (only if it is unchanged)
-# Labels on the bot's PRs in the project repos (the queue issue keeps STATE_LABELS). `claude-queue` tells them apart
+# Labels on the bot's PRs in the project repos (the queue issue keeps STATE_LABELS). `agent-queue` tells them apart
 # from Dependabot's at a glance; the source label says what started the PR; the state label mirrors the Confidence
 # comment: still being checked, ready for the owner, needs the owner, or stuck on a server-side e2e problem.
-BOT_PR_LABEL = "claude-queue"
+BOT_PR_LABEL = N.NAME
 PR_SOURCE_LABELS = {"issue": "cq:issue", "maint": "cq:maint"}
 PR_TESTING, PR_REVIEW, PR_BLOCKED, PR_E2E_STUCK = "cq:testing", "review", "blocked", "cq:e2e-stuck"
 PR_STATE_LABELS = (PR_TESTING, PR_REVIEW, PR_BLOCKED, PR_E2E_STUCK)
 PREVIEW_KEEP = "preview"  # owner label on a PR: bring its preview back and keep it up (pinned) until removed
 PR_LABEL_DEFS = {  # name: (color, description). Created in each project repo the first time the runner needs them.
-    BOT_PR_LABEL: ("5319e7", "Opened by claude-queue (not Dependabot)"),
-    "cq:issue": ("c5def5", "claude-queue: from a queue issue"),
-    "cq:maint": ("ededed", "claude-queue: from a maintenance run"),
-    PR_TESTING: ("fbca04", "claude-queue: checks still running (tests, review, e2e)"),
-    PR_REVIEW: ("1d76db", "claude-queue: every check passed; ready for your review"),
-    PR_BLOCKED: ("b60205", "claude-queue: a check failed and the bot stopped; needs you"),
-    PR_E2E_STUCK: ("d93f0b", "claude-queue: e2e could not run (server side), even after a retry"),
+    BOT_PR_LABEL: ("5319e7", "Opened by agent-queue (not Dependabot)"),
+    "cq:issue": ("c5def5", "agent-queue: from a queue issue"),
+    "cq:maint": ("ededed", "agent-queue: from a maintenance run"),
+    PR_TESTING: ("fbca04", "agent-queue: checks still running (tests, review, e2e)"),
+    PR_REVIEW: ("1d76db", "agent-queue: every check passed; ready for your review"),
+    PR_BLOCKED: ("b60205", "agent-queue: a check failed and the bot stopped; needs you"),
+    PR_E2E_STUCK: ("d93f0b", "agent-queue: e2e could not run (server side), even after a retry"),
     PREVIEW_KEEP: ("0e8a16", "Bring this PR's preview back and keep it up until the label is removed"),
-    "risk:low": ("0e8a16", "claude-queue risk: docs, tests, lock files or a small tested change"),
-    "risk:med": ("fbca04", "claude-queue risk: worth a normal review"),
-    "risk:high": ("b60205", "claude-queue risk: auth, data, infra, CI or a big change; read it closely"),
+    "risk:low": ("0e8a16", "agent-queue risk: docs, tests, lock files or a small tested change"),
+    "risk:med": ("fbca04", "agent-queue risk: worth a normal review"),
+    "risk:high": ("b60205", "agent-queue risk: auth, data, infra, CI or a big change; read it closely"),
     "cq:hold": ("5319e7", "Never merge this PR automatically"),
 }
 WORKFLOW_DIR = ".github/workflows/"
@@ -87,10 +90,8 @@ GATES_FILE = "gates.json"   # per PR: the last commit the runner pushed, with it
 TRUSTED_ACTION_OWNERS = ("actions", "github")  # other actions must be pinned to a full commit SHA
 WEEKDAYS = {d: i for i, d in enumerate(["mon", "tue", "wed", "thu", "fri", "sat", "sun"])}
 COMMENT_MAX = 60_000
-# agent-queue takes this code's place and gives its branches, comments and commit statuses its own name. After a switch
-# back to this code those must still count as the bot's, so it reads both names. What it creates gets its own name.
-BRANCH_PREFIXES = ("claude/", "agent/")
-SAFE_BRANCH = re.compile(r"^(?:claude|agent)/[a-z0-9][a-z0-9._-]*(/[a-z0-9][a-z0-9._-]*)*$")
+BRANCH_PREFIXES = N.BRANCH_PREFIXES
+SAFE_BRANCH = re.compile(rf"^{N.BRANCH_START}[a-z0-9][a-z0-9._-]*(/[a-z0-9][a-z0-9._-]*)*$")
 REPO_PATTERN = r"[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+"
 SECRET_ENV = ("GH_TOKEN", "GITHUB_TOKEN", "ANTHROPIC_API_KEY", "CLAUDE_CODE_OAUTH_TOKEN")
 # Git credential helper: reads the token from the environment, so it never appears on a command line.
@@ -118,7 +119,7 @@ class PushRefused(RunnerError):
 def validate_push_ref(branch: str, default_branch: str, extra_allowed: tuple[str, ...] = ()) -> str:
     """Return the full destination ref for a push, or raise PushRefused.
 
-    This check is what stands in for GitHub branch protection: only claude/* and agent/* branches (or an
+    This check is what stands in for GitHub branch protection: only agent/* and older claude/* branches (or an
     explicitly allowed name such as the queue repo's data branch) may be pushed, and never the default branch.
     """
     if not branch or not default_branch:
@@ -128,26 +129,25 @@ def validate_push_ref(branch: str, default_branch: str, extra_allowed: tuple[str
     if branch.startswith("refs/") or ":" in branch or ".." in branch or branch.endswith(".lock"):
         raise PushRefused(f"refusing suspicious ref {branch!r}")
     if branch not in extra_allowed and not SAFE_BRANCH.match(branch):
-        raise PushRefused(f"refusing branch outside claude/ and agent/: {branch!r}")
+        raise PushRefused(f"refusing branch outside agent/ and claude/: {branch!r}")
     return f"refs/heads/{branch}"
 
 
 def own_names(text: str | None) -> str:
-    """A text with agent-queue's markers as this code writes them, to look for a marker in it."""
-    return ((text or "").replace("<!-- agent-queue", "<!-- claude-queue")
-            .replace("\nProposed by agent-queue ", PROPOSED_BY))
+    """A text with the bot's older markers as this code writes them, to look for a marker in it."""
+    return N.current(text)
 
 
 def own_statuses(rollup: list[dict] | None) -> list[dict]:
-    """A PR's checks with agent-queue's commit statuses under this code's names. Of two for the same thing, the newer."""
+    """A PR's checks with the bot's older commit statuses under their current names. Of two for the same thing, the newer."""
     out: list[dict] = []
     at: dict[str, int] = {}
     for c in rollup or []:
-        name = str(c.get("context") or "")
-        if name.startswith("agent-queue/"):
-            name = "claude-queue/" + name.removeprefix("agent-queue/")
+        was = str(c.get("context") or "")
+        name = N.current_status(was)
+        if name != was:
             c = {**c, "context": name}
-        if not name.startswith("claude-queue/"):
+        if not name.startswith(f"{N.NAME}/"):
             out.append(c)
         elif name not in at:
             at[name] = len(out)
@@ -288,7 +288,7 @@ MEMORY_MAX_BYTES = 6000          # per file; scripts/validate.py fails CI above 
 MEMORY_CONDENSE_TARGET = 4500    # a condensed file aims here, so the next lesson doesn't condense it again
 MAX_LESSONS_PER_TASK = 5
 LESSON_MAX_CHARS = 300
-MEMORY_BRANCH_PREFIX = "claude/memory-"
+MEMORY_BRANCH_PREFIX = f"{N.BRANCH_PREFIX}memory-"
 MEMORY_BRANCHES = tuple(f"{p}memory-" for p in BRANCH_PREFIXES)
 MEMORY_GATE = "memory"           # record_gate(kind=): lessons committed through GitHub's API, with no test run
 MEMORY_REVIEW_AFTER_H = 1        # a memory PR's head is reviewed once it is this old: lessons come in bursts
@@ -544,7 +544,7 @@ DEFAULT_REF_GUARD = re.compile(
 
 def release_trigger_ok(code: str, default_branch: str) -> bool:
     """A release workflow: runs only on a push to the default branch and/or of tags, and/or on `workflow_dispatch`
-    (the promote button, and claude-queue's release issues). The one place job-token writes are allowed."""
+    (the promote button, and agent-queue's release issues). The one place job-token writes are allowed."""
     trig = workflow_triggers(code)
     if not trig or not set(trig) <= {"push", "workflow_dispatch"}:
         return False
@@ -737,7 +737,7 @@ PREVIEW_SERVICE_KEYS = {"build", "image", "environment", "command", "entrypoint"
 PREVIEW_PROFILES = ("demo", "live")
 # The e2e service: only `compose run` for the contract's `e2e` command starts it, never `up`.
 PREVIEW_E2E_PROFILE = "e2e"
-PREVIEW_E2E_CONTEXT = "claude-queue/preview-e2e"  # the commit status the runner posts for it
+PREVIEW_E2E_CONTEXT = f"{N.NAME}/preview-e2e"  # the commit status the runner posts for it
 PREVIEW_MAX_E2E_S = 1800
 PREVIEW_BUILD_KEYS = {"context", "dockerfile", "args", "target"}
 PREVIEW_VOLUME_KEYS = {"type", "source", "target", "read_only", "volume"}
@@ -1007,7 +1007,7 @@ def lint_preview(compose: dict, contract: dict) -> list[str]:
     return p
 
 
-PREVIEW_MARKER = "<!-- claude-queue:preview -->"
+PREVIEW_MARKER = N.mark("preview")
 
 
 LOCAL_PREVIEW_KEYS = ("host", "link_host")
@@ -1153,7 +1153,7 @@ def e2e_status(e2e: dict | None) -> tuple[str, str] | None:
 
 # ---- the independent review and the sticky Confidence comment ----------------------------------
 
-CONFIDENCE_MARKER = "<!-- claude-queue:confidence -->"
+CONFIDENCE_MARKER = N.mark("confidence")
 REVIEW_SEVERITIES = ("high", "medium", "low")
 DOCS_ONLY = re.compile(r"(^|/)(docs?/.*|[^/]*\.(md|mdx|rst|txt|png|jpe?g|gif|svg|webp)|LICEN[SC]E[^/]*)$", re.I)
 PR_URL = re.compile(r"/pull/(\d+)$")
@@ -1399,8 +1399,8 @@ def review_next(st: dict, head: str, findings: list[dict], fixes_left: int,
 
 
 def ci_summary(rollup: list[dict] | None) -> tuple[str, str]:
-    """(icon, text) for GitHub CI in the Confidence comment. claude-queue's own statuses have their own rows."""
-    rollup = [c for c in rollup or [] if not str(c.get("context") or c.get("name") or "").startswith("claude-queue/")]
+    """(icon, text) for GitHub CI in the Confidence comment. agent-queue's own statuses have their own rows."""
+    rollup = [c for c in rollup or [] if not str(c.get("context") or c.get("name") or "").startswith(f"{N.NAME}/")]
     failed, pending = check_summary(rollup)
     if failed:
         return "❌", "failed: " + ", ".join(f"`{c['name']}`" for c in failed[:5])
@@ -1712,7 +1712,7 @@ def confidence_comment(head: str, rows: list[tuple[str, str, str]], draft: bool,
     lines += brief or []
     lines += ["", "| | Gate | Result |", "|---|---|---|"]
     lines += [f"| {i} | {g} | {t.replace('|', '/')} |" for i, g, t in rows]
-    lines += ["", "_Updated by claude-queue on every run. ➖ means the row holds nothing up._"]
+    lines += ["", "_Updated by agent-queue on every run. ➖ means the row holds nothing up._"]
     return "\n".join(lines)
 
 
@@ -1808,8 +1808,8 @@ def issue_feedback(issue: dict, owner: str, bot: str, since: dt.datetime | None 
 
 
 # ---- queue issue lifecycle: close when done, one status comment ----------------------------------------------
-ISSUE_STATUS_MARKER = "<!-- claude-queue:status -->"
-CHAT_MARKER = "<!-- claude-queue:chat -->"  # on a reply from the chat lane (Runner.chat)
+ISSUE_STATUS_MARKER = N.mark("status")
+CHAT_MARKER = N.mark("chat")  # on a reply from the chat lane (Runner.chat)
 CLOSED_UNMERGED = "was closed without merging"  # in the comment that hands such a PR's issue back to the owner
 ALREADY_DONE = "already done"  # outcome: the agent confirmed the default branch has all of it, so the issue was closed
 ISSUES_DEFAULTS = {"close_on_merge": True, "close_fixed": True, "close_already_done": True, "auto_close_days": 7,
@@ -2117,12 +2117,12 @@ def fix_report(items: list[dict], st: dict, max_item: int, max_total: int, pendi
 
 
 def pr_origin(branch: str) -> tuple[str | None, int | str | None]:
-    """('issue', N) for claude/<N>-slug, ('maint', item_id) for claude/maint-<item>-<date>, else (None, None).
-    The same for agent/."""
-    m = re.match(r"^(?:claude|agent)/(\d+)-", branch or "")
+    """('issue', N) for agent/<N>-slug, ('maint', item_id) for agent/maint-<item>-<date>, else (None, None).
+    The same for the older claude/."""
+    m = re.match(rf"^{N.BRANCH_START}(\d+)-", branch or "")
     if m:
         return "issue", int(m.group(1))
-    m = re.match(r"^(?:claude|agent)/maint-([a-z0-9-]+?)-\d{8}(?:-r\d+)?$", branch or "")
+    m = re.match(rf"^{N.BRANCH_START}maint-([a-z0-9-]+?)-\d{{8}}(?:-r\d+)?$", branch or "")
     if m:
         return "maint", m.group(1)
     return None, None
@@ -2156,10 +2156,10 @@ def pr_state_label(rows: list[tuple[str, str, str]], draft: bool) -> str | None:
 
 def pr_label_changes(current: list[str], branch: str, state: str | None,
                      risk: str | None = None) -> tuple[list[str], list[str]]:
-    """(add, remove) to bring a bot PR's labels to: claude-queue, its source label, `state` (if not None) and its
+    """(add, remove) to bring a bot PR's labels to: agent-queue, its source label, `state` (if not None) and its
     risk label (if given)."""
     have = set(current)
-    want = {BOT_PR_LABEL} | ({pr_source_label(branch)} - {None})
+    want = ({BOT_PR_LABEL} if not have & set(N.OLD_NAMES) else set()) | ({pr_source_label(branch)} - {None})
     if state:
         want.add(state)
     if risk in RISK_LABELS:
@@ -2175,7 +2175,7 @@ def pr_label_changes(current: list[str], branch: str, state: str | None,
 RISK_LEVELS = ("low", "medium", "high")
 RISK_LABELS = {"low": "risk:low", "medium": "risk:med", "high": "risk:high"}
 RISK_ICON = {"low": "🟢", "medium": "🟡", "high": "🔴"}
-RELAY_MARKER = "<!-- claude-queue:relayed -->"  # on the bot's copy of a comment the owner wrote in the dashboard
+RELAY_MARKER = N.mark("relayed")  # on the bot's copy of a comment the owner wrote in the dashboard
 PR_ACTION_MAX_AGE_MIN = 30  # a merge or hold asked for longer ago than this isn't done any more
 HOLD_LABEL = "cq:hold"  # owner label: never merge this PR automatically
 MERGE_STOPPED = "🤖 Auto-merge waits: "  # a merge that is due, while everything is stopped
@@ -2283,7 +2283,7 @@ def proposal_hold(p: dict, repo_ok: bool, item_id: str | None, chained: bool, cr
     return None
 
 
-PROPOSED_BY = "\nProposed by claude-queue "  # near the start of every proposal's text, which begins with MARKER
+PROPOSED_BY = f"\nProposed by {N.NAME} "  # near the start of every proposal's text, which begins with MARKER
 PROPOSAL_CAP_EXEMPT = ("security-scan",)  # maintenance items that still file when a repo is at its proposal cap
 _TITLE_STOP = {"a", "an", "the", "and", "or", "of", "to", "in", "on", "for", "with", "from", "by", "is", "are", "it"}
 
@@ -2600,7 +2600,7 @@ def digest_body(prs: dict[str, dict], waiting: list[str], now: dt.datetime,
     if waiting:
         out += ["", "### Queue issues waiting for open PRs to be merged", ""] + [f"- {w}" for w in waiting]
     out += triage_lines(proposals or {})
-    out += ["", "_Edited in place by claude-queue on every run; one comment a day lists what changed. Risk comes from "
+    out += ["", "_Edited in place by agent-queue on every run; one comment a day lists what changed. Risk comes from "
             "the files a PR touches, its size and the independent review._"]
     return "\n".join(out)
 
@@ -2835,9 +2835,9 @@ STD_FIXES = ("pr", "issue", "owner")
 STD_ICON = {"met": "✅", "partial": "🟡", "gap": "❌", "n/a": "➖", "unknown": "❔", "error": "⚠️"}
 # Bot branches that close standards gaps: the uplift (every gap at once; its items are kept in standards.json
 # `uplifts`) and the older one-item standards-fix branches.
-STD_BRANCH = re.compile(r"^(?:claude|agent)/maint-standards-(?:fix-([a-z0-9-]+?)|uplift)-\d{8}(?:-r\d+)?$")
+STD_BRANCH = re.compile(rf"^{N.BRANCH_START}maint-standards-(?:fix-([a-z0-9-]+?)|uplift)-\d{{8}}(?:-r\d+)?$")
 UPLIFT = "standards-uplift"  # the MAINTENANCE.md item that closes a repo's `fix: pr` gaps in one PR
-UPLIFT_MARK = "<!-- claude-queue:standard "  # in the body of a standards uplift issue (exempt from the gate)
+UPLIFT_MARK = f"<!-- {N.NAME}:standard "  # in the body of a standards uplift issue (exempt from the gate)
 # Container files of the app itself; test images (e2e, the preview contract's own) are not held to the standard.
 STD_CONTAINERFILE = re.compile(r"(?:^|/)(?:Containerfile|Dockerfile)(?:\.[A-Za-z0-9_.-]+)?$")
 STD_NOT_APP = re.compile(r"(?:^|/)(?:\.preview|e2e|[^/]*-e2e|tests?|examples?|node_modules|\.devcontainer|vendor)/")
@@ -3430,7 +3430,7 @@ class Task:
     issue: dict | None = None
     item: MaintItem | None = None
     note: str = ""             # e.g. why it is a blocked-setup task, or how it was trusted
-    branch: str = ""           # claude/* branch the agent commits on (set when the checkout is prepared)
+    branch: str = ""           # agent/* branch the agent commits on (set when the checkout is prepared)
     urgent: bool = False       # issue carries the run-now label
     pr: dict | None = None     # follow-ups: the open bot PR being followed up
     reasons: list = dataclasses.field(default_factory=list)   # follow-ups: feedback | ci | conflict | review
@@ -3492,6 +3492,7 @@ LAST_PULL_FILE = "last-pull"         # when the checkouts were last updated (als
 STREAM_KEEP_DAYS = 30
 RUNNER_FILE = Path(__file__).resolve()
 APP_DIR = RUNNER_FILE.parent.parent.parent  # the checkout this code runs from: <home>/app on a server
+NAMES_FILE = RUNNER_FILE.with_name("names.py")
 TASKS_FILE = RUNNER_FILE.with_name("tasks.py")
 METRICS_FILE = RUNNER_FILE.with_name("metrics.py")
 MCP_FILE = RUNNER_FILE.with_name("mcp_servers.py")
@@ -3538,6 +3539,7 @@ def file_sha(path: Path) -> str | None:
 
 
 LOADED_CODE_SHA = file_sha(RUNNER_FILE)  # the code this process runs: a pull that changes the file ends the run
+LOADED_NAMES_SHA = file_sha(NAMES_FILE)
 LOADED_TASKS_SHA = file_sha(TASKS_FILE)  # the same for the task store
 LOADED_METRICS_SHA = file_sha(METRICS_FILE)
 LOADED_MCP_SHA = [file_sha(f) for f in MCP_PARTS]
@@ -5186,8 +5188,8 @@ class Runner:
         return path
 
     def prepare_checkout(self, task: Task, mirror: Path, default: str) -> tuple[Path, str]:
-        base = (f"claude/{task.issue['number']}-{slugify(task.issue['title'])}" if task.issue
-                else f"claude/maint-{task.item.id}-{self.now():%Y%m%d}")
+        base = N.BRANCH_PREFIX + (f"{task.issue['number']}-{slugify(task.issue['title'])}" if task.issue
+                                  else f"maint-{task.item.id}-{self.now():%Y%m%d}")
         branch, n = base, 1
         while run(["git", "-C", mirror, "show-ref", "--verify", "--quiet", f"refs/heads/{branch}"],
                   check=False).returncode == 0:
@@ -6022,7 +6024,7 @@ class Runner:
             pr_body = neutralize_closing_refs(pr_body, issue["number"], self.queue_repo, self.tasks.ref)
         src = self.tasks.source(issue["number"]) if issue else f"maintenance `{task.item.id}`"
         tested = {True: "passed in a clean re-run", None: "**untested** (no test_cmd in repos.toml)"}[tests_ok]
-        pr_body += (f"\n\n---\n{MARKER}\nOpened by claude-queue from {src}. Tests: {tested}. "
+        pr_body += (f"\n\n---\n{MARKER}\nOpened by agent-queue from {src}. Tests: {tested}. "
                     f"Commits: {commits}. @{self.owner}, please review; the bot never merges.")
         pr_body = startup_note(files) + test_plan_section(result.get("test_plan")) + "## What changed\n\n" + pr_body
         if self.is_own(task.repo):
@@ -7603,7 +7605,7 @@ class Runner:
         (cfgdir / "settings.json").write_text(json.dumps(settings, indent=2))
         (cfgdir / "system.md").write_text(rules)
         (logdir / "prompt.md").write_text(rules + "\n\n---\n\n" + prompt)
-        # Not cq-…: claude-queue.service removes those when a run of its own ends.
+        # Not cq-…: agent-queue.service removes those when a run of its own ends.
         name = f"cqchat-{run_id}"
         cl = self.cfg["claude"]
         cmd = self.podman_base(name, CHAT_CPUS, CHAT_MEMORY) + [
@@ -7655,7 +7657,7 @@ class Runner:
         return link
 
     def propose_lessons(self, task: Task, raw) -> None:
-        """Turn the agent's `lessons` into commits on one open `claude/memory-*` PR against the queue repo. Nothing
+        """Turn the agent's `lessons` into commits on one open `agent/memory-*` PR against the queue repo. Nothing
         becomes memory until that PR merges: by the owner, or by itself after a review (auto_merge_step). Best effort:
         a failure is logged and never fails the task."""
         lessons = normalize_lessons(raw, lambda r: r in self.repos)
@@ -7796,7 +7798,7 @@ class Runner:
         tmp.replace(path)
 
     def sync_preview_code(self) -> None:
-        """Ship previewer.py, runner.py (its checks) and the previewer's config to <spool>/code/, where the
+        """Ship previewer.py, runner.py and names.py (its checks) and the previewer's config to <spool>/code/, where the
         previewer runs them from. Deploys with the rest of the runner when main changes."""
         code = self.preview_spool() / "code"
         if self.readonly or not code.is_dir():
@@ -7821,7 +7823,7 @@ class Runner:
                "edge_service_memory": self.edge_cfg().get("service_memory", "1g"),
                "ghcr_owner": getattr(self, "owner", "").lower()}
         files = {"previewer.json": json.dumps(cfg, indent=2).encode()}
-        for rel in ("bin/runner.py", "bin/previewer.py", "bin/cq-gate.py", "bin/install-previewer.sh",
+        for rel in ("bin/names.py", "bin/runner.py", "bin/previewer.py", "bin/cq-gate.py", "bin/install-previewer.sh",
                     "systemd/claude-preview.service",
                     "systemd/claude-preview.path", "systemd/claude-preview.timer"):
             files[Path(rel).name] = (self.app / "runner" / rel).read_bytes()
@@ -8085,7 +8087,7 @@ class Runner:
 
     # ---- edge copies: one long-lived copy per repo of its default branch, on the released images -------
     EDGE_FILE = "edges.json"
-    EDGE_MARKER = "<!-- claude-queue:edge {} -->"
+    EDGE_MARKER = N.mark("edge {}")
 
     def edge_cfg(self) -> dict:
         return self.cfg.get("edge", {})
@@ -8708,7 +8710,7 @@ class Runner:
             return (f"### `{s.id}`: {s.title}\n\nThe check found ({row[s.id][0]}): {row[s.id][1]}.\n\n{s.text}{tpl}")
 
         def body(templates: bool) -> str:
-            return (f"{MARKER}\n{UPLIFT_MARK}{repo}::{','.join(s.id for s in covered)} -->\nProposed by claude-queue "
+            return (f"{MARKER}\n{UPLIFT_MARK}{repo}::{','.join(s.id for s in covered)} -->\nProposed by agent-queue "
                     f"from the standards scorecard (repo: `{repo}`). Not worked on until {self.owner} relabels it "
                     f"`ready`.\n\nrepo: {repo}\n\nBring `{repo}` up to standard in **one PR**: close every gap "
                     f"below ({ids}), in this order, fitted to how the repo already works. New feature work for "
@@ -8903,7 +8905,8 @@ class Runner:
         """A pull brought new runner code. This process still runs the old code, which may lack a fix (on Dec 25 a
         run that started before #258 kept opening second PRs for an hour after it merged), so it takes no more work."""
         return any(loaded and now and now != loaded for loaded, now in (
-            (LOADED_CODE_SHA, file_sha(RUNNER_FILE)), (LOADED_TASKS_SHA, file_sha(TASKS_FILE)),
+            (LOADED_CODE_SHA, file_sha(RUNNER_FILE)), (LOADED_NAMES_SHA, file_sha(NAMES_FILE)),
+            (LOADED_TASKS_SHA, file_sha(TASKS_FILE)),
             (LOADED_METRICS_SHA, file_sha(METRICS_FILE)), *zip(LOADED_MCP_SHA, map(file_sha, MCP_PARTS))))
 
     def open_pr_now(self, issue: dict) -> dict | None:
@@ -8938,7 +8941,7 @@ class Runner:
         self.ui_sync()
 
     def safe_pr_actions(self) -> None:
-        """claude-actions.service does these at once; this is for when it isn't installed or didn't start."""
+        """agent-actions.service does these at once; this is for when it isn't installed or didn't start."""
         try:
             if not self.readonly:
                 self.pr_actions()
@@ -8946,7 +8949,7 @@ class Runner:
             log.warning("PR actions failed: %s", str(e)[-300:])
 
     def safe_chat(self) -> None:
-        """The same for claude-chat.service."""
+        """The same for agent-chat.service."""
         try:
             if not self.readonly:
                 self.chat(catch_up=True)
@@ -9177,10 +9180,10 @@ def parse_args(argv=None) -> argparse.Namespace:
     ap.add_argument("--close-moved", action="store_true",
                     help="with --switch-store local: also close the moved issues on GitHub, with a comment")
     ap.add_argument("--pr-actions", action="store_true",
-                    help="do what was asked for on the dashboard's PR pages (claude-actions.service), then exit")
+                    help="do what was asked for on the dashboard's PR pages (agent-actions.service), then exit")
     ap.add_argument("--chat", action="store_true",
                     help="answer the messages on the dashboard's task pages, and refresh the Claude usage if that was "
-                         "asked for (claude-chat.service), then exit")
+                         "asked for (agent-chat.service), then exit")
     ap.add_argument("--now", help="pretend it is this ISO time, e.g. 2026-12-17T12:00:00+00:00 (testing)")
     ap.add_argument("-v", "--verbose", action="store_true")
     return ap.parse_args(argv)

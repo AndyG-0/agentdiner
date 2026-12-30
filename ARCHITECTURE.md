@@ -1,18 +1,19 @@
 # Architecture
 
-How claude-queue is put together, for anyone changing it and for the `code-smells` review. [docs/manual.md](docs/manual.md) says what it
+How agent-queue is put together, for anyone changing it and for the `code-smells` review. [docs/manual.md](docs/manual.md) says what it
 does and how to operate it; this file says where things live, how they talk, and which lines must not be crossed.
 
 ## Components
 
 | Component | Code | Runs as | What it does |
 |---|---|---|---|
-| Runner | `runner/bin/runner.py` | `claude-runner`, `claude-queue.service` (timer every 15 min) via `run-queue.sh` | Every decision and every GitHub write: gate, pick, clone, start the agent, check its diff, re-run tests, push, open PRs, comment, label. |
+| Runner | `runner/bin/runner.py` | `claude-runner`, `agent-queue.service` (timer every 15 min) via `run-queue.sh` | Every decision and every GitHub write: gate, pick, clone, start the agent, check its diff, re-run tests, push, open PRs, comment, label. |
+| Names | `runner/bin/names.py` | loaded by the runner, the dashboard and the previewer | The names of branches, comments, labels and commit statuses: one to write, and the older ones (claude-queue) that are still read. |
 | Task store | `runner/bin/tasks.py` | loaded by the runner and the dashboard | Reads and changes tasks: GitHub issues or `state/tasks.db` (`[tasks] store`). Returns `gh --json` shapes either way. |
 | Metrics | `runner/bin/metrics.py` (write), `dashboard_metrics.py` (read) | loaded by the runner / the dashboard | `state/metrics.db`: what each Claude run used and what came of it. |
 | MCP servers | `runner/bin/mcp_servers.py`, `mcp_oauth.py`, `vault.py` | loaded by the runner and the dashboard | Which MCP servers a run gets, their encrypted secrets (`systemd-creds`), OAuth sign-in. |
 | Agent | `runner/container/` | one rootless Podman container per task, as the image's `node` user | `claude -p` with no GitHub credential. Sees only `/work` (the clone), `/out` (result), `/cfg` (read-only settings and prompt), a kept session home at `/claude` when the task has one, and, for MCP, `/mcp-auth`. |
-| Dashboard | `runner/bin/dashboard.py`, `api.py`, `dashboard_tasks.py`; UI in `runner/dashboard-app/`, built into `runner/bin/dashboard-ui/dist/` | `claude-runner`, `claude-dashboard.service` | Web page and `/api/v1` on the LAN. Reads state and logs; its buttons write request files or start `claude-queue`, `claude-actions` (`runner.py --pr-actions`) or `claude-chat` (`runner.py --chat`). |
+| Dashboard | `runner/bin/dashboard.py`, `api.py`, `dashboard_tasks.py`; UI in `runner/dashboard-app/`, built into `runner/bin/dashboard-ui/dist/` | `claude-runner`, `agent-dashboard.service` | Web page and `/api/v1` on the LAN. Reads state and logs; its buttons write request files or start `agent-queue`, `agent-actions` (`runner.py --pr-actions`) or `agent-chat` (`runner.py --chat`). |
 | Previewer | `runner/bin/previewer.py`, `cq-gate.py` | `claude-preview`, a separate user with no GitHub token | Builds and runs per-PR preview stacks and edge copies with `podman compose`. |
 | Config | The instance, a private repo (example: `examples/instance/`): `config.toml`, `repos.toml`, `memory/`, and its own `MAINTENANCE.md` or `STANDARDS.md` if it has one. This repo: the defaults of those two, and `prompts/` | read from `<home>/queue` (the instance, on `main`) and `<home>/app` (this repo, on `main` or the `[self] channel` tag) | What the runner may do, for which repos, with which prompts. |
 | Checks | `scripts/validate.py`, `runner/tests/` | CI and the clean test re-run | Config, sandbox and prompt checks; unit tests for the runner. |
@@ -23,7 +24,7 @@ does and how to operate it; this file says where things live, how they talk, and
 systemd timer ─► run-queue.sh ─► update queue/ and app/ ─► build-image.sh --if-changed ─► runner.py
 runner.py ─► gh / git (bot token) ─────────────────────────────────────────► GitHub
 runner.py ─► podman run (agent image) ─► /out/result.json + commits in /work ─► runner.py
-runner.py ─► bare mirror (fetch the agent's branch via neutralised upload-pack) ─► checks ─► push claude/*
+runner.py ─► bare mirror (fetch the agent's branch via neutralised upload-pack) ─► checks ─► push agent/*
 runner.py ─► /srv/cq-spool/requests ─► previewer.py ─► /srv/cq-spool/results ─► runner.py
 dashboard.py ─► state/*.json, state/*.db, logs/ (read) ; request files, systemctl --user start (write)
 ```
@@ -52,7 +53,7 @@ dashboard.py ─► state/*.json, state/*.db, logs/ (read) ; request files, syst
 
 - **The agent container never gets a GitHub credential**, and `runner.py` never runs git inside the agent-writable
   checkout after the agent ran: the branch is fetched into the trusted bare mirror and checked and pushed from there.
-- **Only `claude/*` refs (and the data branch) are pushed**, always through `validate_push_ref()`, never with force.
+- **Only `agent/*` refs (and the data branch) are pushed**, always through `validate_push_ref()`, never with force.
 - **Workflow changes are held**: a diff under `.github/workflows/` is pinned in the mirror and pushed with the
   workflow-scoped token only after `approve-workflows` on that exact commit.
 - **Trust comes from API events, not text**: who wrote a task or added `ready` is read from label events; third-party

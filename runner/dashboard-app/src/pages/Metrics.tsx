@@ -54,7 +54,7 @@ function Choices<T extends string | number>({label, options, value, choose}: {
 }
 
 export function MetricsPage() {
-  useTitle("Metrics · claude-queue");
+  useTitle("Metrics · agent-queue");
   const [days, setDays] = useState<number>(30);
   const {data: m, error, isPlaceholderData} = useMetrics(days);
   return (

@@ -21,7 +21,7 @@ OWNER_FILES = (
     "prompts/task-code.md",
     "runner/bin/runner.py",
     "runner/container/settings.json",
-    "runner/systemd/claude-queue.service",
+    "runner/systemd/agent-queue.service",
     "scripts/validate.py",
     ".github/workflows/ci.yml",
     "MAINTENANCE.md",
@@ -134,8 +134,8 @@ class GuardrailTests(Folders):
         r = self.runner()
         self.assertTrue(r.is_memory(INSTANCE, "memory/LESSONS.md"))
         self.assertFalse(r.is_memory(APP, "memory/LESSONS.md"))
-        self.assertTrue(r.is_memory_pr(INSTANCE, "claude/memory-1"))
-        self.assertFalse(r.is_memory_pr(APP, "claude/memory-1"))
+        self.assertTrue(r.is_memory_pr(INSTANCE, "agent/memory-1"))
+        self.assertFalse(r.is_memory_pr(APP, "agent/memory-1"))
 
     def test_the_warning_on_a_pr(self) -> None:
         r = self.runner()

@@ -34,7 +34,7 @@ export const status = (some: Partial<Schemas["Status"]> = {}): Schemas["Status"]
   now: new Date().toISOString(), build: "one", at: AT, synced_at: AT, mode: "idle", task: null, crashed: false, paused: null,
   stopped: false, local_pause: false, cooldown: null, window: {closed: null, opens: null}, burn: null, can_burn: false, store: "local", store_problem: null, queue: [],
   queue_at: AT, tasks: {needs: [], unread: [], proposals: 0}, blocked: [], prs: [], recent: [], limits: null, usage_check: null,
-  version: {sha: "abcdef1234", at: AT, subject: "Newest commit", waiting: null, last_pull: AT, stop_requested: false},
+  version: {sha: "abcdef1234", at: AT, subject: "Newest commit", waiting: null, last_pull: AT, source: "https://github.com/someone/agent-queue", stop_requested: false},
   ...some,
 });
 
@@ -78,7 +78,7 @@ export const detail = (some: Partial<Schemas["TaskDetail"]> = {}): Schemas["Task
 export const pr = (some: Partial<Schemas["PrDetail"]> = {}): Schemas["PrDetail"] => ({
   key: "me/app#7", repo: "me/app", number: 7, url: "https://github.com/me/app/pull/7", title: "Fix it", effort: "bug", group: "ready",
   risk: "low", summary: "", draft: false, hold: false, merge_at: "", merge_note: "", waiting: "", busy: "", merged: false, seen: "seen", risk_reasons: [], state: "OPEN",
-  head: "c0ffee", branch: "claude/fix", base: "main", body: "Text", created: AT, conflict: false, rows: [["✅", "CI", "passed"]],
+  head: "c0ffee", branch: "agent/fix", base: "main", body: "Text", created: AT, conflict: false, rows: [["✅", "CI", "passed"]],
   review: null, files: [], changed_files: 0, additions: 0, deletions: 0, own_files: [], comments: [], request: null,
   actions: ["comment", "hold", "merge"], preview: "", ...some,
 });

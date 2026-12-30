@@ -14,6 +14,7 @@ from pathlib import Path
 from zoneinfo import ZoneInfo
 
 import metrics as M
+import names as N
 
 DAYS = (7, 30, 90, 365)
 SESSION, WEEK = dt.timedelta(hours=5), dt.timedelta(days=7)
@@ -121,8 +122,8 @@ def between(start: str, end: str) -> float:
 
 
 def issue_of(branch: str) -> int | None:
-    """The task that a PR's branch (claude/12-some-words) is for, as runner.pr_origin()."""
-    found = re.match(r"(?:claude|agent)/(\d+)-", branch)
+    """The task that a PR's branch (agent/12-some-words) is for, as runner.pr_origin()."""
+    found = re.match(rf"{N.BRANCH_START}(\d+)-", branch)
     return int(found[1]) if found else None
 
 
@@ -453,10 +454,10 @@ class Report:
             issue, branch = issue_of(pr["branch"]), pr["branch"]
             if issue is not None:
                 source = "proposal" if issue in proposed else "task"
-            elif branch.startswith(("claude/maint-", "agent/maint-")):
+            elif re.match(f"{N.BRANCH_START}maint-", branch):
                 source = "maintenance"
             else:
-                source = "memory" if branch.startswith(("claude/memory-", "agent/memory-")) else "other"
+                source = "memory" if re.match(f"{N.BRANCH_START}memory-", branch) else "other"
             rows[source][pr["state"].lower()] += 1
             if pr["state"] == "MERGED":
                 took.append(between(pr["opened_at"], pr["ended_at"]))

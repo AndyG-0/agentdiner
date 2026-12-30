@@ -1,5 +1,5 @@
 [Unit]
-Description=claude-queue previewer (builds and starts per-PR preview stacks; no GitHub credentials)
+Description=agent-queue previewer (builds and starts per-PR preview stacks; no GitHub credentials)
 After=network-online.target
 Wants=network-online.target
 

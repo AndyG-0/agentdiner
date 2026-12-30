@@ -56,7 +56,7 @@ class Local(Home):
         return T.label_names(self.bot.view(n, "labels"))
 
     def hold(self, n: int, sha: str) -> None:
-        rec = {"sha": sha, "repo": "Owner/app", "branch": "claude/x", "files": [".github/workflows/ci.yml"]}
+        rec = {"sha": sha, "repo": "Owner/app", "branch": "agent/x", "files": [".github/workflows/ci.yml"]}
         (self.home / "state" / D.R.PENDING_FILE).write_text(json.dumps({str(n): rec}))
         self.bot.label(n, add=D.R.WORKFLOW_REVIEW)
 
@@ -249,7 +249,7 @@ class Unread(Local):
         n = self.add()
         self.bot.add_status(n, f"{D.R.ISSUE_STATUS_MARKER}\nqueued")
         self.assertEqual(self.bot.unread(), set())
-        self.bot.comment(n, "<!-- agent-queue:status -->\nqueued")  # what agent-queue wrote, before a switch back
+        self.bot.comment(n, "<!-- claude-queue:status -->\nqueued")  # from before the rename
         self.assertEqual(self.bot.unread(), set())
         kinds = [e["kind"] for e in self.desk.view(n)["timeline"] if e["id"].startswith("c")]
         self.assertEqual(kinds, ["status", "status"])

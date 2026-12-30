@@ -281,7 +281,7 @@ class PRRequests(LocalCase):
             "isDraft": False,
             "isCrossRepository": False,
             "author": {"login": "bot"},
-            "headRefName": "claude/12-fix",
+            "headRefName": "agent/12-fix",
             "headRefOid": "h1",
             "mergeable": "MERGEABLE",
             "statusCheckRollup": [],
@@ -869,7 +869,7 @@ class LocalRunnerTests(RunnerCase):
         n = self.add("owner", "in-progress")
         self.r.write_json(runner.PENDING_FILE, {"10002": {}, "7": {}})
         self.r.write_json(runner.BUNDLES_FILE, {"10003": 5})
-        prs = [{"headRefName": f"claude/{b}", "url": f"u/{b}"} for b in ("10001-a", "5-b", "maint-x-20261201")]
+        prs = [{"headRefName": f"agent/{b}", "url": f"u/{b}"} for b in ("10001-a", "5-b", "maint-x-20261201")]
         self.r.open_bot_prs = lambda repo: prs
         self.r.gh_problem = lambda: None
         with self.assertRaises(runner.RunnerError) as e:
@@ -917,7 +917,7 @@ class LocalRunnerTests(RunnerCase):
         self.add("owner", "ready")
         r.repos = {"o/app": {}}
         r.gh_problem = lambda: None
-        r.open_bot_prs = lambda repo: [{"number": n, "headRefName": "claude/5-a", "url": f"u/{n}"} for n in (7, 8)]
+        r.open_bot_prs = lambda repo: [{"number": n, "headRefName": "agent/5-a", "url": f"u/{n}"} for n in (7, 8)]
         with mock.patch.object(tasks, "stamp", return_value="2026-12-20T00:00:00Z"):
             for n in (7, 8):
                 owner.request_pr_action("o/app", n, "comment", body="x")

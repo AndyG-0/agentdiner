@@ -103,7 +103,7 @@ def check_config() -> dict:
         err("config.toml", "owner and bot must be different accounts")
     if gh.get("data_branch"):
         if gh["data_branch"] in ("main", "master") or gh["data_branch"].startswith(runner.BRANCH_PREFIXES):
-            err("config.toml", "data_branch must not be a default branch or a claude/* or agent/* branch")
+            err("config.toml", "data_branch must not be a default branch or a agent/* or claude/* branch")
     if isinstance(cfg.get("window", {}).get("reset"), str):
         try:
             runner.next_reset(cfg["window"]["reset"], runner.utcnow())

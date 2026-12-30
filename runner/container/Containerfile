@@ -1,4 +1,4 @@
-# Agent image for claude-queue. It has no credentials; the runner passes CLAUDE_CODE_OAUTH_TOKEN at run time.
+# Agent image for agent-queue. It has no credentials; the runner passes CLAUDE_CODE_OAUTH_TOKEN at run time.
 # Build with runner/bin/build-image.sh, which pins the Claude Code version from config.toml.
 # Base images are pinned by digest (the tag is for reading); Dependabot's docker updates keep the digests current.
 # uv is a stage of its own because Dependabot updates FROM lines, not COPY --from images.

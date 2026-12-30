@@ -1,5 +1,5 @@
 # CI for agent-queue itself: unit tests, config validation, Python lint/format/types and shell/workflow lint.
-# Runs on every PR (yours and the bot's claude/* PRs) and on pushes to main. It uses no secrets and only reads the repo.
+# Runs on every PR (yours and the bot's agent/* PRs) and on pushes to main. It uses no secrets and only reads the repo.
 # The job names below ("tests (3.11)", "tests (3.13)", "frontend", "lint", "secrets") are the required checks in .github/rulesets/main.json.
 name: CI
 
@@ -122,11 +122,11 @@ jobs:
         run: |
           # Checks the unit files' syntax. ExecStart paths exist only on the server, so a missing-binary error is
           # expected here and ignored; any other message about these units fails the job.
-          out=$(systemd-analyze verify --man=no runner/systemd/claude-queue.service runner/systemd/claude-queue.timer \
+          out=$(systemd-analyze verify --man=no runner/systemd/agent-queue.service runner/systemd/agent-queue.timer \
             runner/systemd/claude-preview.service runner/systemd/claude-preview.path runner/systemd/claude-preview.timer \
-            runner/systemd/claude-dashboard.service runner/systemd/claude-actions.service \
-            runner/systemd/claude-chat.service 2>&1 || true)
+            runner/systemd/agent-dashboard.service runner/systemd/agent-actions.service \
+            runner/systemd/agent-chat.service 2>&1 || true)
           echo "$out"
           # Only lines about our units count (the runner VM's own units add unrelated warnings).
-          rest=$(grep -e 'claude-queue\.' -e 'claude-preview\.' -e 'claude-dashboard\.' -e 'claude-actions\.' -e 'claude-chat\.' <<<"$out" | grep -v -e 'is not executable' -e 'Unit .* not found' || true)
+          rest=$(grep -e 'agent-queue\.' -e 'claude-preview\.' -e 'agent-dashboard\.' -e 'agent-actions\.' -e 'agent-chat\.' <<<"$out" | grep -v -e 'is not executable' -e 'Unit .* not found' || true)
           if [ -n "$rest" ]; then echo "::error::systemd-analyze verify reported problems"; exit 1; fi

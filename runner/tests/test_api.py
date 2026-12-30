@@ -182,7 +182,7 @@ class Table(V1):
     def test_a_failure_is_an_answer(self) -> None:
         with (
             mock.patch.object(self.dash, "start_service", side_effect=RuntimeError(f"no bus {GH_TOKEN}")),
-            self.assertLogs("claude-dashboard", "ERROR"),
+            self.assertLogs("agent-dashboard", "ERROR"),
         ):
             status, got = self.ask("POST", "/runner/run")
         self.assertEqual((status, got["error"]["message"]), (500, "That didn't work: no bus [hidden]"))
@@ -243,7 +243,7 @@ class ReadTokens(V1):
         token = self.token("status:read")
         path = self.home / "state" / A.TOKENS_FILE
         path.write_text("broken")
-        with self.assertLogs("claude-dashboard", "ERROR"):
+        with self.assertLogs("agent-dashboard", "ERROR"):
             self.assertEqual(self.send("GET", "/status", token=token)[0], 500)
             self.assertEqual(self.ask("POST", "/tokens", {"name": "x", "scopes": ["status:read"]})[0], 500)
         self.assertEqual(path.read_text(), "broken")
