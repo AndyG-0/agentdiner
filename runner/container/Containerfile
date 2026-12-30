@@ -2,7 +2,7 @@
 # Build with runner/bin/build-image.sh, which pins the Claude Code version from config.toml.
 # Base images are pinned by digest (the tag is for reading); Dependabot's docker updates keep the digests current.
 # uv is a stage of its own because Dependabot updates FROM lines, not COPY --from images.
-FROM ghcr.io/astral-sh/uv:0.13.15@sha256:9e1afff0fa28872489c48436636abdb8b81f1a7cb4ad2052e73cb28b834f0027 AS uv
+FROM ghcr.io/astral-sh/uv:0.14.0@sha256:63f073253f2826c7776cfd6072c08003422c4ada0ed87c7edc734ad2358f2c7f AS uv
 
 FROM docker.io/library/node:22-bookworm-slim@sha256:c88745c2d38bc82ba20d2bdfdb18423b1d2b8968dbcfc6dbae140044ed14b31e
 
