@@ -42,7 +42,7 @@ import urllib.error
 import urllib.request
 import uuid
 from collections import Counter
-from collections.abc import Callable, Collection
+from collections.abc import Callable, Collection, Iterable
 from pathlib import Path
 from zoneinfo import ZoneInfo
 
@@ -3786,13 +3786,17 @@ class Runner:
         label = load_clis().get(cli).label
         if pause.exists():
             return f"{label} is paused"
-        cooldown = self.read_json(self.state_file("cooldown.json", cli), {})
-        until = dt.datetime.fromisoformat(cooldown["until"]) if cooldown.get("until") else None
-        if until and until > now:
+        if cooldown := self.cooldown(cli, now):
+            until = dt.datetime.fromisoformat(cooldown["until"])
             return f"cooldown until {until.astimezone(dt.UTC):%a %b %d %H:%M} UTC ({cooldown.get('reason')})"
         if (left := self.budget(cli, now)) is not None and left < MIN_BUDGET:
             return f"{label}'s daily spend cap of ${self.setup(cli).cap:g} is reached"
         return None
+
+    def cooldown(self, cli: str, now: dt.datetime) -> dict | None:
+        """A CLI's cooldown after a usage limit, or None if it has none now: {until, reason}."""
+        found = self.read_json(self.state_file("cooldown.json", cli), {})
+        return found if found.get("until") and dt.datetime.fromisoformat(found["until"]) > now else None
 
     def budget(self, cli: str, now: dt.datetime) -> float | None:
         """What is left of a CLI's daily spend cap (UTC days), or None without an API key."""
@@ -3872,14 +3876,18 @@ class Runner:
             author=self.author_cli(task) if several and task.kind == "review" else "",
             public=lambda: bool(task.repo) and self.repo_is_public(task.repo), needs=needs)
 
+    def may_use(self, choices: Iterable[str], need: int, now: dt.datetime) -> str:
+        """The first of these CLIs that is free for work that needs this cli_level(), or ""."""
+        usable = self.usable(now)
+        return next((c for c in choices if c in usable and (len(usable) == 1 or self.cli_level(c, now) >= need)), "")
+
     def routed(self, task: Task, now: dt.datetime) -> bool:
         """Choose the CLI for a task: the first one it may run on that is free for it. False if there is none, so it
         waits. With one CLI there is nothing to choose, and the caller has looked at its limits."""
         if task.kind in NO_AGENT:
             return True
-        usable, need = self.usable(now), 1 if task.urgent else 2 if task.pr else 3
         choices = self.cli_choices(task)
-        task.cli = next((c for c in choices if c in usable and (len(usable) == 1 or self.cli_level(c, now) >= need)), "")
+        task.cli = self.may_use(choices, 1 if task.urgent else 2 if task.pr else 3, now)
         if not task.cli:
             log.info("skip %s: %s", task.label(), f"waits for {', '.join(choices)}" if choices else
                      "no CLI may work on it (docs/manual.md, \"Several agent CLIs\")")
@@ -4687,10 +4695,12 @@ class Runner:
             out.append((issue, task, ""))
         if not self.args.task and not self.readonly:
             self.write_json("capped.json", capped)  # for the digest
+            several = len(self.usable(now)) > 1
             self.ui(queue=[{"number": i["number"], "title": i["title"], "url": i.get("url"),
                             "repo": parse_issue_repo(i.get("body") or ""), "kind": t.kind if t else None,
                             "effort": work_effort(i, self.bot),
-                            "run_now": any(lb["name"] == RUN_NOW for lb in i["labels"]), "held": why}
+                            "run_now": any(lb["name"] == RUN_NOW for lb in i["labels"]), "held": why,
+                            **({"clis": self.cli_choices(t)} if several and t and t.kind not in NO_AGENT else {})}
                            for i, t, why in out if why != "has another state label"], queue_at=now.isoformat())
         return out
 
@@ -9004,7 +9014,7 @@ class Runner:
         else:
             effort = self.pr_effort(task.pr.get("headRefName") or "") if task.pr else ""
         return {"id": task.id, "task_kind": task.kind, "label": task.label(), "repo": task.repo, "url": url,
-                "effort": effort}
+                "effort": effort, "cli": task.cli}
 
     def task_started(self, task: Task, logdir: Path, started: dt.datetime) -> None:
         try:

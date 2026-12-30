@@ -5,7 +5,7 @@ import {App} from "./App";
 import {getDraft, setDraft} from "./lib/drafts";
 import {getToken, setToken} from "./lib/session";
 import type {Schemas} from "./api/client";
-import {detail, down, fail, metrics, pr, serve, status, task} from "./test/server";
+import {cli, detail, down, fail, metrics, pr, serve, status, task} from "./test/server";
 
 const open = (hash: string) => {
   window.location.hash = hash;
@@ -193,7 +193,7 @@ describe("signed in", () => {
 
   test("a burn waits for the reset to finish its last task", async () => {
     const until = new Date(Date.now() + 3_600_000).toISOString();
-    serve({"GET /status": status({mode: "cooldown", cooldown: {until, reason: "session usage limit"}, burn: {phase: "finishing", until}})});
+    serve({"GET /status": status({mode: "cooldown", cooldown: {cli: "Claude", until, reason: "session usage limit"}, burn: {phase: "finishing", until}})});
     open("#/");
     expect(await screen.findByRole("heading", {name: "Finishing one task after the reset"})).toBeTruthy();
   });
@@ -203,7 +203,7 @@ describe("signed in", () => {
     let asked = 0;
     const server = serve({
       "GET /status": status({mode: "working", task: {id: "a", task_kind: "issue", effort: "maintenance", label: "me/app#5", repo: "me/app", url: "#/task/5",
-        started: new Date().toISOString(), log}}),
+        started: new Date().toISOString(), log, cli: "claude"}}),
       [`GET /runs/${log}/activity`]: () => ({data: {id: "x", offset: ++asked, fresh: false, cut: false, items: [line(`step ${asked}`)]}}),
     });
     open("#/");
@@ -358,7 +358,7 @@ describe("signed in", () => {
     const timeline = [say("c1", 1, "You", "Why two?"), say("c2", 5, "You", "Still there?")];
     const chat = {enabled: true, state: "waiting" as const, log: "", wait: "", offer: "" as const, start: ""};
     const some = {status: "review" as const, actions: ["queue" as const, "run_now" as const, "comment" as const], timeline, runs: [
-      {at: "2026-01-05T10:03:00+00:00", label: "First run", outcome: "report", minutes: 2, has_log: true, log: "2026-01-05/i5-1", link: null, needs_you: false}]};
+      {at: "2026-01-05T10:03:00+00:00", label: "First run", outcome: "report", minutes: 2, has_log: true, log: "2026-01-05/i5-1", link: null, needs_you: false, cli: "claude"}]};
     const server = serve({"GET /status": status(), "GET /tasks/5": detail({...some, chat: {...chat, wait: "Everything is paused: lunch."}}),
       "POST /tasks/5/actions": {number: 5, message: "Queued to run now."},
       "GET /runs/2026-01-05/c5-1/activity": {id: "a", offset: 1, cut: false, fresh: true, items: [{at: null, kind: "text", text: "Reading app.py", tool: ""}]}});
@@ -467,6 +467,37 @@ describe("signed in", () => {
     await userEvent.click(await button("Merge anyway"));
     expect(await screen.findByText("Asked.")).toBeTruthy();
     expect(server.posts()[0]?.body).toEqual({action: "merge", sha: "c0ffee", force: true});
+  });
+
+  test("Settings lists the agent CLIs, and can hold one back", async () => {
+    const other = cli({name: "codex", label: "Codex", tested: false, state: "cooldown", until: "2099-01-05T10:00:00+00:00",
+      reason: "session usage limit", auth: "api_key", cap: 5, spent: 1.25});
+    const said = {message: "Claude is paused."};
+    const server = serve({"GET /status": status({clis: [cli(), other]}), "POST /clis/claude/pause": said,
+      "POST /clis/codex/clear-cooldown": said});
+    open("#/settings");
+    const row = within(await screen.findByRole("listitem", {name: "Codex"}));
+    expect(row.getByText("Experimental")).toBeTruthy();
+    expect(row.getByText(/^Session usage limit, until/)).toBeTruthy();
+    expect(row.getByText("$1.25 of $5.00 spent today")).toBeTruthy();
+    await userEvent.click(row.getByRole("button", {name: "Clear cooldown"}));
+    await userEvent.click(await button("Pause Claude"));
+    expect(await screen.findByText("Claude is paused.")).toBeTruthy();
+    expect(server.posts().map((p) => p.path)).toEqual(["/clis/codex/clear-cooldown", "/clis/claude/pause"]);
+  });
+
+  test("Home names the CLI only if there are several", async () => {
+    const recent = [{id: "i1", task_kind: "code", effort: "bug" as const, label: "Fix it", repo: "me/app", url: "", log: "2026-01-05/i1",
+      at: "2026-01-05T10:00:00Z", kind: "task_finished" as const, outcome: "review", minutes: 5, link: "", has_log: false, needs_you: false, cli: "codex"}];
+    const server = serve({"GET /status": status({recent, clis: [cli(), cli({name: "codex", label: "Codex"})]})});
+    const first = open("#/");
+    expect(await screen.findByText("Codex")).toBeTruthy();
+    first.unmount();
+    server.routes["GET /status"] = status({recent, mode: "cooldown", cooldown: {cli: "Claude", until: "", reason: "paused"}, clis: [cli({state: "paused"})]});
+    open("#/");
+    expect(await screen.findByText("Claude is paused")).toBeTruthy();
+    expect(screen.queryByText("codex")).toBeNull();
+    expect(screen.queryByRole("button", {name: "Clear cooldown"})).toBeNull();
   });
 
   test("tokens: made, shown once, revoked", async () => {

@@ -791,7 +791,8 @@ the password (this signs every device out and ends all [API tokens](#the-api)), 
 | Check for work | Starts `agent-queue.service` instead of waiting for the timer. The burn window still applies. Not shown while everything is stopped. |
 | Burn this session / Stop burn | Runs tasks until the current Claude session resets, [whatever the pause and the window say](#burning-one-session). |
 | Refresh (under Claude usage) | Makes one tiny Claude call on the server that reports both limits, even while paused. It starts a 5-hour session if none is active. |
-| Clear cooldown | Deletes `state/cooldown.json`. |
+| Clear cooldown | Ends the cooldown of every CLI by deleting its file, such as `state/cooldown.json` for Claude. If a CLI is still at its limit, the next task sets it again. |
+| Pause / Resume / Clear cooldown (Settings, under Agent CLIs) | The same for [one CLI](#several-agent-clis). The others go on. |
 | Update now | The run that starts pulls the newest version first. During a run, the runner stops after the current task, and the next run (within 15 minutes) is on the new version. |
 
 ### The task pages
@@ -917,7 +918,7 @@ curl -s "$url/api/v1/tokens" -H "Origin: $url" -H "Authorization: Bearer $sessio
 ```
 
 The answer shows the token once. Use it as `Authorization: Bearer cqt_…`. `GET /tokens` lists the tokens and
-`DELETE /tokens/{id}` revokes one, both with the session. `/mcp-servers` needs the session too. The server keeps only a keyed hash of each, in
+`DELETE /tokens/{id}` revokes one, both with the session. `/mcp-servers` and `/clis` need the session too. The server keeps only a keyed hash of each, in
 `state/api-tokens.json`. A new dashboard password ends all of them.
 
 **Let Claude read the queue.** With the `queue-data` skill (`.claude/skills/queue-data`), Claude Code on a Mac can
@@ -1057,9 +1058,14 @@ the list is never used instead. An enabled CLI that isn't in `order` gets only t
 
 **Limits.** Each CLI has its own usage limit, burn window and reserve. When one reaches its limit in the middle of a task,
 only that one cools down, and the next one on the list continues from the commits made so far. Other failures don't move a
-task to another CLI. To stop one CLI by hand, create `state/pause-<name>`; delete the file to go on. A CLI without a
+task to another CLI. To hold one CLI back, use **Pause** under **Settings → Agent CLIs** in the
+dashboard, or create `state/pause-<name>`; delete the file to go on. Its current task finishes first. A CLI without a
 `window` may work at any time. [Burning a session](#burning-one-session) is about Claude's session, so only Claude runs
 during one.
+
+**In the dashboard**, **Settings** lists the CLIs in the order they get tasks, each with its login, model, version, limits
+and what holds it back. The order, logins and models are only changed in the files. With several CLIs, the current task
+and the recent runs name theirs, and a queued task says which CLI it waits for.
 
 **The review.** `[review] cli` is `same` (the CLI that wrote the commit; the default), `different` (another one if it is
 free, else the same) or a name (the review waits for that one). A repo's `review` in `repos.toml` goes first. `model` is

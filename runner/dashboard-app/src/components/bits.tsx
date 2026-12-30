@@ -2,7 +2,8 @@
 import {type ReactNode, useState} from "react";
 import {ApiError, type Schemas} from "../api/client";
 import type {Said} from "../lib/hooks";
-import {EFFORTS, MODELS, type Tone as ToneName} from "../lib/labels";
+import {EFFORTS, MODELS, type Tone as ToneName, usageLimits} from "../lib/labels";
+import {clock, since, span} from "../lib/time";
 
 export const Tone = ({tone, children}: {tone: ToneName; children: ReactNode}) =>
   <span className={tone || undefined}>{children}</span>;
@@ -34,6 +35,20 @@ export function Pending({query}: {query: {data: unknown; error: Error | null}}) 
 /** The page has nothing (more) to show: no answer yet, or what it was about is gone. */
 export const nothing = (query: {data: unknown; error: Error | null}) =>
   query.data === undefined || (query.error instanceof ApiError && query.error.status === 404);
+
+/** A CLI's usage limits as bars. */
+export function Limits({limits}: {limits: Schemas["Status"]["limits"]}) {
+  return <div className="limits">
+    {usageLimits(limits).map(({name, used, resets, seen, reset}) => reset ? (
+      <div key={name} className="limit"><span>{name}: reset at {clock(resets)}, no reading since</span></div>
+    ) : (
+      <div key={name} className="limit">
+        <span>{name}: {used}%</span><span className="quiet">resets {clock(resets)}{seen && `, seen ${span(since(seen))} ago`}</span>
+        <progress max={100} value={used} aria-label={name} />
+      </div>
+    ))}
+  </div>;
+}
 
 const LIMIT = 10;
 /** A list that starts with ten items. The items need keys. */

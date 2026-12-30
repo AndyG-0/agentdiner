@@ -120,6 +120,88 @@ class Snapshot(Home):
         self.assertTrue(self.dash.changed())
 
 
+class Clis(Home):
+    """Two CLIs on the page. The second is played: a Claude under another name."""
+
+    def setUp(self) -> None:
+        super().setUp()
+        other = type("Codex", (type(D.clis.CLIS["claude"]),), {"name": "codex", "label": "Codex", "tested": False})()
+        patch = mock.patch.dict(D.clis.CLIS, codex=other)
+        patch.start()
+        self.addCleanup(patch.stop)
+        (self.home / "secrets/claude.env").touch()
+        (self.home / "queue/config.toml").write_text(
+            '[cli]\norder = ["codex", "claude"]\n[cli.claude]\nversion = "1.2.3"\nmodel = "m"\n'
+            '[cli.codex]\nversion = "2.0.0"\nmodel = "n"\n'
+        )
+        self.dash = D.Dashboard(self.home)
+
+    def cool(self, name: str, minutes: int) -> str:
+        until = (NOW + dt.timedelta(minutes=minutes)).isoformat()
+        (self.home / "state" / name).write_text(json.dumps({"until": until, "reason": "session usage limit"}))
+        return until
+
+    def states(self) -> dict[str, str]:
+        return {c["name"]: c["state"] for c in self.dash.snapshot(NOW)["clis"]}
+
+    def test_the_list(self) -> None:
+        self.assertEqual(self.states(), {"codex": "ready", "claude": "ready"})
+        (self.home / "state/limits-codex.json").write_text('{"unifiedWindows": {}}')
+        self.cool("cooldown-codex.json", 5)
+        first = self.dash.snapshot(NOW)["clis"][0]
+        self.assertEqual((first["name"], first["state"], first["tested"]), ("codex", "cooldown", False))
+        self.assertEqual((first["reason"], first["limits"]), ("session usage limit", {"unifiedWindows": {}}))
+        (self.home / "secrets/claude.env").unlink()
+        self.assertEqual(self.states()["claude"], "login")
+
+    def test_it_waits_only_if_all_do(self) -> None:
+        late = self.cool("cooldown-codex.json", 50)
+        self.assertEqual((self.dash.snapshot(NOW)["mode"], self.dash.snapshot(NOW)["cooldown"]), ("idle", None))
+        self.assertIn("Claude is paused", self.dash.cli_act("claude", "pause", NOW))
+        snap = self.dash.snapshot(NOW)
+        self.assertEqual(snap["mode"], "cooldown")
+        self.assertEqual(snap["cooldown"], {"cli": "Codex", "until": late, "reason": "session usage limit"})
+        self.assertIn("Codex usage limit ends", self.dash.start_now(NOW))
+        self.dash.cli_act("codex", "pause", NOW)
+        self.assertIn("Still waiting", self.dash.act("clear_cooldown", NOW))
+        self.assertEqual(self.dash.snapshot(NOW)["cooldown"]["until"], "")
+        self.assertIn("when you resume", self.dash.start_now(NOW))
+        self.dash.cli_act("claude", "resume", NOW)
+        self.assertEqual(self.states(), {"codex": "paused", "claude": "ready"})
+
+    def test_clear_one_cooldown(self) -> None:
+        self.cool("cooldown.json", 5)
+        self.cool("cooldown-codex.json", 5)
+        self.dash.cli_act("codex", "clear_cooldown", NOW)
+        self.assertEqual(self.states(), {"codex": "ready", "claude": "cooldown"})
+        for name, action in (("nope", "pause"), ("claude", "burn")):
+            with self.assertRaises(ValueError):
+                self.dash.cli_act(name, action, NOW)
+
+    def test_the_cap(self) -> None:
+        config = '[cli.claude]\nversion = "1.2.3"\nmodel = "m"\nauth = "api_key"\ndaily_usd_cap = 5\n'
+        (self.home / "queue/config.toml").write_text(config)
+        (self.home / "secrets/claude-api.env").touch()
+        (self.home / "state/spend.json").write_text(json.dumps({"claude": {"2026-12-25": 5}}))
+        snap = D.Dashboard(self.home).snapshot(NOW)
+        one = snap["clis"][0]
+        self.assertEqual((one["state"], one["cap"], one["spent"]), ("cap", 5, 5))
+        self.assertEqual(snap["cooldown"]["until"], "2026-12-26T00:00:00+00:00")
+
+    def test_what_a_queued_task_waits_for(self) -> None:
+        self.cool("cooldown-codex.json", 5)
+        one = {"number": 1, "held": ""}
+        lines = [{**one, "clis": ["codex"]}, {**one, "clis": ["codex", "claude"]}, {**one, "clis": []}, one]
+        lines.append({**one, "held": "standards uplift first", "clis": ["codex"]})
+        self.ui(queue=lines)
+        found = self.dash.snapshot(NOW)["queue"]
+        self.assertEqual(
+            [q["held"] for q in found],
+            ["waits for Codex", "", "none of the CLIs may work on it", "", "standards uplift first"],
+        )
+        self.assertFalse(any("clis" in q for q in found))
+
+
 class Buttons(Home):
     def test_pause_and_resume(self) -> None:
         self.assertIn("Paused. Open PRs are still finished", self.dash.act("pause", NOW))

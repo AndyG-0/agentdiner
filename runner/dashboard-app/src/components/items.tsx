@@ -1,7 +1,8 @@
 // Tasks, PRs and runs as list items.
 import {useState} from "react";
 import type {Schemas} from "../api/client";
-import {busyText, outcome, plain, prPage, taskStatus} from "../lib/labels";
+import {useStatus} from "../api/queries";
+import {busyText, cliName, outcome, plain, prPage, taskStatus} from "../lib/labels";
 import {clock, span} from "../lib/time";
 import {Activity} from "./Activity";
 import {Effort, Risk, Tone} from "./bits";
@@ -54,6 +55,7 @@ export function PrItem({pr: p, local}: {pr: Schemas["StatusPr"] | Schemas["Pr"];
 
 /** A finished run. Its activity log opens in place. */
 export function RunItem({run: r}: {run: Schemas["TaskRun"] | Schemas["FinishedRun"]}) {
+  const cli = cliName(r.cli, useStatus().data?.clis);
   const [open, setOpen] = useState(false);
   const bad = r.needs_you || r.outcome === "runner-error";
   return (
@@ -61,6 +63,7 @@ export function RunItem({run: r}: {run: Schemas["TaskRun"] | Schemas["FinishedRu
       <div><SafeLink url={r.link || ("url" in r ? r.url : "")}>{r.label}</SafeLink></div>
       <div className="meta">
         {"effort" in r && <Effort effort={r.effort} />}<span>{clock(r.at)}</span>{r.minutes !== null && <span>{span(r.minutes)}</span>}
+        {cli && <span>{cli}</span>}
         <Tone tone={bad ? "bad" : r.outcome === "usage_limit" ? "warn" : ""}>{outcome(r.outcome)}</Tone>
         {r.has_log && r.log && <button type="button" className="link" aria-expanded={open} onClick={() => setOpen(!open)}>
           {open ? "Hide activity" : "Activity"}

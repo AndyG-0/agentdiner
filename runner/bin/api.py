@@ -346,6 +346,14 @@ def runner_action(call: Call) -> dict:
         raise T.Refused("No such action.", 404) from None
 
 
+def cli_action(call: Call) -> dict:
+    try:
+        action = call.params["action"].replace("-", "_")
+        return {"message": call.dash.cli_act(call.params["name"], action, call.now)}
+    except ValueError:
+        raise T.Refused("No such CLI or action.", 404) from None
+
+
 def list_tasks(call: Call) -> dict:
     return call.dash.tasks(call.query.get("state", ""), call.query.get("q", "")[:200])
 
@@ -464,6 +472,7 @@ ROUTES = (
     Route("GET", "/status", "status:read", get_status),
     Route("GET", "/metrics", "status:read", get_metrics),
     Route("POST", "/runner/{action}", OWNER, runner_action),
+    Route("POST", "/clis/{name}/{action}", OWNER, cli_action),
     Route("GET", "/tasks", "tasks:read", list_tasks),
     Route("POST", "/tasks", OWNER, create_task, status=201),
     Route("POST", "/tasks/triage", OWNER, triage_tasks),

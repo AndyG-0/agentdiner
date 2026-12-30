@@ -1,8 +1,9 @@
 import {type FormEvent, useRef, useState} from "react";
 import {type Schemas, request} from "../api/client";
-import {useTokens} from "../api/queries";
-import {Field, Note, Pending, nothing} from "../components/bits";
+import {useStatus, useTokens} from "../api/queries";
+import {Field, Limits, Note, Pending, Tone, nothing} from "../components/bits";
 import {useSend, useTitle} from "../lib/hooks";
+import {cliState} from "../lib/labels";
 import {signOut} from "../lib/session";
 import {clock} from "../lib/time";
 import {McpServers} from "./McpServers";
@@ -14,6 +15,7 @@ export function Settings() {
   return (
     <div className="stack">
       <h1>Settings</h1>
+      <Clis />
       <McpServers />
       <Tokens />
       <section className="card">
@@ -22,6 +24,48 @@ export function Settings() {
         <div className="bar"><button type="button" onClick={signOut}>Sign out</button></div>
       </section>
     </div>
+  );
+}
+
+/** The agent CLIs. What they are set to is in config.toml; here you can only hold one back. */
+function Clis() {
+  const query = useStatus();
+  const {busy, said, send} = useSend();
+  const act = (name: string, action: "pause" | "resume" | "clear-cooldown") =>
+    void send(() => request("post", "/clis/{name}/{action}", {params: {name, action}}));
+  return (
+    <section className="card">
+      <h2>Agent CLIs</h2>
+      <p className="quiet">
+        In the order they get tasks. Change the order, logins and models in <code>config.toml</code>, and per repo
+        in <code>repos.toml</code>.
+      </p>
+      {nothing(query) ? <Pending query={query} /> : <ul className="list">
+        {query.data?.clis.map((c) => {
+          const [text, tone] = cliState(c);
+          return (
+            <li key={c.name} aria-label={c.label}>
+              <div>{c.label} {!c.tested && <span className="tag">Experimental</span>}</div>
+              <div className="meta">
+                <Tone tone={tone}>{text}</Tone>{c.model && <span>{c.model}</span>}{c.version && <span>version {c.version}</span>}
+                <span>{c.auth === "api_key" ? "API key" : "subscription"}</span>
+                {c.cap !== null && <span>${(c.spent ?? 0).toFixed(2)} of ${c.cap.toFixed(2)} spent today</span>}
+              </div>
+              {c.state !== "off" && <>
+                <Limits limits={c.limits} />
+                <div className="bar">
+                  {c.state === "paused" ? <button type="button" disabled={busy} onClick={() => act(c.name, "resume")}>Resume {c.label}</button>
+                    : <button type="button" disabled={busy} onClick={() => act(c.name, "pause")}>Pause {c.label}</button>}
+                  {c.state === "cooldown" && <button type="button" disabled={busy}
+                    onClick={() => act(c.name, "clear-cooldown")}>Clear cooldown</button>}
+                </div>
+              </>}
+            </li>
+          );
+        })}
+      </ul>}
+      <Note said={said} />
+    </section>
   );
 }
 

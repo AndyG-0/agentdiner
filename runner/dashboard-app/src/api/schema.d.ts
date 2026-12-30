@@ -89,6 +89,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/clis/{name}/{action}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Pause or resume one agent CLI, or clear its cooldown */
+        post: operations["cliAction"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/tasks": {
         parameters: {
             query?: never;
@@ -571,6 +588,8 @@ export interface components {
             log: string | null;
             link: string | null;
             needs_you: boolean | null;
+            /** @description The agent CLI that ran it. Empty: none, or not known. */
+            cli: string | null;
         };
         ChatMessage: {
             id: string;
@@ -605,10 +624,13 @@ export interface components {
             stopped: boolean;
             /** @description The pause that resume removes. */
             local_pause: boolean;
+            /** @description Why no CLI can run anything now: a usage limit, or you paused them. */
             cooldown: {
-                /** @description ISO 8601 time. */
+                /** @description The CLI that is free again first. */
+                cli: string;
+                /** @description ISO 8601 time. Empty: until you resume it. */
                 until: string;
-                reason?: string;
+                reason: string;
             } | null;
             window: {
                 /** @description Why the burn window is closed. */
@@ -648,6 +670,8 @@ export interface components {
             limits: {
                 [key: string]: unknown;
             } | null;
+            /** @description The agent CLIs in config.toml, the ones in use first, by priority. */
+            clis: components["schemas"]["Cli"][];
             /** @description The last refresh-usage: it is under way while `error` is null, and null once there is a newer reading. */
             usage_check: {
                 asked_at: string;
@@ -669,6 +693,33 @@ export interface components {
                 stop_requested: boolean;
             };
         };
+        Cli: {
+            name: string;
+            /** @description Its name for people. */
+            label: string;
+            /** @description False: its support is experimental. */
+            tested: boolean;
+            /**
+             * @description window: outside its burn window. reserve: its usage reserve is reached. cap: its daily spend cap is. login: it has no login on the server. off: in config.toml.
+             * @enum {string}
+             */
+            state: "ready" | "window" | "reserve" | "cap" | "cooldown" | "paused" | "login" | "off";
+            /** @description ISO 8601 time when a cooldown or cap ends, or empty. */
+            until: string;
+            reason: string;
+            /** @enum {string} */
+            auth: "subscription" | "api_key";
+            model: string;
+            version: string;
+            /** @description US dollars a day, with an API key. */
+            cap: number | null;
+            /** @description Of the cap, today (UTC). */
+            spent: number | null;
+            /** @description Its usage limits, as it last reported them. */
+            limits: {
+                [key: string]: unknown;
+            } | null;
+        };
         CurrentTask: {
             id: string;
             task_kind: string;
@@ -680,6 +731,8 @@ export interface components {
             started: string;
             /** @description date/run: use it in /runs/{date}/{run}/activity. */
             log: string;
+            /** @description The agent CLI that ran it. Empty: none, or not known. */
+            cli: string;
         };
         FinishedRun: {
             id: string;
@@ -699,6 +752,8 @@ export interface components {
             link: string;
             has_log: boolean;
             needs_you: boolean;
+            /** @description The agent CLI that ran it. Empty: none, or not known. */
+            cli: string;
         };
         StatusPr: {
             key: string;
@@ -1357,6 +1412,30 @@ export interface operations {
             header?: never;
             path: {
                 action: "pause" | "stop-everything" | "resume" | "run" | "update" | "clear-cooldown" | "burn-session" | "stop-burn" | "refresh-usage";
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Message"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    cliAction: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                name: string;
+                action: "pause" | "resume" | "clear-cooldown";
             };
             cookie?: never;
         };

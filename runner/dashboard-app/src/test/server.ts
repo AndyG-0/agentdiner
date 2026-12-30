@@ -30,10 +30,15 @@ export function serve(routes: Routes) {
 
 const AT = "2026-01-05T10:00:00+00:00";
 
+export const cli = (some: Partial<Schemas["Cli"]> = {}): Schemas["Cli"] => ({
+  name: "claude", label: "Claude", tested: true, state: "ready", until: "", reason: "", auth: "subscription", model: "opus", version: "2.1.348",
+  cap: null, spent: null, limits: null, ...some,
+});
+
 export const status = (some: Partial<Schemas["Status"]> = {}): Schemas["Status"] => ({
   now: new Date().toISOString(), build: "one", at: AT, synced_at: AT, mode: "idle", task: null, crashed: false, paused: null,
   stopped: false, local_pause: false, cooldown: null, window: {closed: null, opens: null}, burn: null, can_burn: false, store: "local", store_problem: null, queue: [],
-  queue_at: AT, tasks: {needs: [], unread: [], proposals: 0}, blocked: [], prs: [], recent: [], limits: null, usage_check: null,
+  queue_at: AT, tasks: {needs: [], unread: [], proposals: 0}, blocked: [], prs: [], recent: [], limits: null, clis: [cli()], usage_check: null,
   version: {sha: "abcdef1234", at: AT, subject: "Newest commit", waiting: null, last_pull: AT, source: "https://github.com/someone/agent-queue", stop_requested: false},
   ...some,
 });

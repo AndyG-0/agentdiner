@@ -120,6 +120,16 @@ class Table(V1):
             schemas["Error"]["properties"]["error"]["properties"]["code"]["enum"], [*A.ERROR_CODES.values()]
         )
 
+    def test_the_buttons_of_a_cli(self) -> None:
+        self.assertEqual(self.ask("POST", "/clis/claude/pause")[0], 200)
+        self.assertTrue((self.home / "state/pause-claude").exists())
+        self.assertEqual(self.ask("GET", "/status")[1]["clis"][0]["name"], "claude")
+        self.assertEqual(self.ask("POST", "/clis/claude/resume")[0], 200)
+        self.assertFalse((self.home / "state/pause-claude").exists())
+        self.assertEqual(self.ask("POST", "/clis/claude/clear-cooldown")[0], 200)
+        for path in ("/clis/nope/pause", "/clis/claude/burn"):
+            self.assertEqual(self.ask("POST", path)[0], 404)
+
     def test_nothing_is_open_by_accident(self) -> None:
         public = {(r.method, r.path) for r in A.ROUTES if r.scope == A.PUBLIC}
         self.assertEqual(public, {("GET", "/openapi.json"), ("POST", "/session")})

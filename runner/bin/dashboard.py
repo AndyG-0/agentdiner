@@ -357,6 +357,7 @@ class Dashboard:
                 continue
             if isinstance(event, dict) and event.get("kind") == "task_finished" and wanted(event):
                 event.setdefault("effort", "")  # events from before there was one
+                event.setdefault("cli", "")
                 event.pop("used", None)  # model and tokens: only for comparing models in the file
                 event["has_log"] = self.log_path(str(event.get("log"))) is not None
                 event["needs_you"] = str(event.get("outcome")).startswith(("blocked", "gave up", "runner-error"))
@@ -400,13 +401,23 @@ class Dashboard:
     def local_stop(self, now: dt.datetime) -> bool:
         return self.local_pause(now) and R.pause_stops((self.home / "PAUSE").read_text())
 
-    def tasks_home(self, ui: dict) -> dict:
+    def queued(self, entry: dict, now: dt.datetime) -> dict:
+        """A queued task as the runner last saw it, with what it waits for if that is a CLI. `clis`: the ones that may do
+        it; the runner writes them when there are several."""
+        shown = {k: v for k, v in entry.items() if k != "clis"}
+        names = entry.get("clis")
+        if names is None or entry.get("held") or self.probe.may_use(names, 1 if entry.get("run_now") else 3, now):
+            return shown
+        labels = [clis.CLIS[n].label for n in names if n in clis.CLIS]
+        return {**shown, "held": f"waits for {' or '.join(labels)}" if labels else "none of the CLIs may work on it"}
+
+    def tasks_home(self, ui: dict, now: dt.datetime) -> dict:
         """The snapshot's fields about tasks. A store that can't be read is a message, not a dead page."""
         prs = [{**p, "seen": "seen"} for p in ui.get("prs") or []]  # on GitHub nothing keeps what was opened
         out: dict = {
             "store": "github",
             "store_problem": None,
-            "queue": ui.get("queue") or [],
+            "queue": [self.queued(q, now) for q in ui.get("queue") or []],
             "tasks": None,
             "prs": prs,
         }
@@ -444,7 +455,10 @@ class Dashboard:
         )
         shown = mask(view)
         shown["runs"] = [
-            {k: mask(e.get(k)) for k in ("at", "label", "outcome", "minutes", "has_log", "log", "link", "needs_you")}
+            {
+                k: mask(e.get(k))
+                for k in ("at", "label", "outcome", "minutes", "has_log", "log", "link", "needs_you", "cli")
+            }
             for e in runs
         ]
         # Saving a masked text would destroy the original.
@@ -514,7 +528,10 @@ class Dashboard:
         if not work:
             return str(todo.get("help") or "")  # no more automatic fixes: what the user can do
         if cooling := self.probe.cooling_down(now):
-            return f"{what} waits for a Claude usage limit: {cooling}."
+            held = self.holding(now) or {"cli": "CLI", "until": cooling}
+            if not held["until"]:
+                return f"{what} waits until you resume {held['cli']} in Settings."
+            return f"{what} waits for a {held['cli']} usage limit: {cooling}."
         reserve = self.probe.reserve_reason(now)  # work on open PRs doesn't wait for the burn window
         if reserve and not (burning or todo.get("urgent")):
             return f"{what} waits, because the usage reserve is reached: {reserve}."
@@ -549,7 +566,7 @@ class Dashboard:
         if not self.probe.setup(clis.DEFAULT).enabled:
             return "Claude is off in config.toml, and a burn is about its session limit."
         if self.probe.blocked(clis.DEFAULT, now):
-            return "A Claude usage limit is active, so there is nothing to burn."
+            return "Claude is paused or at a usage limit, so there is nothing to burn."
         if reserve := self.probe.reserve_of(clis.DEFAULT, now):
             return f"The usage reserve is reached: {reserve}."
         if problem := self.store_problem():
@@ -620,7 +637,7 @@ class Dashboard:
         if paused := self.paused(now):
             return f"{what} when the pause ends: {paused}."
         if self.probe.cooling_down(now):
-            return f"{what} when the Claude usage limit ends."
+            return f"{what} {self.cli_wait(now)}."
         if self.run_busy():
             return f"{what} after the current task."
         return "Starting work." if chat["start"] == "now" else "Adding it to the queue."
@@ -632,7 +649,7 @@ class Dashboard:
         if paused and not despite_pause:
             return f" It waits while the queue is paused: {paused}."
         if self.probe.cooling_down(now):
-            return " It waits until the Claude usage limit ends."
+            return f" It starts {self.cli_wait(now)}."
         if self.run_busy():
             return " It starts after the current task."
         try:
@@ -651,6 +668,8 @@ class Dashboard:
     def refresh_usage(self, now: dt.datetime) -> str:
         """Ask for a Claude call that reports the limits. The chat service makes it, as this process never starts Claude.
         It is no task, so a pause doesn't hold it back."""
+        if not self.probe.setup(clis.DEFAULT).enabled:
+            raise T.Refused("Claude is off in config.toml.", 409)
         check = self.usage_check(now)
         if check and not check["error"]:
             raise T.Refused("The usage is being checked already.", 409)
@@ -690,13 +709,96 @@ class Dashboard:
             return None
         return {**old, "unifiedWindows": windows, "at": max(str(w["at"] or "") for w in windows.values())}
 
+    # ---- the agent CLIs (docs/manual.md, "Several agent CLIs") ---------------------------------------------------------
+    def holding(self, now: dt.datetime) -> dict | None:
+        """What keeps every CLI from running anything, or None. Of several, the one that is free again first."""
+        if not self.probe.cooling_down(now):
+            return None
+        found = []
+        for name in self.probe.usable(now):
+            if held := self.cli_held(name, now):
+                found.append({"cli": clis.CLIS[name].label, "until": held[1], "reason": held[2]})
+        return min(found, key=lambda h: (not h["until"], h["until"]), default=None)
+
+    def cli_wait(self, now: dt.datetime) -> str:
+        """When work goes on, while cooling_down() holds it."""
+        held = self.holding(now)
+        if held and not held["until"]:
+            return f"when you resume {held['cli']}"
+        return f"when the {held['cli'] if held else 'CLI'} usage limit ends"
+
+    def cli_held(self, name: str, now: dt.datetime) -> tuple[str, str, str] | None:
+        """What Runner.blocked() says about a CLI, as (state, until when or "", why), or None."""
+        if (self.state / f"{R.CLI_PAUSE}{name}").exists():
+            return "paused", "", "paused"
+        if cooldown := self.probe.cooldown(name, now):
+            return "cooldown", str(cooldown["until"]), str(cooldown.get("reason") or "usage limit")
+        if why := self.probe.blocked(name, now):  # what is left is the cap, which is about one UTC day
+            midnight = dt.datetime.combine(now.astimezone(dt.UTC).date() + dt.timedelta(days=1), dt.time(), dt.UTC)
+            return "cap", midnight.isoformat(), why
+        return None
+
+    def cli_state(self, name: str, now: dt.datetime) -> tuple[str, str, str]:
+        """(what a CLI is doing, until when or "", why)."""
+        probe, setup = self.probe, self.probe.setup(name)
+        if not setup.enabled:
+            return "off", "", ""
+        if not probe.logged_in(name):
+            return "login", "", ""
+        if held := self.cli_held(name, now):
+            return held
+        if why := probe.reserve_of(name, now):
+            return "reserve", "", why
+        return ("window", "", why) if (why := probe.closed(name, now)) else ("ready", "", "")
+
+    def clis(self, limits: dict | None, now: dt.datetime) -> list[dict]:
+        """The CLIs in config.toml, the ones in use first, by priority. `limits`: Claude's."""
+        found, usable = clis.routing.setups(self.cfg), self.probe.usable(now)
+        out = []
+        for name in sorted((n for n in found if n in clis.CLIS), key=lambda n: usable.index(n) if n in usable else 99):
+            setup, left = found[name], self.probe.budget(name, now)
+            state, until, reason = self.cli_state(name, now)
+            out.append(
+                {
+                    "name": name,
+                    "label": clis.CLIS[name].label,
+                    "tested": clis.CLIS[name].tested,
+                    "state": state,
+                    "until": until,
+                    "reason": reason,
+                    "auth": setup.auth,
+                    "model": setup.model,
+                    "version": setup.version,
+                    "cap": None if left is None else setup.cap,
+                    "spent": None if left is None else round(setup.cap - left, 2),
+                    "limits": limits if name == clis.DEFAULT else self.probe.limits_of(name),
+                }
+            )
+        return out
+
+    def cli_act(self, name: str, action: str, now: dt.datetime) -> str:
+        """A button of one CLI. ValueError: no such CLI or button."""
+        if name not in clis.CLIS or name not in clis.routing.setups(self.cfg):
+            raise ValueError(name)
+        label, path = clis.CLIS[name].label, self.state / f"{R.CLI_PAUSE}{name}"
+        if action == "pause":
+            path.write_text(f"Paused from the dashboard, {now:%Y-%m-%d %H:%M} UTC\n")
+            return f"{label} is paused. A task that it is working on finishes first."
+        if action == "resume":
+            path.unlink(missing_ok=True)
+            return f"{label} is resumed."
+        if action == "clear_cooldown":
+            (self.state / self.probe.state_file("cooldown.json", name)).unlink(missing_ok=True)
+            return "Cooldown cleared. If the limit still applies, the next task sets it again."
+        raise ValueError(action)
+
     def snapshot(self, now: dt.datetime) -> dict:
         ui = self.probe.read_json(R.UI_FILE, {})
         run = ui.get("run") or {}
         running = pid_is_runner(run.get("pid"))
         task = ui.get("task") if running else None
         paused = self.probe.paused(now)
-        cooling = self.probe.read_json("cooldown.json", {}) if self.probe.cooling_down(now) else None
+        cooling = self.holding(now)
         closed, opens = self.window(ui, now)
         burn = self.burn(now)
         if task:
@@ -712,7 +814,7 @@ class Dashboard:
         else:
             mode = "idle"
         version, head = ui.get("version") or {}, self.checkout()
-        tasks = self.tasks_home(ui)
+        tasks = self.tasks_home(ui, now)
         limits, check = self.usage(ui, task, now), self.usage_check(now)
         seen, asked = (R.parse_time((d or {}).get(k)) for d, k in ((limits, "at"), (check, "asked_at")))
         if check and check["error"] and seen and asked and seen > asked:
@@ -728,7 +830,7 @@ class Dashboard:
                 "at": ui.get("at"),
                 "synced_at": ui.get("synced_at"),
                 "mode": mode,
-                "task": task and {"effort": "", **task},
+                "task": task and {"effort": "", "cli": "", **task},
                 "crashed": bool(run and not running),
                 "paused": paused,
                 "stopped": self.probe.stopped(now) is not None,
@@ -743,6 +845,7 @@ class Dashboard:
                 "prs": [{"effort": "", **p, "preview": self.preview_link(p["key"])} for p in tasks["prs"]],
                 "recent": self.events(),
                 "limits": limits,
+                "clis": self.clis(limits, now),
                 "usage_check": check,
                 "version": {
                     **(version or head),
@@ -790,7 +893,10 @@ class Dashboard:
                 return f"Still paused: {left}."
             return "Resumed." if running else "Resumed. The next run starts within 15 minutes, or press Check for work."
         if action == "clear_cooldown":
-            (self.state / "cooldown.json").unlink(missing_ok=True)
+            for name in self.probe.usable(now):
+                (self.state / self.probe.state_file("cooldown.json", name)).unlink(missing_ok=True)
+            if left := self.probe.cooling_down(now):
+                return f"Still waiting: {left}."
             return "Cooldown cleared. If the limit still applies, the next task sets it again."
         if action == "run":
             if running:

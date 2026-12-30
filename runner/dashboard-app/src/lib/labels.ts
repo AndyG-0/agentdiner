@@ -53,7 +53,7 @@ export function describe(s: Status): [string, string] {
   else if (s.paused) next.push(s.stopped ? "Stops after this task." : "Paused: after this, only work on open PRs.");
   if (s.burn && s.mode !== "working" && s.mode !== "checking") {
     if (s.burn.phase === "finishing") return ["Finishing one task after the reset",
-      `The session is used up${s.cooldown ? `. The interrupted task goes on after ${clock(s.cooldown.until)}` : ""}. Nothing else starts for this burn.`];
+      `The session is used up${s.cooldown?.until ? `. The interrupted task goes on after ${clock(s.cooldown.until)}` : ""}. Nothing else starts for this burn.`];
     if (!s.cooldown) return [`Burning this session ${until}`, "Nothing to do right now. The runner looks for work every 15 minutes."];
   }
   switch (s.mode) {
@@ -63,12 +63,13 @@ export function describe(s: Status): [string, string] {
     case "paused": {
       const end = s.local_pause ? "Press Resume to end this." : `${s.paused}. Remove the PAUSE file on GitHub to resume.`;
       if (s.stopped) return ["Stopped", `Open PRs wait too. Only tasks you start with Run now run. ${end}`];
-      const prs = s.cooldown ? `Open PRs wait for a Claude usage limit until ${clock(s.cooldown.until)}. `
+      const prs = s.cooldown ? `Open PRs wait ${s.cooldown.until ? `for a ${s.cooldown.cli} usage limit until ${clock(s.cooldown.until)}` : `until you resume ${s.cooldown.cli} in Settings`}. `
         : s.window.closed && !s.window.closed.startsWith("outside burn window") ? `Open PRs wait too: ${s.window.closed}. ` : "";
       return ["Paused: finishing open PRs, no new tasks", `${prs}Of the other tasks, only those you start with Run now run. ${end}`];
     }
-    case "cooldown": return ["Waiting for a Claude usage limit",
-      `No Claude task starts: ${s.cooldown?.reason ?? "usage limit"}, until ${clock(s.cooldown?.until)}. It carries on by itself.`];
+    case "cooldown": return s.cooldown?.until ? [`Waiting for a ${s.cooldown.cli} usage limit`,
+      `No task starts: ${s.cooldown.reason}, until ${clock(s.cooldown.until)}. It carries on by itself.`]
+      : [`${s.cooldown?.cli} is paused`, "No task starts until you resume it in Settings."];
     case "window": return ["Waiting for the burn window", s.window.opens
       ? `Opens ${clock(s.window.opens)}. Until then only run-now issues and work on open PRs run.`
       : s.window.closed?.startsWith("outside burn window") ? `${s.window.closed}. Until then only run-now issues and work on open PRs run.`
@@ -86,12 +87,12 @@ export function runnerButtons(s: Status): {action: RunnerAction; text: string; p
     ...(s.can_burn ? [{action: "burn-session" as const, text: "Burn this session"}] : []),
     ...(s.burn ? [{action: "stop-burn" as const, text: "Stop burn"}] : []),
     ...(!running && !(s.stopped && pauseHolds(s)) ? [{action: "run" as const, text: "Check for work"}] : []),
-    ...(s.cooldown ? [{action: "clear-cooldown" as const, text: "Clear cooldown"}] : []),
+    ...(s.cooldown?.until ? [{action: "clear-cooldown" as const, text: "Clear cooldown"}] : []),
     ...(!s.version.stop_requested ? [{action: "update" as const, text: "Update now", primary: Boolean(s.version.waiting)}] : []),
   ];
 }
 
-/** The Claude usage limits. `seen`: when Claude Code reported it. `reset`: that was before its last reset, so how much is
+/** A CLI's usage limits. `seen`: when it reported them. `reset`: that was before its last reset, so how much is
  * used now isn't known. */
 export function usageLimits(limits: Status["limits"]): {name: string; used: number; resets: number; seen: string; reset: boolean}[] {
   const windows = (limits?.unifiedWindows ?? {}) as Record<string, {utilization?: unknown; resetsAt?: unknown; at?: unknown} | undefined>;
@@ -102,6 +103,24 @@ export function usageLimits(limits: Status["limits"]): {name: string; used: numb
       reset: resetsAt * 1000 <= nowMs()}];
   });
 }
+
+type Cli = Schemas["Cli"];
+/** What a CLI is doing, for Settings. */
+export function cliState(c: Cli): [string, Tone] {
+  switch (c.state) {
+    case "ready": return ["Ready", "good"];
+    case "window": return ["Waits for its burn window", ""];
+    case "reserve": return [capital(c.reason), "warn"];
+    case "cap": return [`Daily spend cap reached, until ${clock(c.until)}`, "warn"];
+    case "cooldown": return [`${capital(c.reason)}, until ${clock(c.until)}`, "warn"];
+    case "paused": return ["Paused", "warn"];
+    case "login": return ["Not signed in on the server", "bad"];
+    case "off": return ["Off in config.toml", ""];
+  }
+}
+/** The CLI that ran something. Nothing if there is only one to choose from. */
+export const cliName = (name: string | null | undefined, clis: Cli[] | undefined) =>
+  (name && clis && clis.filter((c) => c.state !== "off").length > 1 && (clis.find((c) => c.name === name)?.label ?? name)) || "";
 
 /** The page here for a GitHub PR link, if that PR is open; else the link itself. */
 export function prLink(url: string, prs: Schemas["StatusPr"][] | undefined): string {

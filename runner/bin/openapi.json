@@ -193,6 +193,51 @@
         }
       }
     },
+    "/clis/{name}/{action}": {
+      "post": {
+        "operationId": "cliAction",
+        "summary": "Pause or resume one agent CLI, or clear its cooldown",
+        "x-scope": "owner",
+        "parameters": [
+          {
+            "name": "name",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "action",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "enum": [
+                "pause",
+                "resume",
+                "clear-cooldown"
+              ]
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Message"
+                }
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        }
+      }
+    },
     "/tasks": {
       "get": {
         "operationId": "listTasks",
@@ -2082,6 +2127,13 @@
               "boolean",
               "null"
             ]
+          },
+          "cli": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The agent CLI that ran it. Empty: none, or not known."
           }
         },
         "required": [
@@ -2092,7 +2144,8 @@
           "has_log",
           "log",
           "link",
-          "needs_you"
+          "needs_you",
+          "cli"
         ],
         "additionalProperties": false
       },
@@ -2205,23 +2258,30 @@
               {
                 "type": "object",
                 "properties": {
+                  "cli": {
+                    "type": "string",
+                    "description": "The CLI that is free again first."
+                  },
                   "until": {
                     "type": "string",
-                    "description": "ISO 8601 time."
+                    "description": "ISO 8601 time. Empty: until you resume it."
                   },
                   "reason": {
                     "type": "string"
                   }
                 },
                 "required": [
-                  "until"
+                  "cli",
+                  "until",
+                  "reason"
                 ],
                 "additionalProperties": false
               },
               {
                 "type": "null"
               }
-            ]
+            ],
+            "description": "Why no CLI can run anything now: a usage limit, or you paused them."
           },
           "window": {
             "type": "object",
@@ -2378,6 +2438,13 @@
             "additionalProperties": true,
             "description": "The Claude usage limits, as a run, chat reply or usage check on this server last reported them. `at` in each of `unifiedWindows` is when."
           },
+          "clis": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Cli"
+            },
+            "description": "The agent CLIs in config.toml, the ones in use first, by priority."
+          },
           "usage_check": {
             "type": [
               "object",
@@ -2485,8 +2552,96 @@
           "store_problem",
           "recent",
           "limits",
+          "clis",
           "usage_check",
           "version"
+        ],
+        "additionalProperties": false
+      },
+      "Cli": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string"
+          },
+          "label": {
+            "type": "string",
+            "description": "Its name for people."
+          },
+          "tested": {
+            "type": "boolean",
+            "description": "False: its support is experimental."
+          },
+          "state": {
+            "type": "string",
+            "enum": [
+              "ready",
+              "window",
+              "reserve",
+              "cap",
+              "cooldown",
+              "paused",
+              "login",
+              "off"
+            ],
+            "description": "window: outside its burn window. reserve: its usage reserve is reached. cap: its daily spend cap is. login: it has no login on the server. off: in config.toml."
+          },
+          "until": {
+            "type": "string",
+            "description": "ISO 8601 time when a cooldown or cap ends, or empty."
+          },
+          "reason": {
+            "type": "string"
+          },
+          "auth": {
+            "type": "string",
+            "enum": [
+              "subscription",
+              "api_key"
+            ]
+          },
+          "model": {
+            "type": "string"
+          },
+          "version": {
+            "type": "string"
+          },
+          "cap": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "description": "US dollars a day, with an API key."
+          },
+          "spent": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "description": "Of the cap, today (UTC)."
+          },
+          "limits": {
+            "type": [
+              "object",
+              "null"
+            ],
+            "additionalProperties": true,
+            "description": "Its usage limits, as it last reported them."
+          }
+        },
+        "required": [
+          "name",
+          "label",
+          "tested",
+          "state",
+          "until",
+          "reason",
+          "auth",
+          "model",
+          "version",
+          "cap",
+          "spent",
+          "limits"
         ],
         "additionalProperties": false
       },
@@ -2521,6 +2676,10 @@
           "log": {
             "type": "string",
             "description": "date/run: use it in /runs/{date}/{run}/activity."
+          },
+          "cli": {
+            "type": "string",
+            "description": "The agent CLI that ran it. Empty: none, or not known."
           }
         },
         "required": [
@@ -2531,7 +2690,8 @@
           "repo",
           "url",
           "started",
-          "log"
+          "log",
+          "cli"
         ],
         "additionalProperties": false
       },
@@ -2587,6 +2747,10 @@
           },
           "needs_you": {
             "type": "boolean"
+          },
+          "cli": {
+            "type": "string",
+            "description": "The agent CLI that ran it. Empty: none, or not known."
           }
         },
         "required": [
@@ -2603,7 +2767,8 @@
           "minutes",
           "link",
           "has_log",
-          "needs_you"
+          "needs_you",
+          "cli"
         ],
         "additionalProperties": false
       },

@@ -3,12 +3,12 @@ import {Link} from "react-router";
 import {type Schemas, request} from "../api/client";
 import {useStatus} from "../api/queries";
 import {Activity} from "../components/Activity";
-import {Count, Effort, List, Note} from "../components/bits";
+import {Count, Effort, Limits, List, Note} from "../components/bits";
 import {PrItem, QueueItem, RunItem, TaskItem} from "../components/items";
 import {SafeLink} from "../components/SafeLink";
 import {useSend, useTitle} from "../lib/hooks";
-import {describe, runnerButtons, usageLimits} from "../lib/labels";
-import {clock, since, span} from "../lib/time";
+import {cliName, describe, runnerButtons, usageLimits} from "../lib/labels";
+import {clock} from "../lib/time";
 
 const Part = ({title, count = 0, half, children}: {title: string; count?: number; half?: boolean; children: ReactNode}) =>
   <section className={half ? "card half" : "card"}><h2>{title} <Count n={count} /></h2>{children}</section>;
@@ -19,7 +19,7 @@ export function Home() {
   useTitle(s && (working ? `● ${describe(s)[0]}` : `${describe(s)[0]} · agent-queue`));
   if (!s) return null;
 
-  const local = s.store === "local";
+  const local = s.store === "local", running = cliName(s.task?.cli, s.clis);
   const prs = (group: Schemas["PrGroup"]) =>
     (s.prs ?? []).filter((p) => p.group === group).map((p) => <PrItem key={p.key} pr={p} local={local} />);
   const waiting = s.tasks ? s.tasks.needs.map((t) => <TaskItem key={t.number} task={t} />)
@@ -43,7 +43,8 @@ export function Home() {
           <List items={ready} limit={Infinity} empty="No PRs waiting for you." />
         </Part>
         {s.task && <Part title="Live activity">
-          <div className="meta"><Effort effort={s.task.effort} /><span>{s.task.label}</span></div>
+          <div className="meta"><Effort effort={s.task.effort} /><span>{s.task.label}</span>
+            {running && <span>{running}</span>}</div>
           <Activity key={s.task.log} log={s.task.log} live />
         </Part>}
         <Part title="Next" count={queue.length} half>
@@ -54,7 +55,7 @@ export function Home() {
           <List items={s.recent.map((r) => <RunItem key={r.log} run={r} />)} empty="No finished tasks recorded yet." />
         </Part>
         {testing.length > 0 && <Part title="Still testing" count={testing.length}><List items={testing} limit={Infinity} /></Part>}
-        <Usage status={s} />
+        {s.clis.some((c) => c.name === "claude" && c.state !== "off") && <Usage status={s} />}
         <Version version={s.version} />
       </div>
     </>
@@ -85,17 +86,7 @@ function Usage({status: s}: {status: Schemas["Status"]}) {
   const failed = said.bad ? said.text : check?.error ?? "";
   return (
     <Part title="Claude usage">
-      <div className="limits">
-        {!limits.length && <p className="quiet">No reading yet.</p>}
-        {limits.map(({name, used, resets, seen, reset}) => reset ? (
-          <div key={name} className="limit"><span>{name}: reset at {clock(resets)}, no reading since</span></div>
-        ) : (
-          <div key={name} className="limit">
-            <span>{name}: {used}%</span><span className="quiet">resets {clock(resets)}{seen && `, seen ${span(since(seen))} ago`}</span>
-            <progress max={100} value={used} aria-label={name} />
-          </div>
-        ))}
-      </div>
+      {limits.length ? <Limits limits={s.limits} /> : <p className="quiet">No reading yet.</p>}
       <p className="quiet">
         From Claude runs on this server. Use elsewhere shows after the next run or a refresh. A refresh is one tiny Claude
         call, and it starts a 5-hour session if none is active.
