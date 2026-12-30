@@ -2,6 +2,8 @@
 # Entry point for systemd (and for manual runs). Updates both checkouts, <home>/queue (your settings and PAUSE file, from
 # its branch) and <home>/app (this code, from main or the `[self] channel` tag), then runs runner.py. Every argument is
 # passed through, e.g. --dry-run.
+# --update-only: stop after the updates, and fail if one failed (`agent-queue update`).
+# <home>/state/app-pin holds the code at one commit, until `agent-queue update` removes it (`agent-queue rollback`).
 # Wrapped in main() so that a `git pull` that changes this file can't corrupt the running bash.
 main() {
   set -euo pipefail
@@ -9,10 +11,10 @@ main() {
   # Never let an API key leak in: in -p mode it would override the subscription token (pay-per-token).
   unset ANTHROPIC_API_KEY GH_TOKEN GITHUB_TOKEN CLAUDE_CODE_OAUTH_TOKEN
   if [ ! -r "$home/secrets/gh-bot.env" ]; then
-    echo "can't read $home/secrets/gh-bot.env: run this as claude-runner (sudo machinectl shell claude-runner@)" >&2
+    echo "can't read $home/secrets/gh-bot.env: run this as the runner's user (sudo machinectl shell <user>@)" >&2
     exit 1
   fi
-  local token channel pulled=1
+  local token channel pin='' pulled=1
   token="$(sed -n 's/^GH_TOKEN=//p' "$home/secrets/gh-bot.env")"
   bgit() {  # git with the bot's token, which only github.com gets
     GH_TOKEN="$token" GIT_TERMINAL_PROMPT=0 git \
@@ -34,7 +36,9 @@ main() {
   # edge or stable check out that moving git tag, so the server only changes when the channel is promoted.
   channel="$(python3 -c 'import sys, tomllib; print((tomllib.load(open(sys.argv[1], "rb")).get("self") or {}).get("channel", "main"))' \
     "$home/local.toml" 2>/dev/null || echo main)"
-  case "$channel" in
+  if [ -s "$home/state/app-pin" ]; then pin="$(head -n 1 "$home/state/app-pin")"; channel="held at ${pin:0:12}"; fi
+  case "${pin:+pin}$channel" in
+    pin*) [ "$(git -C "$home/app" rev-parse HEAD)" = "$pin" ] || git -C "$home/app" checkout --quiet --detach "$pin" -- ;;
     edge|stable) follow_tag "$home/app" "$channel" ;;
     *) follow_main "$home/app" ;;
   esac || { pulled=0; echo "warning: updating $home/app ($channel) failed; using the code as it is" >&2; }
@@ -42,6 +46,10 @@ main() {
     date -u +%Y-%m-%dT%H:%M:%SZ > "$home/state/last-pull" || true
   fi
   unset token
+  if [ "${1:-}" = "--update-only" ]; then
+    CLAUDE_RUNNER_HOME="$home" "$home/app/runner/bin/build-image.sh" --if-changed >&2 || exit 1
+    [ "$pulled" = 1 ]; exit
+  fi
   # Rebuild the agent image if a merged change touched runner/container/ or the Claude Code version.
   # A failed build is not fatal: the run continues with the previous image.
   CLAUDE_RUNNER_HOME="$home" "$home/app/runner/bin/build-image.sh" --if-changed >&2 \

@@ -4,8 +4,8 @@ A self-hosted queue that lets a coding agent work through your GitHub tasks whil
 agent in a throwaway container, checks the result, and opens a pull request for you to review.
 
 **Status: in development, not ready to install.** The code comes from a private project that has run daily on one
-server. Your settings live in a private repo of your own, apart from the code. A setup command and the first release are
-still to come.
+server. Your settings live in a private repo of your own, apart from the code. The setup command is new and the first
+release is still to come.
 
 ## What it does
 
@@ -40,6 +40,35 @@ commit. Only you can start tasks. The [safety model](docs/manual.md#safety-model
 - A subscription for a supported agent CLI
 
 The agent's image is built on your server. No image is published.
+
+## Install
+
+Give the runner a user of its own, one that can't become root, and log in as that user:
+
+```sh
+sudo useradd --create-home --shell /bin/bash agent-runner
+sudo loginctl enable-linger agent-runner
+sudo install -d -o agent-runner -g agent-runner /srv/agent-runner
+sudo machinectl shell agent-runner@
+```
+
+Then, as `agent-runner`:
+
+```sh
+cd /srv/agent-runner
+git clone https://github.com/AndyG-0/agent-queue.git app
+app/agent-queue setup
+```
+
+Setup checks the server, asks for the bot's token, your repos and the hour your weekly limit resets, and tells you what to
+do on GitHub. You log in to the agent CLI yourself. It then builds the image, installs the services and starts the
+dashboard. The queue starts paused, and no PR is merged by itself. If setup stops, fix what it names and run it again.
+
+| Command | What it does |
+|---|---|
+| `agent-queue doctor` | Checks the installation and says how to fix each problem |
+| `agent-queue update` | Gets the newest version now. The runner also updates itself before each run |
+| `agent-queue rollback` | Goes back to the version before and stays there until the next `update` |
 
 ## Documentation
 

@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Install (or update) the dashboard's systemd user units. Run AS the claude-runner user; safe to re-run. It creates the
+# Install (or update) the dashboard's systemd user units. Run as the runner's user; safe to re-run. It creates the
 # password on the first run and keeps it afterwards. See docs/manual.md, "Dashboard".
 # Usage: install-dashboard.sh [--new-password]
 set -euo pipefail
@@ -8,7 +8,7 @@ env_file="$home/secrets/dashboard.env"
 units=~/.config/systemd/user
 
 [[ -r "$home/secrets/gh-bot.env" ]] || {
-  echo "can't read $home/secrets: run this as claude-runner (sudo machinectl shell claude-runner@)" >&2; exit 1; }
+  echo "can't read $home/secrets: run this as the runner's user (sudo machinectl shell <user>@)" >&2; exit 1; }
 read -r host port < <(python3 - "$home" <<'PY'
 import sys, tomllib
 from pathlib import Path

@@ -12,18 +12,18 @@ body:
       description: What you did, what you expected, and what you got instead.
     validations:
       required: true
-  - type: input
-    id: version
+  - type: textarea
+    id: doctor
     attributes:
-      label: Version
-      description: The commit or tag that runs on your server.
+      label: Output of `agent-queue doctor --public`
+      description: It hides the names and addresses from your settings. Read it before you post it all the same.
+      render: text
     validations:
       required: true
   - type: input
     id: system
     attributes:
-      label: System
-      description: Linux distribution, and the versions of Podman, systemd and Python.
+      label: Linux distribution
     validations:
       required: true
   - type: textarea

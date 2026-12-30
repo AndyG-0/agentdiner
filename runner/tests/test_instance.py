@@ -170,7 +170,7 @@ class PullTests(Folders):
         self.assertEqual(self.pulled(r), [self.queue])
 
 
-class RunQueueTests(Folders):
+class Checkouts(Folders):
     """run-queue.sh with real checkouts, and stand-ins for what it starts."""
 
     def setUp(self) -> None:
@@ -204,6 +204,8 @@ class RunQueueTests(Folders):
     def versions(self) -> tuple[str, str]:
         return (self.app / "version").read_text(), (self.queue / "version").read_text()
 
+
+class RunQueueTests(Checkouts):
     def test_both_follow_main(self) -> None:
         self.commit("app", "two")
         self.commit("queue", "three")

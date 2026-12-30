@@ -106,9 +106,9 @@ jobs:
       - name: mypy (types; baseline in mypy.ini)
         run: mypy
       - name: Bash syntax
-        run: for f in runner/bin/*.sh runner/container/*.sh scripts/*.sh docs/templates/*.sh; do bash -n "$f" || exit 1; done
+        run: for f in agent-queue runner/bin/*.sh runner/container/*.sh scripts/*.sh docs/templates/*.sh; do bash -n "$f" || exit 1; done
       - name: shellcheck
-        run: shellcheck --severity=warning runner/bin/*.sh runner/container/*.sh scripts/*.sh docs/templates/*.sh
+        run: shellcheck --severity=warning agent-queue runner/bin/*.sh runner/container/*.sh scripts/*.sh docs/templates/*.sh
       - name: actionlint
         run: |
           curl -fsSL -o actionlint.tar.gz \

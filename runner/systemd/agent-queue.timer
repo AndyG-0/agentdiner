@@ -1,5 +1,5 @@
 [Unit]
-Description=Start the agent-queue runner every 30 minutes (it exits at once outside the burn window)
+Description=Start the agent-queue runner every 15 minutes (it exits at once outside the burn window)
 
 [Timer]
 OnCalendar=*:0/15

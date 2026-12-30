@@ -8,6 +8,7 @@ does and how to operate it; this file says where things live, how they talk, and
 | Component | Code | Runs as | What it does |
 |---|---|---|---|
 | Runner | `runner/bin/runner.py` | `claude-runner`, `agent-queue.service` (timer every 15 min) via `run-queue.sh` | Every decision and every GitHub write: gate, pick, clone, start the agent, check its diff, re-run tests, push, open PRs, comment, label. |
+| Command for the server | `agent-queue`, `runner/bin/admin.py` | the runner's user, by hand | Setup, checks, update and rollback. `state/app-pin` holds the code at a version. |
 | Names | `runner/bin/names.py` | loaded by the runner, the dashboard and the previewer | The names of branches, comments, labels and commit statuses: one to write, and the older ones (claude-queue) that are still read. |
 | CLI adapters | `runner/bin/clis/` | loaded by the runner and the dashboard | One per agent CLI (now: Claude Code). Turns a run into that CLI's command, login, settings and session files, and its output into messages of one form (`base.py`), so nothing else depends on the CLI. |
 | Task store | `runner/bin/tasks.py` | loaded by the runner and the dashboard | Reads and changes tasks: GitHub issues or `state/tasks.db` (`[tasks] store`). Returns `gh --json` shapes either way. |
@@ -91,4 +92,4 @@ dashboard.py ─► state/*.json, state/*.db, logs/ (read) ; request files, syst
   `previewer` and `validate` are ignored.
 - CI doesn't build the agent image, so a broken `Containerfile` shows only when the server rebuilds it (the old image
   stays in use when the build fails).
-- `runner/systemd/` changes don't deploy by themselves: `install.sh` has to be run again on the server.
+- `runner/systemd/` changes don't deploy by themselves: `agent-queue update` has to be run on the server.

@@ -22,6 +22,7 @@ import shutil
 import sys
 import threading
 import time
+from collections.abc import Collection
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
@@ -101,6 +102,9 @@ BUILT_IN: dict[str, dict] = {
         "enabled": True,
     },
 }
+NEEDS = {
+    "playwright": "browser"
+}  # the extra of the agent's image ([container] extras) that a built-in server is part of
 # What a failed call says when a built-in server's usage limit is reached. The server is then paused (note_limits).
 # Context7 words it differently per client and kind of limit.
 LIMITS = {
@@ -454,22 +458,27 @@ def _gets(rec: dict, repo: str | None, chat: bool) -> bool:
     return bool(rec["enabled"] and rec["chat" if chat else "tasks"] and (not rec["repos"] or repo in rec["repos"]))
 
 
-def _chosen(state: Path, repo: str | None, chat: bool) -> dict[str, dict]:
-    """The servers that an agent of this kind gets now: a paused one is left out."""
-    out = paused(state, _now())
+def _chosen(state: Path, repo: str | None, chat: bool, extras: Collection[str] | None) -> dict[str, dict]:
+    """The servers that an agent of this kind gets now: not a paused one, nor one that isn't in the image. `extras`: what
+    the image has; None: everything."""
+    out = set(paused(state, _now()))
     servers = _servers(_read(state / SETTINGS_FILE))
+    if extras is not None:
+        out |= {name for name, extra in NEEDS.items() if extra not in extras and servers[name]["built_in"]}
     return {name: rec for name, rec in servers.items() if _gets(rec, repo, chat) and name not in out}
 
 
-def names(state: Path, repo: str | None, chat: bool) -> list[str]:
+def names(state: Path, repo: str | None, chat: bool, extras: Collection[str] | None = None) -> list[str]:
     """The servers that the settings give to an agent of this kind. Whether one starts shows only in the run."""
-    return list(_chosen(state, repo, chat))
+    return list(_chosen(state, repo, chat, extras))
 
 
-def run_config(state: Path, secrets: Path, repo: str | None, chat: bool = False) -> RunConfig:
+def run_config(
+    state: Path, secrets: Path, repo: str | None, chat: bool = False, extras: Collection[str] | None = None
+) -> RunConfig:
     """The servers that are on for this repo and this kind of agent."""
     out = RunConfig()
-    settings = _chosen(state, repo, chat)
+    settings = _chosen(state, repo, chat, extras)
     logins = O.Logins(secrets)
     values = V.File(secrets / SECRETS_FILE).read() if settings else {}
     known = logins.all() if settings else {}

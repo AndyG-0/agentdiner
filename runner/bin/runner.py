@@ -3414,6 +3414,7 @@ NO_AGENT = ("blocked-setup", "workflow-push", "followup-stop")  # the kinds of t
 BURN_FILE = "session-burn.json"      # the dashboard's "Burn this session", while it is on: see burn_in_force()
 USAGE_CHECK_FILE = "usage-check.json"  # the dashboard's "Refresh" for the Claude usage: see usage_check()
 LAST_PULL_FILE = "last-pull"         # when the checkouts were last updated (also written by run-queue.sh)
+APP_PIN_FILE = "app-pin"             # the commit that `agent-queue rollback` holds the app at (run-queue.sh)
 STREAM_KEEP_DAYS = 30
 RUNNER_FILE = Path(__file__).resolve()
 APP_DIR = RUNNER_FILE.parent.parent.parent  # the checkout this code runs from: <home>/app on a server
@@ -5492,7 +5493,7 @@ class Runner:
         read, the run goes on without them."""
         mcp = load_mcp()
         try:
-            conf = mcp.run_config(self.state, self.secrets, repo, chat)
+            conf = mcp.run_config(self.state, self.secrets, repo, chat, load_clis().routing.extras(self.cfg))
             if conf.files:
                 mcp.runs_folder()
         except Exception as e:  # noqa: BLE001  (a tool less is no reason to stop the queue)
@@ -5509,7 +5510,8 @@ class Runner:
         """Which MCP servers a run on this task gets, and which this conversation: the owner chooses them separately."""
         mcp = load_mcp()
         try:
-            run, chat = (mcp.names(self.state, repo, c) for c in (False, True))
+            extras = load_clis().routing.extras(self.cfg)
+            run, chat = (mcp.names(self.state, repo, c, extras) for c in (False, True))
         except Exception as e:  # noqa: BLE001  (an answer without this is better than none)
             log.warning("MCP servers unknown to the chat: %s", str(e) or type(e).__name__)
             return "unknown, the settings can't be read"
@@ -9064,9 +9066,10 @@ class Runner:
     def pull_queue(self) -> None:
         """Pick up PAUSE, config and prompt edits made during the run. The runner's own code changes on the next run.
         The app is pulled only where run-queue.sh keeps it, and only on `main`: a tag is checked out between runs, and
-        code run from anywhere else is somebody's working copy."""
+        code run from anywhere else is somebody's working copy. Nor is it when it is held at a commit (APP_PIN_FILE)."""
         pulls = [self.queue]
-        if self.cfg.get("self", {}).get("channel", "main") == "main" and self.app == (self.home / "app").resolve():
+        if self.cfg.get("self", {}).get("channel", "main") == "main" and self.app == (self.home / "app").resolve() \
+                and not (self.state / APP_PIN_FILE).exists():
             pulls.append(self.app)
         ok = [self.git_auth("-C", d, "pull", "--quiet", "--ff-only", check=False).returncode == 0 for d in pulls]
         if all(ok) and not self.readonly:

@@ -71,6 +71,14 @@ class Cli:
         """podman's options that give the container this CLI's login, and no other secret."""
         raise NotImplementedError
 
+    def login_problem(self, secrets: Path, api_key: bool = False) -> str | None:
+        """What is wrong with that file, as far as a look at it can tell."""
+        raise NotImplementedError
+
+    def login_help(self, secrets: Path, api_key: bool = False) -> str:
+        """How the owner logs in. They do it themselves: nothing here asks for the login or passes it on."""
+        raise NotImplementedError
+
     def env_args(self) -> list[str]:
         """podman's options for the environment of every run."""
         return []

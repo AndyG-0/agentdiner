@@ -34,6 +34,7 @@ WINDOW_KEYS = {"reset", "hours", "reserve_pct", "session_limit_cooldown_min"}
 SETTINGS = {"order", "kinds"}  # the keys of [cli] that aren't a CLI
 CLAUDE = "claude"
 IMAGE = "localhost/agent-queue-agent:latest"  # built on this machine (build-image.sh)
+EXTRAS = ("browser", "blender")  # the parts of the image that can be left out: see EXTRAS in the Containerfile
 
 
 @dataclasses.dataclass(frozen=True)
@@ -100,6 +101,12 @@ def fill_old(cfg: dict) -> dict:
     if not cfg.get("window"):
         cfg["window"] = dict(next((s.window for s in found.values() if s.window.get("reset")), {}))
     return cfg
+
+
+def extras(cfg: dict) -> list[str]:
+    """The optional parts that the agent's image has. A config from before they were optional has them all."""
+    wanted = _table(cfg.get("container")).get("extras")
+    return list(EXTRAS) if wanted is None else [e for e in EXTRAS if e in _names(wanted)]
 
 
 def order(cfg: dict) -> list[str]:

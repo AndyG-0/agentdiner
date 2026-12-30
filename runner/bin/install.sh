@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# One-time setup, run AS the claude-runner user (see docs/manual.md, "Server setup"). Safe to re-run.
+# Install the image and the units, as the runner's user. `agent-queue setup` runs this. Safe to re-run.
 # Needs this repo checked out in <home>/app. Clones your instance (the private repo with your settings) to <home>/queue.
 # Usage: install.sh owner/my-queue [--enable-timer]
 set -euo pipefail
@@ -35,7 +35,7 @@ if [[ ! -d "$home/queue/.git" ]]; then
     clone --quiet "https://github.com/$queue_repo.git" "$home/queue"
 fi
 
-CLAUDE_RUNNER_HOME="$home" "$home/app/runner/bin/build-image.sh"
+CLAUDE_RUNNER_HOME="$home" "$home/app/runner/bin/build-image.sh" --if-changed
 
 mkdir -p ~/.config/systemd/user
 sed "s#/srv/claude-runner#$home#g" "$home/app/runner/systemd/agent-queue.service" > ~/.config/systemd/user/agent-queue.service

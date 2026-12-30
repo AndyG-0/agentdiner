@@ -61,6 +61,8 @@ memory = "sonnet"                # condensing a memory file that got too long
 
 [container]
 image = "localhost/agent-queue-agent:latest"  # built on this machine
+extras = []                      # optional parts, which make the image larger: "browser" (Playwright with Chromium, for
+                                 # UI work and e2e tests), "blender" (Blender and cwebp, about 1 GB). Unset = both.
 cpus = "2"
 memory = "4g"
 pids_limit = 1024

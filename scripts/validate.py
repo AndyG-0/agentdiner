@@ -112,6 +112,9 @@ def check_config() -> dict:
     image = cfg.get("container", {}).get("image", "")
     if not isinstance(image, str):
         err("config.toml", "[container] image must be a string")
+    extras = cfg.get("container", {}).get("extras", [])
+    if not isinstance(extras, list) or not all(e in routing.EXTRAS for e in extras):
+        err("config.toml", f"[container] extras must be a list of: {', '.join(routing.EXTRAS)}")
     for name, setup in routing.setups(cfg).items():
         old = name == "claude" and not several
         window = "[window]" if old or (name == "claude" and "window" in cfg) else f"[cli.{name}] window:"

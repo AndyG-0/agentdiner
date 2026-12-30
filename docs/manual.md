@@ -1267,6 +1267,21 @@ PR names one as "queue task 10001", without a link, because project repos can be
 
 ## Operating it
 
+### Check, update, roll back
+
+Run these as the runner's user.
+
+| Command | What it does |
+|---|---|
+| `agent-queue doctor` | Checks the server, the settings, access to GitHub, the logins, the image, the databases and the services, and says what to do about each problem. It changes nothing. Exit code 1 if something fails. |
+| `agent-queue doctor --public` | The same for a public bug report: accounts, repos and addresses from your settings are replaced. Read it before you post it. |
+| `agent-queue update` | Updates now instead of before the next run, rebuilds the image if needed, and installs changed systemd units. `--then-hold` stays at that version afterwards. |
+| `agent-queue rollback` | Goes back to the version that ran before, or to a tag or commit you name, and holds the code there (`state/app-pin`). Your settings still update. `agent-queue update` ends the hold. |
+| `agent-queue rollback --old-install` | Only for a server that ran claude-queue before: turns its old services on again and the new ones off. |
+
+Update and rollback refuse while a run is in progress. A rollback also refuses a version that can't read the databases,
+because a newer version has changed them since.
+
 ### Testing, from safest to real
 
 | Command (as `claude-runner`) | What it does | Writes to GitHub? |
@@ -1306,7 +1321,11 @@ ruff check . && ruff format --check . && mypy    # needs ruff and mypy (see .git
    `/srv/claude-runner/app/runner/bin/build-image.sh`.
 3. Do a `--no-publish` test run. New Claude Code versions sometimes change flags or defaults.
 
-**Blender in the image:** for repos that make their art with scripts (games), the image has Blender's Python package
+**Extras in the image:** `extras` under `[container]` in `config.toml` lists the large parts you want: `"browser"`
+(Chromium with Playwright, for UI work and e2e tests) and `"blender"`. Without that line, both are installed. Without
+`"browser"`, the built-in `playwright` MCP server isn't started, though the Settings page still lists it.
+
+**Blender:** for repos that make their art with scripts (games), this extra adds Blender's Python package
 (`bpy`, about 1 GB, x86 only), `cwebp`, and `runner/container/blender.py`, installed as `blender`. It only runs scripts:
 `blender -b --python script.py -- args`. There is no GPU, so building models is quick and rendering is slow. A repo that
 wants it needs `Bash(blender *)` in its `allowed_tools`.
@@ -1316,13 +1335,14 @@ wants it needs `Bash(blender *)` in its `allowed_tools`.
 | Credential | Lifetime | Renew with |
 |---|---|---|
 | Claude token (`secrets/claude.env`) | 1 year | Run `claude setup-token` on your own computer, then on the server: `read -rsp 'Token: ' t && printf 'CLAUDE_CODE_OAUTH_TOKEN=%s\n' "$t" > claude.env && unset t` |
-| Bot PAT (`secrets/gh-bot.env`) | As set when created | Signed in as octo-bot: create a new classic PAT with `repo` scope only, and replace `GH_TOKEN=` in the file. |
+| Bot PAT (`secrets/gh-bot.env`) | As set when created | Signed in as octo-bot: create a new classic PAT with `repo` scope only, and replace `GH_TOKEN=` in the file. Or delete the file and run `agent-queue setup`. |
 | Workflow PAT (`secrets/gh-bot-workflow.env`) | As set when created | The same, with `repo` and `workflow` scopes. Give it a short expiry: it is used only for approved workflow pushes. |
 
 ### Troubleshooting
 
 | Symptom | Check |
 |---|---|
+| Anything | `agent-queue doctor` names most problems and how to fix them. |
 | Nothing ever runs | `run-queue.sh --dry-run`: the gate line says why (window, PAUSE, cooldown). `systemctl --user list-timers` shows whether the timer is on. |
 | An issue is ignored | The dry run lists the reason: not written or relabelled by you, another state label, or the repo isn't in `repos.toml`. |
 | Every task fails right away | `claude.stderr`: an expired Claude token or an image problem. Run the smoke test: `podman run --rm --env-file secrets/claude.env localhost/agent-queue-agent:latest claude -p "Reply with just: ok"`. |
@@ -1339,54 +1359,53 @@ wants it needs `Bash(blender *)` in its `allowed_tools`.
 
 ## Server setup (one time)
 
-**1. Bot account and token.**
-1. The bot is `octo-bot`, a free GitHub machine account with 2FA and an email address of its own.
-2. Invite it as a **Write** collaborator on your private queue repo and on every repo in `repos.toml`, and accept the invites.
-3. Token: a **classic PAT with `repo` scope only**. Fine-grained tokens can't reach repos where the bot is only a
-   collaborator. Don't grant `workflow`, `delete_repo` or `admin:*`. The token still reaches only repos the bot was invited to.
+`agent-queue setup` does most of this. You need root once, for the user.
 
-**2. Server user** (as root):
+**1. Server user** (as root). Install git, the GitHub CLI and Podman first.
 ```
-useradd --create-home --shell /bin/bash claude-runner
-grep claude-runner /etc/subuid /etc/subgid || usermod --add-subuids 200000-265535 --add-subgids 200000-265535 claude-runner
-loginctl enable-linger claude-runner
-mkdir -p /srv/claude-runner && chown claude-runner: /srv/claude-runner
+sudo useradd --create-home --shell /bin/bash agent-runner
+sudo loginctl enable-linger agent-runner
+sudo install -d -o agent-runner -g agent-runner /srv/agent-runner
+sudo machinectl shell agent-runner@
 ```
-Don't add the user to `sudo`, `docker`, `wheel` or any other service group. Do everything after this as that
-user: `sudo machinectl shell claude-runner@`. Never use sudo for these files.
+Don't add the user to `sudo`, `docker`, `wheel` or any other service group. Do everything after this as that user, and
+never use sudo for its files. Any name and folder work; this manual writes `claude-runner` and `/srv/claude-runner`. If
+setup says that the user has no range in `/etc/subuid`, it shows the command for that.
 
-**3. Secrets** (as `claude-runner`, in `/srv/claude-runner/secrets/`, dir mode 700, files mode 600):
-- `gh-bot.env`: `GH_TOKEN=<bot PAT>`
-- `claude.env`: `CLAUDE_CODE_OAUTH_TOKEN=<token from claude setup-token>`. It must not contain `ANTHROPIC_API_KEY`.
-  To pay by API key instead: `claude-api.env`, see [Several agent CLIs](#several-agent-clis).
-- `ntfy.env` (optional): see [Notifications](#notifications).
+**2. Setup** (as that user):
+```
+cd /srv/agent-runner
+git clone https://github.com/AndyG-0/agent-queue.git app
+app/agent-queue setup
+```
+It goes through these steps, and you can stop and run it again at any time:
+
+| Step | What you do |
+|---|---|
+| The server | Fix each line with `FAIL`. |
+| The bot | Create a free GitHub account with 2FA for it. Paste a **classic PAT with the `repo` scope only**: fine-grained tokens can't reach repos where the bot is only a collaborator. Don't grant `workflow`, `delete_repo` or `admin:*`. |
+| Your queue repo | Create an empty **private** repo and invite the bot with **Write** access. Setup accepts the invitation and fills the repo from [`examples/instance/`](../examples/instance/). If the repo has a `config.toml` already, that one is used. |
+| Your repos | Name them and invite the bot to each. Setup accepts the invitations. |
+| The agent's login | Run `claude setup-token` on your own computer and put the token on the server with the command that setup shows. Setup never asks for it. |
+| The rest | Setup builds the image, installs the units, shows a dry run, and turns on the timer with the queue paused (`<home>/PAUSE`). |
+
+Then work through [Testing](#testing-from-safest-to-real), and press **Resume** in the dashboard last. Setup also links the
+command to `~/.local/bin/agent-queue`.
+
+**3. More secrets** (optional, in `<home>/secrets/`, dir mode 700, files mode 600). Setup writes `gh-bot.env`
+(`GH_TOKEN=<bot PAT>`), and you write `claude.env` (`CLAUDE_CODE_OAUTH_TOKEN=<token>`, never with an `ANTHROPIC_API_KEY`).
+- `claude-api.env`: to pay by API key instead, see [Several agent CLIs](#several-agent-clis).
+- `ntfy.env`: see [Notifications](#notifications).
 - `mcp.cred` and `mcp-oauth.cred`: written by the dashboard and the runner, encrypted, with the keys and logins of the
   [MCP servers](#mcp-servers).
-- `gh-bot-workflow.env` (optional): `GH_TOKEN=<second bot PAT>`, a classic PAT with `repo` and `workflow` scopes.
+- `gh-bot-workflow.env`: `GH_TOKEN=<second bot PAT>`, a classic PAT with `repo` and `workflow` scopes.
   The runner reads it only to push a workflow commit you approved. Without it, approved pushes fail and the issue
   goes `blocked`. A classic scope covers every repo the bot can reach, so your approval of each commit is what limits it.
   Also, on each repo whose workflows the bot may change: Settings → Actions → General → Workflow permissions
   → **Read repository contents**, and keep deploy secrets in environments restricted to `main`.
 
-**4. Your queue repo:** create a **private** repo (here `octo-owner/my-queue`), copy the contents of
-[`examples/instance/`](../examples/instance/) into it, `.github` included, and change `config.toml` and `repos.toml`.
-
-**5. Install** (as `claude-runner`, after the bot has accepted its invite to your queue repo):
-```
-cd /srv/claude-runner
-git clone https://github.com/AndyG-0/agent-queue.git app
-app/runner/bin/install.sh octo-owner/my-queue   # checks secrets, clones your queue repo to queue/, builds the image, installs systemd units
-app/runner/bin/run-queue.sh --dry-run
-```
-While agent-queue is private, that clone needs the bot's token too, and the bot needs access to the repo:
-```
-GH_TOKEN="$(sed -n 's/^GH_TOKEN=//p' secrets/gh-bot.env)" git -c credential.helper= \
-  -c credential.https://github.com.helper='!f() { echo username=x-access-token; echo "password=$GH_TOKEN"; }; f' \
-  clone https://github.com/AndyG-0/agent-queue.git app
-```
-Then work through [Testing](#testing-from-safest-to-real) and enable the timer last.
-
-**6. Labels:** `scripts/create-labels.sh octo-owner/my-queue` (from anywhere `gh` is logged in as you). It is safe to re-run.
+**4. Labels**, only if your tasks are [GitHub issues](#where-tasks-live): `scripts/create-labels.sh octo-owner/my-queue`
+(from anywhere `gh` is logged in as you). It is safe to re-run.
 
 ---
 
@@ -1431,7 +1450,7 @@ What deploys by itself after a merge:
 | `runner.py`, prompts, `MAINTENANCE.md`, `config.toml`, `repos.toml`, `settings.json` | At the next run (within 15 min) |
 | `runner/container/` or the version of Claude Code | `run-queue.sh` rebuilds the image before the next run (takes a few minutes; a failed build keeps the old image) |
 | `runner/bin/dashboard.py`, `runner/bin/api.py`, `runner/bin/mcp_servers.py`, `runner/bin/mcp_oauth.py`, `runner/bin/vault.py`, `runner/bin/clis/`, `runner/bin/dashboard-ui/` | Once the server has pulled it (at the next run); the dashboard restarts itself |
-| `runner/systemd/*` | **Not automatic**: re-run `app/runner/bin/install.sh octo-owner/my-queue` on the server (`install-dashboard.sh` for `agent-dashboard.service` and `agent-actions.service`) |
+| `runner/systemd/*` | **Not automatic**: run `agent-queue update` on the server |
 
 ### CI and branch rules
 

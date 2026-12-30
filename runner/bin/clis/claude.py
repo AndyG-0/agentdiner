@@ -22,6 +22,30 @@ class Claude(Cli):
     def login_args(self, secrets: Path, api_key: bool = False) -> list[str]:
         return ["--env-file", str(self.login_file(secrets, api_key))]
 
+    def login_problem(self, secrets: Path, api_key: bool = False) -> str | None:
+        file, key = self.login_file(secrets, api_key), "ANTHROPIC_API_KEY" if api_key else "CLAUDE_CODE_OAUTH_TOKEN"
+        try:
+            text = file.read_text()
+        except OSError:
+            return f"{file} is missing or can't be read"
+        if not re.search(rf"^{key}=\S+$", text, re.M):
+            return f"{file} has no line {key}=..."
+        if not api_key and "ANTHROPIC_API_KEY" in text:
+            return f"{file} must not contain ANTHROPIC_API_KEY: it would be used instead of the subscription"
+        return None
+
+    def login_help(self, secrets: Path, api_key: bool = False) -> str:
+        file, key = self.login_file(secrets, api_key), "ANTHROPIC_API_KEY" if api_key else "CLAUDE_CODE_OAUTH_TOKEN"
+        first = (
+            "Create an API key in the Claude Console."
+            if api_key
+            else "On a computer with Claude Code and a browser, run `claude setup-token` and log in. It prints a token."
+        )
+        return (
+            f"{first}\nThen, in another shell on this server as this user, run this and paste it:\n"
+            f"  (umask 077; read -rsp 'Paste it: ' t; echo \"{key}=$t\" > {file})"
+        )
+
     def env_args(self) -> list[str]:
         """No update during a run, and at a usage limit stop at once instead of waiting for the reset."""
         return ["-e", "DISABLE_AUTOUPDATER=1", "-e", "CLAUDE_CODE_RETRY_WATCHDOG_MAX_USAGE_LIMIT_WAIT_MS=0"]
