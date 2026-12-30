@@ -1,0 +1,168 @@
+"""What the runner needs from an agent CLI.
+
+An adapter does two things:
+
+- It turns a run into the CLI's own arguments, environment and files. The runner makes the container and decides what is
+  mounted: /work (the checkout), /out (the agent's result.json) and /cfg (read-only: settings, rules, MCP servers).
+- It turns what the CLI prints into messages of one common form, so that nothing else has to know which CLI ran. The
+  common form is that of Claude Code's `--output-format stream-json`, as far as it is used here:
+
+  {"type": "system", "subtype": "init", "model", "mcp_servers": [{"name", "status"}]}
+  {"type": "assistant", "message": {"content": [{"type": "text", "text"} | {"type": "tool_use", "id", "name", "input"}]}}
+  {"type": "user", "message": {"content": [{"type": "tool_result", "tool_use_id", "is_error", "content"}]}}
+  {"type": "rate_limit_event", "rate_limit_info": {"unifiedWindows": {"five_hour" | "seven_day":
+      {"resetsAt": seconds since 1970, "utilization": 0 to 1}}}}
+  {"type": "result", "subtype": "success" or what went wrong, "is_error", "result": its last words, "session_id",
+      "num_turns", "total_cost_usd", "api_error_status", "errors", "modelUsage": {model: {"inputTokens", "outputTokens",
+      "cacheReadInputTokens", "cacheCreationInputTokens", "costUSD"}}}
+
+  Any message can have a "timestamp". What a CLI doesn't report is left out, never made up.
+
+Whether a task succeeded is not the CLI's to say: that is /out/result.json, which every agent has to write.
+"""
+
+from __future__ import annotations
+
+import dataclasses
+import json
+from collections.abc import Iterator
+from pathlib import Path
+
+
+@dataclasses.dataclass(frozen=True)
+class Launch:
+    """A run on a task or a chat reply. Its rules are in /cfg/system.md and its prompt comes on stdin."""
+
+    model: str
+    max_turns: int
+    session: str = ""  # a session's id: to give it one, or with `resume` to go on in it
+    resume: bool = False
+    mcp: bool = False  # it has MCP servers, set up by mcp_files()
+
+
+@dataclasses.dataclass(frozen=True)
+class Ask:
+    """One question, answered without tools, files or a kept session. The question comes on stdin."""
+
+    model: str
+    system: str = ""  # its rules; "": they are in /cfg/system.md
+    stream: bool = False  # print messages, for limits() to read, not only the answer
+
+
+class Cli:
+    name = ""  # as in config.toml
+    label = ""  # as people know it
+    tested = False  # False: experimental
+    secret_env: tuple[
+        str, ...
+    ] = ()  # environment variables with its login: never passed on, see SECRET_ENV in runner.py
+    can: frozenset[str] = frozenset()  # resume, mcp, no_tools, turn_cap, limit_report, permission_rules
+
+    # ---- a launch ------------------------------------------------------------------------------------
+    def login_args(self, secrets: Path) -> list[str]:
+        """podman's options that give the container this CLI's login, and no other secret."""
+        raise NotImplementedError
+
+    def env_args(self) -> list[str]:
+        """podman's options for the environment of every run."""
+        return []
+
+    def home_args(self, home: Path, at: str) -> list[str]:
+        """podman's options to keep the CLI's own files, with its sessions, in the folder `home`, seen as `at`."""
+        raise NotImplementedError
+
+    def session_file(self, session: str) -> Path:
+        """Where in its home the CLI keeps this session's transcript, for a run in /work."""
+        raise NotImplementedError
+
+    def settings_files(
+        self, cfgdir: Path, defaults: Path, allow: list[str], deny: list[str], only: bool = False
+    ) -> None:
+        """Write the permission rules into /cfg: the ones in `defaults` (runner/container/settings.json) and these. With
+        `only`, nothing but `allow` is allowed."""
+        raise NotImplementedError
+
+    def mcp_files(self, cfgdir: Path, servers: dict) -> None:
+        """Write the settings of the MCP servers into /cfg."""
+        raise NotImplementedError
+
+    def command(self, run: Launch) -> list[str]:
+        raise NotImplementedError
+
+    def ask_command(self, ask: Ask) -> list[str]:
+        raise NotImplementedError
+
+    # ---- what it printed -----------------------------------------------------------------------------
+    def messages(self, line: str | bytes, words: tuple[str, ...] = ()) -> list[dict]:
+        """A line of its output as messages of the common form; none if the line is cut off or unknown. `words`: the caller
+        only wants messages whose JSON has one of these in it. That is a hint, to save time: others may come too."""
+        raise NotImplementedError
+
+    def usage_limit(self, text: str) -> str | None:
+        """'session', 'weekly' or None: which usage limit an error text is about."""
+        raise NotImplementedError
+
+    def read(self, stream: Path, words: tuple[str, ...] = ()) -> Iterator[dict]:
+        """The messages of a whole transcript. None if there is no such file."""
+        try:
+            with open(stream, encoding="utf-8", errors="replace") as f:
+                for line in f:
+                    yield from self.messages(line, words)
+        except OSError:
+            pass
+
+    def worked(self, stream: Path) -> bool:
+        """Whether the model answered at all in this run."""
+        return any(m.get("type") == "assistant" for m in self.read(stream))
+
+    def last_result(self, stream: Path) -> tuple[str, dict]:
+        """From a transcript: (the last `result` message as JSON, the last rate_limit_event's info). The last result
+        counts, as a background task's notification can start another turn after one. Without a result, only lines that
+        aren't JSON are returned (an error the CLI printed before it could start), never the messages themselves: they
+        hold the agent's text, and a mention of a usage limit there must not look like a real one to classify()."""
+        result = ""
+        limits: dict = {}
+        plain: list[str] = []
+        try:
+            with open(stream, encoding="utf-8", errors="replace") as f:
+                for line in f:
+                    if not line.lstrip().startswith("{"):
+                        plain = [*plain, line][-50:]
+                        continue
+                    for msg in self.messages(line, ('"result"', '"rate_limit_event"')):
+                        if msg.get("type") == "result":
+                            result = json.dumps(msg, ensure_ascii=False) + "\n"
+                        elif msg.get("type") == "rate_limit_event" and isinstance(msg.get("rate_limit_info"), dict):
+                            limits = msg["rate_limit_info"]
+        except OSError:
+            pass
+        return result or "".join(plain), limits
+
+    def classify(
+        self, exit_code: int | None, timed_out: bool, out: str, err: str, result: dict | None
+    ) -> tuple[str, str | None]:
+        """How a run ended: (outcome, detail), from last_result()'s text, stderr and the agent's result.json. Outcomes:
+        usage_limit, timeout, failed, needs_input, done."""
+        final: dict = {}
+        try:
+            final = json.loads(out) if out.strip() else {}
+        except json.JSONDecodeError:
+            pass
+        if final.get("is_error") or exit_code not in (0, None) or not final:
+            said = [str(final.get("result") or ""), " ".join(final.get("errors") or []), err[-4000:]]
+            kind = self.usage_limit(" ".join([*said, "" if final else out[-4000:]]))
+            if final.get("api_error_status") == 429:
+                return "usage_limit", kind or "session"
+            if kind:
+                return "usage_limit", kind
+        if timed_out:
+            return "timeout", None
+        if result is None:
+            how = final.get("subtype") or f"exit {exit_code}"
+            return "failed", f"no valid /out/result.json ({self.name} ended with {how})"
+        status = result.get("status")
+        if status == "needs_input":
+            return "needs_input", result.get("question") or result.get("summary")
+        if status == "done":
+            return "done", None
+        return "failed", result.get("summary") or f"agent reported status {status!r}"

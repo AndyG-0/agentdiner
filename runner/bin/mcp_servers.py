@@ -28,7 +28,8 @@ from typing import Any
 from urllib.parse import urlsplit
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-import mcp_oauth as O  # noqa: E402  (next to this file)
+import clis  # noqa: E402  (next to this file)
+import mcp_oauth as O  # noqa: E402
 import vault as V  # noqa: E402
 
 log = logging.getLogger("agent-queue")
@@ -598,21 +599,11 @@ class Folder:
 def started(stream: Path, names: list[str]) -> dict[str, str]:
     """How each of these servers started, from the run's transcript: `connected`, `failed` or another word of Claude
     Code's. Empty if the run didn't get that far."""
-    try:
-        with open(stream, encoding="utf-8", errors="replace") as f:
-            for line in f:
-                if '"init"' not in line:
-                    continue
-                try:
-                    msg = json.loads(line)
-                except ValueError:
-                    continue
-                if isinstance(msg, dict) and msg.get("type") == "system" and msg.get("subtype") == "init":
-                    listed = [s for s in msg.get("mcp_servers") or [] if isinstance(s, dict)]
-                    got = {str(s.get("name")): str(s.get("status")) for s in listed}
-                    return {name: got.get(name, "not loaded") for name in names}
-    except OSError:
-        pass
+    for msg in clis.get().read(stream, ('"init"',)):
+        if msg.get("type") == "system" and msg.get("subtype") == "init":
+            listed = [s for s in msg.get("mcp_servers") or [] if isinstance(s, dict)]
+            got = {str(s.get("name")): str(s.get("status")) for s in listed}
+            return {name: got.get(name, "not loaded") for name in names}
     return {}
 
 
@@ -651,29 +642,21 @@ def _calls(stream: Path, limits: dict[str, re.Pattern[str]]) -> dict[str, list[b
     the usage limit. False: it worked. Other failures are left out: they say nothing about the limit."""
     asked: dict[str, str] = {}  # the id of a call -> its server
     out: dict[str, list[bool]] = {}
-    try:
-        with open(stream, encoding="utf-8", errors="replace") as f:
-            for line in f:
-                if '"tool_use' not in line and '"tool_result"' not in line:
-                    continue
-                try:
-                    content = json.loads(line)["message"]["content"]
-                except (ValueError, KeyError, TypeError):
-                    continue
-                for part in content if isinstance(content, list) else []:
-                    if not isinstance(part, dict):
-                        continue
-                    if part.get("type") == "tool_use":
-                        for name in limits:
-                            if str(part.get("name")).startswith(f"mcp__{name}__"):
-                                asked[str(part.get("id"))] = name
-                    elif part.get("type") == "tool_result" and (server := asked.get(str(part.get("tool_use_id")))):
-                        if not part.get("is_error"):
-                            out.setdefault(server, []).append(False)
-                        elif limits[server].search(json.dumps(part.get("content"))):
-                            out.setdefault(server, []).append(True)
-    except OSError:
-        pass
+    for msg in clis.get().read(stream, ('"tool_use', '"tool_result"')):
+        message = msg.get("message")
+        content = message.get("content") if isinstance(message, dict) else None
+        for part in content if isinstance(content, list) else []:
+            if not isinstance(part, dict):
+                continue
+            if part.get("type") == "tool_use":
+                for name in limits:
+                    if str(part.get("name")).startswith(f"mcp__{name}__"):
+                        asked[str(part.get("id"))] = name
+            elif part.get("type") == "tool_result" and (server := asked.get(str(part.get("tool_use_id")))):
+                if not part.get("is_error"):
+                    out.setdefault(server, []).append(False)
+                elif limits[server].search(json.dumps(part.get("content"))):
+                    out.setdefault(server, []).append(True)
     return out
 
 

@@ -20,6 +20,7 @@ assert spec and spec.loader
 runner = importlib.util.module_from_spec(spec)
 sys.modules["runner"] = runner  # dataclasses looks the module up while the class body is processed
 spec.loader.exec_module(runner)
+CLAUDE = runner.load_clis().get("claude")
 
 UTC = dt.UTC
 
@@ -155,29 +156,29 @@ class ClassifyTests(unittest.TestCase):
 
     def test_weekly_limit(self):
         out = self.j(is_error=True, subtype="success", result="You've hit your weekly limit · resets Thu 6pm")
-        self.assertEqual(runner.classify(1, False, out, "", None), ("usage_limit", "weekly"))
+        self.assertEqual(CLAUDE.classify(1, False, out, "", None), ("usage_limit", "weekly"))
 
     def test_session_limit_on_stderr_without_json(self):
-        self.assertEqual(runner.classify(1, False, "", "Error: You've hit your session limit", None),
+        self.assertEqual(CLAUDE.classify(1, False, "", "Error: You've hit your session limit", None),
                          ("usage_limit", "session"))
 
     def test_429(self):
         out = self.j(is_error=True, subtype="success", result="", api_error_status=429)
-        self.assertEqual(runner.classify(1, False, out, "", None)[0], "usage_limit")
+        self.assertEqual(CLAUDE.classify(1, False, out, "", None)[0], "usage_limit")
 
     def test_limit_text_in_successful_output_is_not_a_limit(self):
         out = self.j(is_error=False, subtype="success", result="Research: when you hit your weekly limit ...")
-        self.assertEqual(runner.classify(0, False, out, "", {"status": "done"}), ("done", None))
+        self.assertEqual(CLAUDE.classify(0, False, out, "", {"status": "done"}), ("done", None))
 
     def test_max_turns_without_result(self):
         out = self.j(is_error=True, subtype="error_max_turns")
-        outcome, detail = runner.classify(1, False, out, "", None)
+        outcome, detail = CLAUDE.classify(1, False, out, "", None)
         self.assertEqual(outcome, "failed")
         self.assertIn("error_max_turns", detail)
 
     def test_timeout_and_needs_input(self):
-        self.assertEqual(runner.classify(None, True, "", "", None)[0], "timeout")
-        self.assertEqual(runner.classify(0, False, self.j(is_error=False), "",
+        self.assertEqual(CLAUDE.classify(None, True, "", "", None)[0], "timeout")
+        self.assertEqual(CLAUDE.classify(0, False, self.j(is_error=False), "",
                                          {"status": "needs_input", "question": "Q?"}), ("needs_input", "Q?"))
 
 
@@ -5152,7 +5153,7 @@ class Stream(unittest.TestCase):
 
     def read(self, *lines):
         self.stream.write_text("\n".join(lines))
-        return runner.last_result(self.stream)
+        return CLAUDE.last_result(self.stream)
 
     def test_last_result_and_limits(self):
         first, last = ({"type": "result", "subtype": "success", "is_error": False, "result": r} for r in ("a", "b"))
@@ -5160,21 +5161,21 @@ class Stream(unittest.TestCase):
         out, limits = self.read(json.dumps(first), json.dumps({"type": "rate_limit_event", "rate_limit_info": info}),
                                 json.dumps(last))
         self.assertEqual((json.loads(out), limits), (last, info))
-        self.assertEqual(runner.classify(0, False, out, "", {"status": "done"})[0], "done")
+        self.assertEqual(CLAUDE.classify(0, False, out, "", {"status": "done"})[0], "done")
 
     def test_usage_limit_result_is_still_recognised(self):
         out, _ = self.read(json.dumps({"type": "result", "subtype": "success", "is_error": True,
                                        "api_error_status": 429, "result": "You've hit your session limit"}))
-        self.assertEqual(runner.classify(1, False, out, "", None)[0], "usage_limit")
+        self.assertEqual(CLAUDE.classify(1, False, out, "", None)[0], "usage_limit")
 
     def test_agent_text_about_limits_is_not_a_limit(self):
         out, _ = self.read(self.LIMIT_TALK, '{"type": "result", "resu')  # cut off
         self.assertEqual(out, "")
-        self.assertEqual(runner.classify(1, False, out, "", None)[0], "failed")
+        self.assertEqual(CLAUDE.classify(1, False, out, "", None)[0], "failed")
 
     def test_plain_error_lines_are_kept(self):
         self.assertEqual(self.read("Error: bad token")[0], "Error: bad token")
-        self.assertEqual(runner.last_result(self.tmp / "missing"), ("", {}))
+        self.assertEqual(CLAUDE.last_result(self.tmp / "missing"), ("", {}))
 
     def test_stream_container_writes_as_it_goes_and_times_out(self):
         r = runner.Runner.__new__(runner.Runner)

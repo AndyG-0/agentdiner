@@ -84,6 +84,7 @@ PR_LABEL_DEFS = {  # name: (color, description). Created in each project repo th
 }
 WORKFLOW_DIR = ".github/workflows/"
 STREAM_FILE = "stream.jsonl"  # in a task's log folder: every message of its Claude run, as it happens
+SETTINGS_DEFAULTS = "runner/container/settings.json"  # in the app: the permission rules of every agent run
 AGENT_UID = 1000  # the `node` user the agent image runs as (USER in runner/container/Containerfile)
 PENDING_FILE = "workflow-pending.json"
 GATES_FILE = "gates.json"   # per PR: the last commit the runner pushed, with its test result
@@ -231,16 +232,6 @@ def match_release_run(runs: list[dict], since: str, taken: set) -> dict | None:
     for r in sorted(runs or [], key=lambda r: r.get("createdAt") or ""):
         if r.get("databaseId") not in taken and r.get("createdAt") and parse_time(r["createdAt"]) >= start:
             return r
-    return None
-
-
-def detect_usage_limit(text: str) -> str | None:
-    """'session', 'weekly' or None, from Claude Code's limit messages (e.g. "You've hit your weekly limit")."""
-    m = re.search(r"hit your ([\w-]+) limit", text or "", re.I)
-    if m:
-        return "session" if m.group(1).lower() in ("session", "5-hour", "five-hour") else "weekly"
-    if re.search(r"usage limit|rate[ _-]?limit|\b429\b", text or "", re.I):
-        return "session"
     return None
 
 
@@ -3252,29 +3243,15 @@ def weekly_used(info, now: dt.datetime) -> float | None:
     return round(used * 100, 1)
 
 
-def first_session_reset(stream: Path, after: dt.datetime) -> dt.datetime | None:
-    """The end of the session that a run began in: the first 5-hour reset in its transcript. Later ones can be about the
+def first_session_reset(messages, after: dt.datetime) -> dt.datetime | None:
+    """The end of the session that a run began in: the first 5-hour reset in its messages. Later ones can be about the
     next session."""
-    try:
-        with open(stream, encoding="utf-8", errors="replace") as f:
-            for line in f:
-                if '"rate_limit_event"' not in line:
-                    continue
-                try:
-                    msg = json.loads(line)
-                except json.JSONDecodeError:
-                    continue
-                if isinstance(msg, dict) and msg.get("type") == "rate_limit_event":
-                    reset, _ = five_hour_reset(msg.get("rate_limit_info"), after)
-                    if reset:
-                        return reset
-    except OSError:
-        pass
-    return None
+    resets = (five_hour_reset(m.get("rate_limit_info"), after)[0] for m in messages if m.get("type") == "rate_limit_event")
+    return next((reset for reset in resets if reset), None)
 
 
 def model_usage(out: str) -> dict:
-    """What a run used, from its final `result` message (last_result): {"cost_usd", "models": {name: tokens}}, or {}.
+    """What a run used, from its final `result` message (Cli.last_result): {"cost_usd", "models": {name: tokens}}, or {}.
     `modelUsage` counts subagents too, `usage` doesn't. The cost is Claude Code's own estimate at API list prices."""
     try:
         final = json.loads(out)
@@ -3288,65 +3265,6 @@ def model_usage(out: str) -> dict:
     return {"cost_usd": final.get("total_cost_usd"),
             "models": {name: {k: u.get(f) for k, f in fields.items()}
                        for name, u in per_model.items() if isinstance(u, dict)}}
-
-
-def last_result(stream: Path) -> tuple[str, dict]:
-    """From a `--output-format stream-json` transcript: (what `--output-format json` would have printed, the last
-    rate_limit_event's info). The last `result` message counts, as a background task's notification can start another
-    turn after one. Without a result, only lines that aren't JSON events are returned (an error the CLI printed before
-    it could start), never the events themselves: they hold the agent's text, and a mention of a usage limit there
-    must not look like a real one to classify()."""
-    result, limits, plain = "", {}, []
-    try:
-        with open(stream, encoding="utf-8", errors="replace") as f:
-            for line in f:
-                if not line.lstrip().startswith("{"):
-                    plain.append(line)
-                    plain = plain[-50:]
-                    continue
-                if '"result"' not in line and '"rate_limit_event"' not in line:
-                    continue
-                try:
-                    msg = json.loads(line)
-                except json.JSONDecodeError:  # cut off by a timeout
-                    continue
-                if msg.get("type") == "result":
-                    result = line
-                elif msg.get("type") == "rate_limit_event" and isinstance(msg.get("rate_limit_info"), dict):
-                    limits = msg["rate_limit_info"]
-    except OSError:
-        pass
-    return result or "".join(plain), limits
-
-
-def classify(exit_code: int | None, timed_out: bool, claude_out: str, claude_err: str,
-             result: dict | None) -> tuple[str, str | None]:
-    """Return (outcome, detail). Outcomes: usage_limit, timeout, failed, needs_input, done."""
-    cj: dict = {}
-    try:
-        cj = json.loads(claude_out) if claude_out.strip() else {}
-    except json.JSONDecodeError:
-        pass
-    is_error = bool(cj.get("is_error")) or (exit_code not in (0, None))
-    if is_error or not cj:
-        text = " ".join([str(cj.get("result") or ""), " ".join(cj.get("errors") or []), claude_err[-4000:],
-                         "" if cj else claude_out[-4000:]])
-        if cj.get("api_error_status") == 429:
-            return "usage_limit", detect_usage_limit(text) or "session"
-        kind = detect_usage_limit(text)
-        if kind:
-            return "usage_limit", kind
-    if timed_out:
-        return "timeout", None
-    if result is None:
-        sub = cj.get("subtype") or f"exit {exit_code}"
-        return "failed", f"no valid /out/result.json (claude ended with {sub})"
-    status = result.get("status")
-    if status == "needs_input":
-        return "needs_input", result.get("question") or result.get("summary")
-    if status == "done":
-        return "done", None
-    return "failed", result.get("summary") or f"agent reported status {status!r}"
 
 
 # --------------------------------------------------------------------------------------------------
@@ -3497,6 +3415,7 @@ TASKS_FILE = RUNNER_FILE.with_name("tasks.py")
 METRICS_FILE = RUNNER_FILE.with_name("metrics.py")
 MCP_FILE = RUNNER_FILE.with_name("mcp_servers.py")
 MCP_PARTS = (MCP_FILE, RUNNER_FILE.with_name("mcp_oauth.py"), RUNNER_FILE.with_name("vault.py"))
+CLI_PARTS = tuple(sorted(RUNNER_FILE.with_name("clis").glob("*.py")))
 MCP_KINDS = ("code", "new-repo", "research", "maintenance", "followup")  # the tasks that get the owner's MCP servers
 
 
@@ -3543,6 +3462,7 @@ LOADED_NAMES_SHA = file_sha(NAMES_FILE)
 LOADED_TASKS_SHA = file_sha(TASKS_FILE)  # the same for the task store
 LOADED_METRICS_SHA = file_sha(METRICS_FILE)
 LOADED_MCP_SHA = [file_sha(f) for f in MCP_PARTS]
+LOADED_CLIS_SHA = [file_sha(f) for f in CLI_PARTS]
 
 
 def load_tasks():
@@ -3554,6 +3474,12 @@ def load_tasks():
         spec.loader.exec_module(module)
         sys.modules["claude_queue_tasks"] = module
     return sys.modules["claude_queue_tasks"]
+
+
+def load_clis():
+    """The adapters of the agent CLIs (clis/), in the same way. metrics.py and the dashboard import the same package."""
+    import clis
+    return clis
 
 
 def load_metrics():
@@ -3618,6 +3544,7 @@ class Runner:
         self._workflow_env: dict[str, str] | None = None
         load_tasks()  # now, so that a pull during the run can't bring a newer one than this process expects
         load_metrics()
+        load_clis()
 
     @property
     def tasks(self):
@@ -3930,7 +3857,7 @@ class Runner:
         rec = burn_in_force(self.read_json(BURN_FILE, None), self.now())
         if self.readonly or not rec or rec.get("resets_at"):
             return
-        reset = first_session_reset(stream, parse_time(rec["asked_at"]))
+        reset = first_session_reset(self.cli.read(stream, ('"rate_limit_event"',)), parse_time(rec["asked_at"]))
         if reset and self.change_burn(rec["id"], resets_at=reset.isoformat()):
             log.info("session burn: this session ends %s", reset.isoformat())
 
@@ -4015,11 +3942,8 @@ class Runner:
             if json.loads((logdir / "claude.json").read_text()).get("num_turns"):
                 return False
         except (OSError, ValueError, AttributeError):  # no result line: the container died. Did it do any work?
-            try:
-                if re.search(r'"type":\s*"assistant"', (logdir / STREAM_FILE).read_text(errors="replace")):
-                    return False
-            except OSError:
-                pass
+            if self.cli.worked(logdir / STREAM_FILE):
+                return False
         log.info("%s can't go on in its session: starting over", task.id)
         old, new = self.work / task.resume["task"], self.work / task.id
         if old != new:
@@ -5327,6 +5251,11 @@ class Runner:
                       env=self.workflow_env() if workflow_token else None)
 
     # ---- container ---------------------------------------------------------------------------------
+    @property
+    def cli(self):
+        """The agent CLI that runs the tasks (clis/)."""
+        return load_clis().get()
+
     def podman_base(self, name: str, cpus: float | None = None, memory: str = "") -> list[str]:
         """Every agent-image container. The image runs as `node` (uid 1000, not root): keep-id maps this user to it,
         so the container can write the mounted /work, /out and homes, and what it writes is this user's on the host."""
@@ -5375,7 +5304,7 @@ class Runner:
             if news:
                 self.mcp_ended(name)
         if conf.servers:
-            (cfgdir / "mcp.json").write_text(json.dumps({"mcpServers": conf.servers}, indent=2))
+            self.cli.mcp_files(cfgdir, conf.servers)
         return conf
 
     def mcp_for_chat(self, repo: str | None) -> str:
@@ -5405,11 +5334,6 @@ class Runner:
         mcp = load_mcp()
         return ["-e", f"MCP_TIMEOUT={mcp.STARTUP_MS}",
                 *(["-v", f"{mcp.runs_folder() / run_id}:{mcp.AUTH_DIR}:ro,Z"] if conf.files else [])]
-
-    @staticmethod
-    def mcp_args(conf) -> list[str]:
-        """Claude Code's options for the servers. Always strict: a repo's own .mcp.json never starts anything."""
-        return ["--strict-mcp-config", *(["--mcp-config", "/cfg/mcp.json"] if conf.servers else [])]
 
     def stream_with_mcp(self, conf, run_id: str, *args):
         """stream_container, with the folder that holds the servers' secrets for as long as it runs."""
@@ -5464,7 +5388,7 @@ class Runner:
             if not metrics.imported():
                 self.import_old_metrics(metrics)
             if not metrics.ends_read():  # apart from the import: that may have been done before ends were kept
-                n = metrics.read_ends(self.logs, lambda out, err, result: classify(0, False, out, err, result)[0])
+                n = metrics.read_ends(self.logs, lambda out, err, result: self.cli.classify(0, False, out, err, result)[0])
                 log.info("metrics: read from the logs how %d runs of Claude ended", n)
         except Exception as e:  # noqa: BLE001  (the next run tries again)
             log.warning("metrics: old runs not read: %s", str(e)[-300:])
@@ -5531,13 +5455,11 @@ class Runner:
         if workdir is None:
             workdir = self.work / task.id / "empty"
             workdir.mkdir(exist_ok=True)
-        base = json.loads((self.app / "runner/container/settings.json").read_text())
+        cli = self.cli
         extra = (self.repo_cfg(task.repo) or {}).get("allowed_tools", [])
         read_at = utcnow()
         mcp = self.mcp_config(task.repo, False, cfgdir) if task.kind in MCP_KINDS else load_mcp().RunConfig()
-        base["permissions"]["allow"] = base["permissions"]["allow"] + list(extra) + mcp.allow
-        base["permissions"]["deny"] = base["permissions"]["deny"] + env_deny_rules(workdir)
-        (cfgdir / "settings.json").write_text(json.dumps(base, indent=2))
+        cli.settings_files(cfgdir, self.app / SETTINGS_DEFAULTS, [*extra, *mcp.allow], env_deny_rules(workdir))
         system = render((self.app / "prompts/system.md").read_text(),
                         {"owner": self.owner, "queue_repo": self.queue_repo,
                          "branch": task.branch or "(none: this task makes no commits)",
@@ -5546,28 +5468,23 @@ class Runner:
         (cfgdir / "system.md").write_text(system)
         (logdir / "prompt.md").write_text(system + "\n\n---\n\n" + prompt)
         name = f"cq-{task.id}"
-        cl = self.cfg["claude"]
         task.model = self.model_for(task)
-        # A task that may have to go on in a later session gets a Claude home of its own, to keep its transcript from.
+        # A task that may have to go on in a later session gets a CLI home of its own, to keep its transcript from.
         home, session = self.work / task.id / "home", ""
         if task.resume or (task.burn and task.kind in BURN_RESUMABLE):
             session = task.resume["session"] if task.resume else str(uuid.uuid4())
             shutil.rmtree(home, ignore_errors=True)
-            kept = home / "projects" / "-work"
-            kept.mkdir(parents=True)
+            kept = home / cli.session_file(session)
+            kept.parent.mkdir(parents=True)
             if task.resume:
-                shutil.copyfile(self.work / task.id / "session" / f"{session}.jsonl", kept / f"{session}.jsonl")
+                shutil.copyfile(self.work / task.id / "session" / kept.name, kept)
         cmd = self.podman_base(name) + [
-            "--env-file", str(self.secrets / "claude.env"), *self.mcp_run_args(mcp, task.id),
-            "-e", "DISABLE_AUTOUPDATER=1", "-e", "CLAUDE_CODE_RETRY_WATCHDOG_MAX_USAGE_LIMIT_WAIT_MS=0",
+            *cli.login_args(self.secrets), *self.mcp_run_args(mcp, task.id), *cli.env_args(),
             "-v", f"{workdir}:/work:{'ro,' if workdir_ro else ''}Z", "-v", f"{outdir}:/out:Z",
             "-v", f"{cfgdir}:/cfg:ro,Z",
-            *(["-e", "CLAUDE_CONFIG_DIR=/claude", "-v", f"{home}:/claude:Z"] if session else []),
-            "--workdir", "/work", cl["image"],
-            "claude", "-p", *(["--resume" if task.resume else "--session-id", session] if session else []),
-            "--output-format", "stream-json", "--verbose", "--permission-mode", "dontAsk",
-            "--max-turns", str(max_turns or self.cfg["limits"]["max_turns"]), "--model", task.model, *self.mcp_args(mcp),
-            "--settings", "/cfg/settings.json", "--append-system-prompt-file", "/cfg/system.md"]
+            *(cli.home_args(home, "/claude") if session else []), "--workdir", "/work", self.cfg["claude"]["image"],
+            *cli.command(load_clis().Launch(model=task.model, max_turns=max_turns or self.cfg["limits"]["max_turns"],
+                                            session=session, resume=bool(task.resume), mcp=bool(mcp.servers)))]
         (logdir / "podman-cmd.txt").write_text(" ".join(cmd) + "\n")
         if self.args.dry_run:
             log.info("[dry-run] would run: %s", " ".join(cmd))
@@ -5585,7 +5502,7 @@ class Runner:
             if flag:
                 flag.unlink(missing_ok=True)
         self.note_mcp(mcp, logdir / STREAM_FILE, read_at)
-        out, limits = last_result(logdir / STREAM_FILE)
+        out, limits = cli.last_result(logdir / STREAM_FILE)
         if limits:
             self.ui(limits={**limits, "at": utcnow().isoformat()})
             self.pin_burn(logdir / STREAM_FILE)
@@ -5594,7 +5511,7 @@ class Runner:
         (logdir / "claude.stderr").write_text(err)
         result = self.read_result(outdir, logdir)
         self.capture_usage(outdir)
-        outcome, detail = classify(code, timed_out, out, err, result)
+        outcome, detail = cli.classify(code, timed_out, out, err, result)
         self.note_call(logdir, task.kind, task.repo, task.model, started, outcome, out, stream=logdir / STREAM_FILE,
                        resumed=bool(task.resume), burn=task.burn or "")
         if session:
@@ -7380,15 +7297,12 @@ class Runner:
         run_id = f"usage-{started:%Y%m%d%H%M%S}"
         logdir = self.logs / f"{started:%Y-%m-%d}" / run_id
         logdir.mkdir(parents=True, exist_ok=True)
-        name, stream = f"cqchat-{run_id}", logdir / STREAM_FILE
+        cli, name, stream = self.cli, f"cqchat-{run_id}", logdir / STREAM_FILE
         cmd = self.podman_base(name, CHAT_CPUS, CHAT_MEMORY) + [
-            "--env-file", str(self.secrets / "claude.env"), "-e", "DISABLE_AUTOUPDATER=1",
-            "-e", "CLAUDE_CODE_RETRY_WATCHDOG_MAX_USAGE_LIMIT_WAIT_MS=0",
-            "--workdir", "/tmp", self.cfg["claude"]["image"], "claude", "-p", "--output-format", "stream-json",
-            "--verbose", "--tools", "", "--strict-mcp-config", "--no-session-persistence", "--max-turns", "1",
-            "--model", USAGE_CHECK_MODEL, "--system-prompt", "Reply with OK."]
+            *cli.login_args(self.secrets), *cli.env_args(), "--workdir", "/tmp", self.cfg["claude"]["image"],
+            *cli.ask_command(load_clis().Ask(USAGE_CHECK_MODEL, system="Reply with OK.", stream=True))]
         code, err, timed_out = self.stream_container(cmd, name, USAGE_CHECK_TIMEOUT_S, "Reply with OK.", stream)
-        out, _ = last_result(stream)
+        out, _ = cli.last_result(stream)
         (logdir / "claude.stderr").write_text(err)
         failed = bool(code or timed_out)
         self.note_call(logdir, "usage-check", None, USAGE_CHECK_MODEL, started, "failed" if failed else "done", out,
@@ -7396,10 +7310,10 @@ class Runner:
         if load_metrics().readings(stream, started, utcnow()):
             return ""  # also when the limit is reached: then the call fails, but says so
         if timed_out:
-            return "Claude didn't answer in time."
+            return f"{cli.label} didn't answer in time."
         if failed:
-            return f"Claude failed: {(err or out).strip()[-200:] or f'exit code {code}'}"
-        return "Claude answered without saying how much is used."
+            return f"{cli.label} failed: {(err or out).strip()[-200:] or f'exit code {code}'}"
+        return f"{cli.label} answered without saying how much is used."
 
     def chat_tell(self, tell: dict[int, float]) -> None:
         """Send "An answer is ready" for the replies that are due and that nobody has opened."""
@@ -7539,14 +7453,11 @@ class Runner:
         (cfgdir / "system.md").write_text((self.app / "prompts/system-chat-start.md").read_text())
         prompt = json.dumps({"button": {"run_now": "Start work", "queue": "Queue it"}.get(offered),
                              "new_messages": messages}, ensure_ascii=False, indent=1)
-        cl, name = self.cfg["claude"], f"cqchat-{run_id}-start"
+        cl, cli, name = self.cfg["claude"], self.cli, f"cqchat-{run_id}-start"
         model, started = self.chat_cfg()["model"] or cl["model"], utcnow()
         cmd = self.podman_base(name, CHAT_CPUS, CHAT_MEMORY) + [
-            "--env-file", str(self.secrets / "claude.env"), "-e", "DISABLE_AUTOUPDATER=1",
-            "-e", "CLAUDE_CODE_RETRY_WATCHDOG_MAX_USAGE_LIMIT_WAIT_MS=0", "-v", f"{cfgdir}:/cfg:ro,Z",
-            "--workdir", "/tmp", cl["image"], "claude", "-p", "--output-format", "json", "--tools", "",
-            "--strict-mcp-config", "--no-session-persistence", "--max-turns", "1",
-            "--model", model, "--system-prompt-file", "/cfg/system.md"]
+            *cli.login_args(self.secrets), *cli.env_args(), "-v", f"{cfgdir}:/cfg:ro,Z",
+            "--workdir", "/tmp", cl["image"], *cli.ask_command(load_clis().Ask(model))]
         code, out, err, timed_out = self.run_container(cmd, name, START_TIMEOUT_S, prompt)
         self.note_call(logdir, "chat-start", None, model, started, "failed" if code or timed_out else "done",
                        out)
@@ -7578,8 +7489,10 @@ class Runner:
         """Copy a session's transcript out of the container's home into `folder`, and nothing else from there: the agent
         can write in it. A link in its place is not followed."""
         shutil.rmtree(folder, ignore_errors=True)  # only the newest one is used
-        src = home / "projects" / "-work" / f"{session}.jsonl"
-        if not SESSION_ID.fullmatch(session) or src.resolve() != home.resolve() / src.relative_to(home) \
+        if not SESSION_ID.fullmatch(session):
+            return False
+        src = home / self.cli.session_file(session)
+        if src.resolve() != home.resolve() / src.relative_to(home) \
                 or not src.is_file() or src.stat().st_size > max_bytes:
             return False
         folder.mkdir(parents=True)
@@ -7590,44 +7503,41 @@ class Runner:
                        session: Path | None, repo: str | None) -> tuple[str, str | None, dict, dict]:
         """run_agent for one reply: read-only, smaller and shorter, with the session's transcript in its own home.
         Returns (outcome, detail, /out/result.json, Claude's own result message)."""
-        cfg, work = self.chat_cfg(), self.work / run_id
+        cfg, cli, work = self.chat_cfg(), self.cli, self.work / run_id
         cfgdir, outdir, home = work / "cfg", work / "out", work / "home"
         for d in (cfgdir, outdir, home):
             shutil.rmtree(d, ignore_errors=True)
             d.mkdir(parents=True)
         if session:
-            (home / "projects" / "-work").mkdir(parents=True)
-            shutil.copyfile(session, home / "projects" / "-work" / session.name)
-        settings = json.loads((self.app / "runner/container/settings.json").read_text())
+            kept = home / cli.session_file(session.stem)
+            kept.parent.mkdir(parents=True)
+            shutil.copyfile(session, kept)
         read_at, mcp = utcnow(), self.mcp_config(repo, True, cfgdir)
-        settings["permissions"]["allow"] = list(CHAT_TOOLS) + mcp.allow
-        settings["permissions"]["deny"] += env_deny_rules(clone)
-        (cfgdir / "settings.json").write_text(json.dumps(settings, indent=2))
+        cli.settings_files(cfgdir, self.app / SETTINGS_DEFAULTS, [*CHAT_TOOLS, *mcp.allow], env_deny_rules(clone),
+                           only=True)
         (cfgdir / "system.md").write_text(rules)
         (logdir / "prompt.md").write_text(rules + "\n\n---\n\n" + prompt)
         # Not cq-…: agent-queue.service removes those when a run of its own ends.
         name = f"cqchat-{run_id}"
         cl = self.cfg["claude"]
         cmd = self.podman_base(name, CHAT_CPUS, CHAT_MEMORY) + [
-            "--env-file", str(self.secrets / "claude.env"), *self.mcp_run_args(mcp, run_id),
-            "-e", "DISABLE_AUTOUPDATER=1", "-e", "CLAUDE_CODE_RETRY_WATCHDOG_MAX_USAGE_LIMIT_WAIT_MS=0",
-            "-e", "CLAUDE_CONFIG_DIR=/chat", "-v", f"{clone}:/work:ro,Z", "-v", f"{outdir}:/out:Z",
-            "-v", f"{home}:/chat:Z", "-v", f"{cfgdir}:/cfg:ro,Z", "--workdir", "/work", cl["image"],
-            "claude", "-p", *(["--resume", session.stem] if session else []),
-            "--output-format", "stream-json", "--verbose", "--permission-mode", "dontAsk",
-            "--max-turns", str(cfg["max_turns"]), "--model", cfg["model"] or cl["model"], *self.mcp_args(mcp),
-            "--settings", "/cfg/settings.json", "--append-system-prompt-file", "/cfg/system.md"]
+            *cli.login_args(self.secrets), *self.mcp_run_args(mcp, run_id), *cli.env_args(),
+            "-v", f"{clone}:/work:ro,Z", "-v", f"{outdir}:/out:Z", *cli.home_args(home, "/chat"),
+            "-v", f"{cfgdir}:/cfg:ro,Z", "--workdir", "/work", cl["image"],
+            *cli.command(load_clis().Launch(model=cfg["model"] or cl["model"], max_turns=cfg["max_turns"],
+                                            session=session.stem if session else "", resume=bool(session),
+                                            mcp=bool(mcp.servers)))]
         (logdir / "podman-cmd.txt").write_text(" ".join(cmd) + "\n")
         started = utcnow()
         code, err, timed_out = self.stream_with_mcp(mcp, run_id, cmd, name, float(cfg["timeout_min"]) * 60, prompt,
                                                     logdir / STREAM_FILE)
         self.note_mcp(mcp, logdir / STREAM_FILE, read_at)
-        out, _ = last_result(logdir / STREAM_FILE)
+        out, _ = cli.last_result(logdir / STREAM_FILE)
         (logdir / "claude.json").write_text(out)
         (logdir / "claude.stderr").write_text(err)
         result = self.read_result(outdir, logdir)
         self.capture_usage(outdir)
-        outcome, detail = classify(code, timed_out, out, err, result)
+        outcome, detail = cli.classify(code, timed_out, out, err, result)
         self.note_call(logdir, "chat", repo, cfg["model"] or cl["model"], started, outcome, out,
                        stream=logdir / STREAM_FILE, resumed=bool(session))
         try:
@@ -8907,7 +8817,8 @@ class Runner:
         return any(loaded and now and now != loaded for loaded, now in (
             (LOADED_CODE_SHA, file_sha(RUNNER_FILE)), (LOADED_NAMES_SHA, file_sha(NAMES_FILE)),
             (LOADED_TASKS_SHA, file_sha(TASKS_FILE)),
-            (LOADED_METRICS_SHA, file_sha(METRICS_FILE)), *zip(LOADED_MCP_SHA, map(file_sha, MCP_PARTS))))
+            (LOADED_METRICS_SHA, file_sha(METRICS_FILE)), *zip(LOADED_MCP_SHA, map(file_sha, MCP_PARTS)),
+            *zip(LOADED_CLIS_SHA, map(file_sha, CLI_PARTS))))
 
     def open_pr_now(self, issue: dict) -> dict | None:
         """open_pr_of, read fresh from GitHub: the last check before a run that would open a new PR for the issue."""

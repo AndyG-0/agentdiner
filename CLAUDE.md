@@ -37,6 +37,7 @@ Running it for real needs the server (`/srv/claude-runner`, secrets, podman). Th
 |---|---|
 | `runner/bin/runner.py` | The runner: every decision and GitHub write. Most behaviour changes go here. |
 | `runner/bin/tasks.py`, `metrics.py`, `mcp_servers.py`, `mcp_oauth.py`, `vault.py` | Modules the runner (and dashboard) load by file path. |
+| `runner/bin/clis/` | One adapter per agent CLI. `base.py` says what each has to do and describes the message form that every reader uses. |
 | `runner/bin/dashboard.py`, `api.py`, `dashboard_tasks.py`, `dashboard_metrics.py`, `openapi.json` | The dashboard server and its `/api/v1`. |
 | `runner/bin/previewer.py`, `cq-gate.py` | Preview stacks, run as the `claude-preview` user. |
 | `runner/bin/*.sh` | Entry point (`run-queue.sh`), image build, installers, task-store migrations. |

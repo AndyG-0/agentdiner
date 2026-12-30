@@ -1,0 +1,88 @@
+"""Claude Code (`claude -p`). Its stream-json output is the common form, so its messages stay as they are."""
+
+from __future__ import annotations
+
+import json
+import re
+from pathlib import Path
+
+from .base import Ask, Cli, Launch
+
+
+class Claude(Cli):
+    name = "claude"
+    label = "Claude"
+    tested = True
+    secret_env = ("ANTHROPIC_API_KEY", "CLAUDE_CODE_OAUTH_TOKEN")
+    can = frozenset({"resume", "mcp", "no_tools", "turn_cap", "limit_report", "permission_rules"})
+
+    def login_args(self, secrets: Path) -> list[str]:
+        return ["--env-file", str(secrets / "claude.env")]
+
+    def env_args(self) -> list[str]:
+        """No update during a run, and at a usage limit stop at once instead of waiting for the reset."""
+        return ["-e", "DISABLE_AUTOUPDATER=1", "-e", "CLAUDE_CODE_RETRY_WATCHDOG_MAX_USAGE_LIMIT_WAIT_MS=0"]
+
+    def home_args(self, home: Path, at: str) -> list[str]:
+        return ["-e", f"CLAUDE_CONFIG_DIR={at}", "-v", f"{home}:{at}:Z"]
+
+    def session_file(self, session: str) -> Path:
+        return Path("projects", "-work", f"{session}.jsonl")
+
+    def settings_files(
+        self, cfgdir: Path, defaults: Path, allow: list[str], deny: list[str], only: bool = False
+    ) -> None:
+        settings = json.loads(defaults.read_text())
+        rules = settings["permissions"]
+        rules["allow"] = [*([] if only else rules["allow"]), *allow]
+        rules["deny"] = [*rules["deny"], *deny]
+        (cfgdir / "settings.json").write_text(json.dumps(settings, indent=2))
+
+    def mcp_files(self, cfgdir: Path, servers: dict) -> None:
+        (cfgdir / "mcp.json").write_text(json.dumps({"mcpServers": servers}, indent=2))
+
+    def command(self, run: Launch) -> list[str]:
+        return [
+            *("claude", "-p"),
+            *(["--resume" if run.resume else "--session-id", run.session] if run.session else []),
+            *("--output-format", "stream-json", "--verbose", "--permission-mode", "dontAsk"),
+            *("--max-turns", str(run.max_turns), "--model", run.model),
+            # Always strict: a repo's own .mcp.json never starts anything.
+            *("--strict-mcp-config", *(["--mcp-config", "/cfg/mcp.json"] if run.mcp else [])),
+            *("--settings", "/cfg/settings.json", "--append-system-prompt-file", "/cfg/system.md"),
+        ]
+
+    def ask_command(self, ask: Ask) -> list[str]:
+        return [
+            *("claude", "-p", "--output-format"),
+            *(["stream-json", "--verbose"] if ask.stream else ["json"]),
+            *("--tools", "", "--strict-mcp-config", "--no-session-persistence", "--max-turns", "1"),
+            *("--model", ask.model),
+            *(["--system-prompt", ask.system] if ask.system else ["--system-prompt-file", "/cfg/system.md"]),
+        ]
+
+    def messages(self, line: str | bytes, words: tuple[str, ...] = ()) -> list[dict]:
+        text = line.decode(errors="replace") if isinstance(line, bytes) else line
+        if words and not any(w in text for w in words):
+            return []
+        try:
+            msg = json.loads(text)
+        except ValueError:  # cut off by a timeout
+            return []
+        return [msg] if isinstance(msg, dict) else []
+
+    def usage_limit(self, text: str) -> str | None:
+        """From messages such as "You've hit your weekly limit"."""
+        m = re.search(r"hit your ([\w-]+) limit", text or "", re.I)
+        if m:
+            return "session" if m.group(1).lower() in ("session", "5-hour", "five-hour") else "weekly"
+        if re.search(r"usage limit|rate[ _-]?limit|\b429\b", text or "", re.I):
+            return "session"
+        return None
+
+    def worked(self, stream: Path) -> bool:
+        """Also when the answer's line was cut off."""
+        try:
+            return bool(re.search(r'"type":\s*"assistant"', stream.read_text(errors="replace")))
+        except OSError:
+            return False

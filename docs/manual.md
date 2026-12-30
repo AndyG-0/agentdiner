@@ -50,6 +50,7 @@ Contents: [How it works](#how-it-works) · [Safety model](#safety-model) · [Usi
 | Runner | `runner/bin/runner.py` | Stdlib only. It makes every decision and every GitHub write. |
 | Task store | `runner/bin/tasks.py` | Every read and change of a task, in one place: GitHub issues, or a database on the server (see [Where tasks live](#where-tasks-live)). The runner loads it. |
 | Metrics | `runner/bin/metrics.py`, `dashboard_metrics.py` | What every run used and got done (see [Metrics](#metrics)). The runner loads the first; the second works out what the dashboard's page shows. |
+| CLI adapters | `runner/bin/clis/` | How the runner starts an agent CLI and reads its output. Claude Code is the only one now. |
 | Agent | `runner/container/` | A Podman image with a pinned Claude Code version. Disposable, one container per task. |
 | Schedule | `runner/systemd/` | A user timer every 15 min, all week. Each fire exits within seconds unless there is work. |
 
@@ -1366,7 +1367,7 @@ What deploys by itself after a merge:
 |---|---|
 | `runner.py`, prompts, `MAINTENANCE.md`, `config.toml`, `repos.toml`, `settings.json` | At the next run (within 15 min) |
 | `runner/container/` or `claude_code_version` | `run-queue.sh` rebuilds the image before the next run (takes a few minutes; a failed build keeps the old image) |
-| `runner/bin/dashboard.py`, `runner/bin/api.py`, `runner/bin/mcp_servers.py`, `runner/bin/mcp_oauth.py`, `runner/bin/vault.py`, `runner/bin/dashboard-ui/` | Once the server has pulled it (at the next run); the dashboard restarts itself |
+| `runner/bin/dashboard.py`, `runner/bin/api.py`, `runner/bin/mcp_servers.py`, `runner/bin/mcp_oauth.py`, `runner/bin/vault.py`, `runner/bin/clis/`, `runner/bin/dashboard-ui/` | Once the server has pulled it (at the next run); the dashboard restarts itself |
 | `runner/systemd/*` | **Not automatic**: re-run `app/runner/bin/install.sh octo-owner/my-queue` on the server (`install-dashboard.sh` for `agent-dashboard.service` and `agent-actions.service`) |
 
 ### CI and branch rules

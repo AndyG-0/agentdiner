@@ -44,6 +44,7 @@ from urllib.parse import urlsplit
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import api as A  # noqa: E402  (next to this file)
+import clis  # noqa: E402
 import dashboard_tasks as T  # noqa: E402
 import mcp_servers as M  # noqa: E402
 import runner as R  # noqa: E402
@@ -130,24 +131,23 @@ def block_text(content: Any) -> str:
     return ""
 
 
-def feed_items(line: bytes) -> list[dict]:
+def feed_items(line: bytes, cli: clis.Cli | None = None) -> list[dict]:
     """What one line of stream.jsonl adds to the activity feed. Unknown messages add nothing."""
-    try:
-        msg = json.loads(line)
-    except ValueError:
-        return []
-    if not isinstance(msg, dict):
-        return []
+    cli = cli or clis.get()
+    return [item for msg in cli.messages(line) for item in message_items(msg, cli.label)]
+
+
+def message_items(msg: dict, label: str) -> list[dict]:
     at, kind = msg.get("timestamp"), msg.get("type")
     if kind == "system" and msg.get("subtype") == "init":
-        return [{"at": at, "kind": "start", "text": clip(f"Started {msg.get('model') or 'Claude'}", 200)}]
+        return [{"at": at, "kind": "start", "text": clip(f"Started {msg.get('model') or label}", 200)}]
     if kind == "result":
         ok = not msg.get("is_error") and msg.get("subtype") == "success"
         turns = f" after {msg['num_turns']} turns" if isinstance(msg.get("num_turns"), int) else ""
         if ok:
-            text = f"Claude finished{turns}. The runner checks the work next."
+            text = f"{label} finished{turns}. The runner checks the work next."
         else:
-            text = f"Claude stopped{turns}: {msg.get('result') or msg.get('subtype')}"
+            text = f"{label} stopped{turns}: {msg.get('result') or msg.get('subtype')}"
         return [{"at": at, "kind": "result" if ok else "error", "text": clip(text, 600)}]
     message = msg.get("message")
     blocks = message.get("content") if isinstance(message, dict) else None
@@ -332,6 +332,7 @@ class Dashboard:
                     "openapi.json",
                 )
             ),
+            *R.CLI_PARTS,
             *app_files(),
             self.queue / "config.toml",
             self.home / "local.toml",

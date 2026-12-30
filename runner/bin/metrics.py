@@ -16,10 +16,14 @@ import os
 import re
 import sqlite3
 import subprocess
+import sys
 import threading
 from collections.abc import Callable, Iterable, Iterator
 from pathlib import Path
 from typing import Any, NamedTuple
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import clis  # noqa: E402  (next to this file)
 
 log = logging.getLogger("runner")
 
@@ -169,25 +173,17 @@ class Scanner:
     """Finds the limits in a transcript's lines, which can come a few at a time. These events have no time of their own,
     so each gets that of the message before it."""
 
-    def __init__(self, start: dt.datetime):
-        self.at = start
+    def __init__(self, start: dt.datetime, cli: clis.Cli | None = None):
+        self.at, self.cli = start, cli or clis.get()
 
     def read(self, line: str, end: dt.datetime) -> Iterator[Reading]:
         """What the next line reports. `end`: a message can't be from after this."""
-        event = '"rate_limit_event"' in line
-        if not event and '"timestamp"' not in line:
-            return
-        try:
-            msg = json.loads(line)
-        except ValueError:  # cut off by a timeout
-            return
-        if not isinstance(msg, dict):
-            return
-        if (t := parse(msg.get("timestamp"))) and self.at <= t <= end:
-            self.at = t
-        if msg.get("type") == "rate_limit_event":
-            for name, reset, used in windows(msg.get("rate_limit_info")):
-                yield Reading(name, reset, stamp(self.at), used)
+        for msg in self.cli.messages(line, ('"rate_limit_event"', '"timestamp"')):
+            if (t := parse(msg.get("timestamp"))) and self.at <= t <= end:
+                self.at = t
+            if msg.get("type") == "rate_limit_event":
+                for name, reset, used in windows(msg.get("rate_limit_info")):
+                    yield Reading(name, reset, stamp(self.at), used)
 
 
 def readings(stream: Path, start: dt.datetime, end: dt.datetime) -> list[Reading]:
@@ -243,7 +239,7 @@ class LiveLimits:
 
 
 def result(out: str) -> dict:
-    """Claude Code's final `result` message, or {} if there is none."""
+    """A run's final `result` message (Cli.last_result), or {} if there is none."""
     try:
         final = json.loads(out)
     except ValueError:
