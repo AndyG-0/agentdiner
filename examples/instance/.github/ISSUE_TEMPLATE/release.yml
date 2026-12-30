@@ -1,0 +1,28 @@
+name: Release
+description: Promote a repo to the test or stable channel. The runner starts the repo's promote workflow (no Claude run) and posts the release here.
+labels: ["release", "ready"]
+body:
+  - type: input
+    id: repo
+    attributes:
+      label: Repository
+      description: owner/name. It needs `.github/workflows/promote.yml` and `scripts/release.sh` (the `release-promote` standard).
+      placeholder: owner/name
+    validations:
+      required: true
+  - type: dropdown
+    id: channel
+    attributes:
+      label: Channel
+      description: test takes the commit `edge` points to; stable takes `test`'s (or `edge`'s when the repo has no test channel). Images are retagged, never rebuilt.
+      options:
+        - test
+        - stable
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: Version
+      description: Optional, like 1.4.0. Empty means the next version from the merged PRs' labels (breaking → major, feature → minor, else patch).
+      placeholder: 1.4.0

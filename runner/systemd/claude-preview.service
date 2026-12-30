@@ -1,0 +1,19 @@
+[Unit]
+Description=claude-queue previewer (builds and starts per-PR preview stacks; no GitHub credentials)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+Environment=CQ_PREVIEW_HOME=/srv/claude-preview
+Environment=CQ_SPOOL=/srv/cq-spool
+# The runner ships this file (and runner.py, for the contract checks) into the spool on every run.
+ExecStart=/usr/bin/python3 /srv/cq-spool/code/previewer.py
+TimeoutStartSec=2h
+# Builds run in this unit's cgroup, so these cap them (2 CPUs, 3 GB on a small server). Running preview containers get
+# their own caps from the override file (config.toml [preview]).
+Nice=15
+IOSchedulingClass=idle
+CPUWeight=20
+CPUQuota=200%
+MemoryMax=3G

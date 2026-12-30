@@ -1,0 +1,4 @@
+# Built from runner/dashboard-app: folded in diffs.
+runner/bin/dashboard-ui/dist/** linguist-generated=true -diff
+runner/dashboard-app/src/api/schema.d.ts linguist-generated=true
+runner/dashboard-app/package-lock.json linguist-generated=true

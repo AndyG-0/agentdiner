@@ -1,0 +1,18 @@
+[Unit]
+Description=claude-queue runner (works the Claude task queue in the burn window)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+Environment=CLAUDE_RUNNER_HOME=/srv/claude-runner
+ExecStart=/srv/claude-runner/queue/runner/bin/run-queue.sh
+# A stop (systemctl --user stop claude-queue) must also kill the agent container, which runs in its own scope.
+ExecStopPost=/bin/sh -c 'podman ps -q --filter name=^cq- | xargs -r podman rm -f'
+TimeoutStartSec=12h
+TimeoutStopSec=60
+# Be gentle with the server. The container has its own --cpus/--memory caps (config.toml [container]).
+Nice=15
+IOSchedulingClass=idle
+CPUWeight=20
+MemoryMax=2G

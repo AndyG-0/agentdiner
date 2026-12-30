@@ -1,0 +1,16 @@
+[Unit]
+Description=claude-queue PR actions (merge, hold and comment requests from the dashboard's PR pages)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+# Started by the dashboard when you press a button; there is no timer and nothing to enable. It uses the bot's GitHub
+# token, which the dashboard itself never reads.
+Type=oneshot
+Environment=CLAUDE_RUNNER_HOME=/srv/claude-runner
+UnsetEnvironment=ANTHROPIC_API_KEY
+ExecStart=/usr/bin/python3 /srv/claude-runner/queue/runner/bin/runner.py --home /srv/claude-runner --pr-actions
+TimeoutStartSec=10min
+NoNewPrivileges=true
+Nice=10
+MemoryMax=512M

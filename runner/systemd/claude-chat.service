@@ -1,0 +1,17 @@
+[Unit]
+Description=claude-queue chat (answers the messages on the dashboard's task pages)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+# Started by the dashboard when you send a message; there is no timer and nothing to enable. It runs next to
+# claude-queue.service with its own lock, so an answer doesn't wait for a task. No NoNewPrivileges: rootless podman needs
+# newuidmap.
+Type=oneshot
+Environment=CLAUDE_RUNNER_HOME=/srv/claude-runner
+UnsetEnvironment=ANTHROPIC_API_KEY
+ExecStart=/usr/bin/python3 /srv/claude-runner/queue/runner/bin/runner.py --home /srv/claude-runner --chat
+ExecStopPost=-/bin/sh -c 'podman ps -q --filter name=^cqchat- | xargs -r podman rm -f'
+TimeoutStartSec=2h
+TimeoutStopSec=60
+Nice=10

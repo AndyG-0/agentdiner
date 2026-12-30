@@ -1,0 +1,223 @@
+# Example configuration. Copy this folder to your own private repo and change it there. Read at the start of every run.
+
+[github]
+owner = "octo-owner"             # your GitHub login: the only author whose issues and comments are trusted
+bot = "octo-bot"                 # machine user login the runner acts as
+queue_repo = "octo-owner/my-queue"  # your private repo with these files
+data_branch = "runner-data"      # RUN_LOG.md and research/ live here, never on main
+
+[window]
+# Weekly reset, used when the actual reset time can't be read from Claude Code (see the manual, "Reset detection").
+# Format: "<Mon|Tue|Wed|Thu|Fri|Sat|Sun> HH:MM <IANA timezone>"
+reset = "Tue 23:00 UTC"          # when your weekly usage resets, as `/usage` in Claude Code shows it
+hours = 48                       # burn window = the last N hours before the reset
+reserve_pct = 0                  # stop when weekly usage >= this percent (0 = off). Only applies if usage can be read.
+session_limit_cooldown_min = 60  # how long to wait after a 5-hour session limit when its reset time is unknown
+
+[limits]
+max_turns = 150                  # passed to claude --max-turns, per task
+task_timeout_min = 90            # wall-clock limit per task (no CLI flag for this, so the runner enforces it)
+run_timeout_min = 0              # wall-clock limit per run (0 = none; the timer starts a new run every 15 minutes)
+max_tasks_per_run = 0            # 0 = keep going until the queue is empty or a limit is hit
+max_open_bot_prs_per_repo = 2    # maintenance is skipped for a repo that already has this many open bot PRs
+max_open_prs_per_repo_issues = 4 # a `ready` code issue waits while its repo has this many open bot PRs (0 = no cap;
+                                 # `run-now` skips the cap). Keeps the review pile small: merge to let more start.
+max_proposed_issues_per_task = 3
+max_open_proposals_per_repo = 10 # no new proposal for a repo while it has this many open `proposed` issues still to
+                                 # work (not in `review`, not `needs-user`); report-only maintenance waits too. Security
+                                 # findings are exempt. 0 = no cap. A proposal whose title repeats an open issue's is
+                                 # never filed.
+
+[claude]
+model = "opus"                   # passed to --model
+claude_code_version = "2.1.348"  # pinned in the container image; set it to the server's `claude --version`
+image = "localhost/claude-queue-agent:latest"
+
+[claude.models]
+# The model for one kind of run, instead of the one above (manual, "Which model runs what"). A key is a maintenance item
+# id from MAINTENANCE.md, or: code, research, new-repo, maintenance, followup, review, proposal, dream, memory.
+deps-dependabot = "sonnet"
+deps-audit = "sonnet"
+lint-fix = "sonnet"
+docs-drift = "sonnet"
+dead-code-todo = "sonnet"
+stale-branches = "sonnet"
+proposal = "sonnet"              # answers to your comments on a proposal
+memory = "sonnet"                # condensing a memory file that got too long
+
+[container]
+cpus = "2"
+memory = "4g"
+pids_limit = 1024
+
+[followup]
+# After a PR is open, the runner keeps watching it (see the manual, "PR follow-ups"): your comments and reviews on the PR,
+# failing CI on its latest commit and merge conflicts start a follow-up run that pushes new commits to the same branch.
+enabled = true
+feedback = true                  # act on your PR comments and reviews (not approvals). Nobody else's are read.
+issue_comments = true            # your new comments on a `review`/`blocked` queue issue: feedback for its open PR,
+                                 # or a re-run of the issue when it has none (research follow-up, answer to a question)
+                                 # On a `proposed` issue: a read-only answer, even outside the window. Approve it with `ready` or `run-now`.
+                                 # Messages on the dashboard's task pages go to the chat instead ([chat]).
+ci = true                        # act on failed checks, once every check on the latest commit has finished
+conflicts = true                 # act on merge conflicts with the base branch (merges it in, never rebases)
+max_auto_attempts = 2            # automatic fixes for one item: each CI check, the merge conflicts, the coverage, each
+                                 # finding of the independent review. An item that was solved starts at 0 again.
+max_total_attempts = 10          # automatic fixes for a whole PR, whatever they were for, so that ever new items can't go
+                                 # on for ever. Your comment on the PR, or `ready` on its issue, starts both counts again.
+
+[review]
+# a second Claude run with a fresh context reviews each commit the runner pushes to a PR.
+# A follow-up fixes each finding or refuses it with a reason, and then the review runs again. That goes on
+# until nothing is left or the fixes are used up ([followup] max_auto_attempts and max_total_attempts). After the first
+# fix, a new low finding is only listed. A high finding that is left then makes the PR a draft for you to
+# decide; medium and low ones stay listed in the review. Like all work on open PRs, this doesn't wait for the burn window.
+enabled = true
+max_turns = 40                   # lower than a task: it reads and checks, it doesn't build
+skip_docs_only = true            # no review for diffs that only touch docs and images
+scan = true                      # Semgrep and Bandit on the changed lines first (no network); the reviewer confirms
+                                 # or dismisses each finding, and an undismissed high one counts like a review high
+fix_severities = ["high", "medium", "low"]  # the findings that must be fixed or refused; others are only listed
+
+[bundle]
+max_issues = 10                  # up to this many ready bot proposals for one repo share one run, branch and PR (one
+                                 # review, one merge). Only plain code proposals with nothing risky in them; run-now,
+                                 # allow-workflows and owner-written issues always run alone. 1 turns bundling off.
+
+[automerge]
+# Which bot PRs merge by themselves: the levels per kind of work are in [automerge.levels] below. Riskier PRs wait
+# longer: quiet_hours_medium and quiet_hours_high default to 2x and 3x quiet_hours.
+# A PR merges only when it is all green (e2e included), has a clean independent review of its head commit, is within
+# its risk level, and nothing changed and you didn't comment for `quiet_hours`. `cq:hold` stops it.
+# PRs to this repo that change the runner, its prompts or its config always wait for you.
+quiet_hours = 24
+quiet_hours_memory = 4           # memory PRs (lessons): counted from the last lesson added, and only after a review
+method = "squash"                # squash, merge or rebase (passed to `gh pr merge`)
+
+[automerge.levels]
+# All off to start with: raise them once you trust what you see.
+# For every repo in repos.toml; a repo's `auto_merge` there overrides them. "off"; "trivial": docs, tests or lock files
+# only; "low": any low-risk PR; "medium" (or "med"): low or medium risk, medium review findings allowed; "high": any
+# risk. A high review finding never merges.
+features = "off"                 # issues you wrote, or approved from anyone but the bot
+bugs = "off"                     # the same, with the `bug` label
+proposals = "off"                # issues the bot filed itself, bundled ones included
+maintenance = "off"              # maintenance PRs whose item has no line of its own here
+deps-dependabot = "off"          # any `mode: pr` item id from MAINTENANCE.md can have its own level
+deps-audit = "off"
+memory = "off"                   # the bot's lessons in memory/ here. Always reviewed; a medium finding stops it at any level
+
+[digest]
+# One pinned queue issue lists every bot PR by what it needs from you (lowest risk first), edited every run. Once a
+# day, after `hour` (the [window] reset time zone), a short comment says what changed: GitHub notifies you of it.
+enabled = true
+hour = 8
+
+[confidence]
+# one sticky "Confidence" comment per bot PR (tests, diff policy, CI, conflicts, preview, e2e, review),
+# updated in place at the start and end of every run.
+enabled = true
+
+[edge]
+# one long-lived copy per repo of its default branch, on the images its release workflow pushes to
+# ghcr.io/<owner>/<image>:edge (the `release` standard). Turned on per repo with `edge_ports` in repos.toml. The
+# previewer runs it as claude-preview, with the preview contract's compose file, keeps its data, pulls `:edge` every
+# check_min, and goes back to the last good images when new ones fail the health check (see the manual, "Edge copies").
+enabled = false                  # needs its own setup first: docs/preview-server-setup.md
+ports = "18000-18049"            # fixed ports from repos.toml `edge_ports`, outside the preview range
+check_min = 10                   # how often the previewer looks for a new `:edge` image
+service_cpus = "0.5"             # per service
+service_memory = "1g"
+
+[standards]
+# Every repo checked against STANDARDS.md once a day (file and config checks, no Claude run), and at once when it is
+# new to repos.toml, with the scorecard on the data branch (runner-data/STANDARDS.md). Standards come before
+# features: a repo with gaps the bot can close gets one standards uplift PR (the `standards-uplift` item) right away,
+# or one proposed uplift issue when a gap needs a workflow change, and its feature work waits until it is merged.
+enabled = true
+audit_hours = 24                 # how often the scorecard is rebuilt
+proposals = true                 # file the uplift issue for `fix: issue` gaps (workflow changes)
+decline_days = 90                # a closed-unmerged uplift PR, or an uplift issue closed as not planned, waits this long
+max_attempts = 2                 # uplift runs per item before the bot leaves it to you (and it stops holding work)
+gate = true                      # hold a repo's new feature work (code issues) while it has standards gaps
+hold_labels_exempt = ["bug", "security"]  # issues with one of these labels go ahead anyway (so does `run-now`)
+retry_hours = 6                  # wait this long after an uplift run that left gaps open before the next one
+
+[issues]
+# Queue issues the bot closes itself (manual, "When an issue closes"), and the status comment on each one.
+close_on_merge = true            # its PR merged -> comment, `done`, closed as completed
+close_fixed = true               # another merged PR already fixed it (the `fixed-issues` check) -> the same
+close_already_done = true        # a run finds all of it already on the default branch -> closed with the evidence
+auto_close_days = 7              # an answer with no PR and no reply from you for this long -> closed; 0 = never
+status_comment = true            # one checklist comment per issue, edited in place
+sync_minutes = 15                # during a long run, how often to do all this between tasks (also at its start and end)
+auto_ready = true                # queue the bot's own low-risk proposals without you (manual, "Proposals"); false = all wait
+proposal_expire_days = 21        # a `proposed` issue nobody approved or touched for this long is closed (reopen to
+                                 # revive it); needs-user ones are kept. 0 = never
+
+[tasks]
+# Where tasks live: "github" (issues in this repo) or "local" (a database on the server, used from the dashboard).
+# Only one is used at a time. After a change nothing runs until the tasks are moved (manual, "Where tasks live").
+store = "local"
+
+[chat]
+# With store = "local": the agent answers your messages on a task's page right away, next to a running task and outside
+# the burn window (manual, "Talking about a task"). Work starts when you press a button or clearly tell it to.
+enabled = true                   # false: a message is a comment, picked up like one on a queue issue ([followup])
+model = ""                       # empty: the model from [claude]
+max_turns = 30
+timeout_min = 10
+off_window_per_day = 30          # replies per day outside the burn window. More wait for the next day or the window.
+
+[notify]
+# Push a short message to your phone with ntfy (manual, "Notifications"). Needs secrets/ntfy.env on the server. The
+# messages are fixed sentences, such as "Something needs you", without any detail.
+ntfy = false
+
+[dashboard]
+# The web page that shows what the runner is doing (manual, "Dashboard"). It listens on [preview] host, which is in
+# local.toml on the server, and only after runner/bin/install-dashboard.sh has been run there.
+port = 18080                     # outside the preview and edge port ranges
+
+[dream]
+# A weekly reflective pass that runs only when no issue or maintenance item is left (see the manual, "Dream").
+enabled = true
+cadence_days = 7
+lookback_days = 14
+
+[new_repos]
+# New project issues whose repo line names the bot's own account (e.g. `octo-bot/my-app`) make the runner
+# create that repo, invite the owner and scaffold it. Repos under your account still need you to create them.
+# The bot's classic `repo` token can create repos in its own account but cannot delete any.
+bot_namespace = true
+visibility = "private"
+# Settings for repos in the bot's namespace (they don't need a repos.toml entry; maintenance never runs on them).
+allowed_tools = ["Bash(cd *)", "Bash(uv *)", "Bash(uvx *)", "Bash(.venv/bin/*)", "Bash(python3 *)", "Bash(npm ci)", "Bash(npm install *)", "Bash(npm run *)", "Bash(npm test *)", "Bash(npx *)"]
+test_cmd = ""   # unknown until scaffolded; such PRs are marked "untested". Add the repo to repos.toml once it has tests.
+
+[preview]
+# Per-PR previews (server setup: docs/preview-server-setup.md). The previewer
+# runs as `claude-preview`, a user with no GitHub token, and talks to the runner only through the spool directory.
+enabled = false                  # needs its own setup first: docs/preview-server-setup.md
+# The server's address is not kept in git. It lives in /srv/claude-runner/local.toml on the server:
+#   [preview]
+#   host = "<LAN IP>"            ports are published on this address only; health checks use it
+#   link_host = "<DNS name>"     optional: the name in PR links and in the apps' own URLs (default: host)
+# Comments on public repos never show `host`; a link_host name is shown.
+ports = "18100-18149"            # one port per exposed service; a PR keeps its ports while its preview exists
+max_previews = 2                 # for a small server (4 cores, 16 GB): at most two stacks at once. Builds run one at a time, in
+                                 # order; the oldest stack is evicted first, and ones pinned by the owner's
+                                 # `preview` label last. An e2e result survives the eviction.
+run_budget_min = 30              # no new build starts after this long in one previewer run (its systemd unit stops
+                                 # at 2 h, and one build can take ~80 min); the rest wait for the next run
+max_defer_min = 20               # a build waits for the running agent task at most this long, then runs next to it
+                                 # (the previewer's unit is capped at 2 CPUs and 3 GB). 0 = never wait
+service_cpus = "3"               # caps per compose service: a ceiling, not a reservation. Video transcoding
+                                 # (libx264, no GPU in previews) needs about 3 slow cores for HD in real time
+service_memory = "2g"
+pids_limit = 512
+ttl_days = 5                     # a preview not redeployed for this long is torn down
+compose_cmd = ["podman", "compose"]
+# the egress gate for repos with `preview_egress` in repos.toml (stock Python, pinned; it runs cq-gate.py).
+gate_image = "docker.io/library/python:3.12-alpine@sha256:3ed2b2d6f92e4b4fce1ae0ea0e6759f05799626387ec288962e947565ab7d3dc"
+spool = "/srv/cq-spool"

@@ -1,0 +1,66 @@
+# Allowlist. The runner refuses any repo that is not listed here, even if an issue names it.
+# The bot account must be a collaborator (write access) on every repo listed.
+#
+# Keys per repo (all optional):
+#   priority        1 (first) to 99 (last), 50 if unset: whose issues, PR follow-ups and maintenance are worked on
+#                   first. Repos with the same number share a tier (the oldest work goes first). `run-now` beats it, and
+#                   so does an issue's group: uplifts, security, bugs, features, maintenance (manual, Repo priority).
+#   setup_cmd       shell command run before tests in a clean container, e.g. "npm ci"
+#   coverage_cmd    optional, run after test_cmd in the same container: prints `coverage <name>: <pct>` lines,
+#                   usually with `cq-coverage name=path/to/report` (Cobertura XML, lcov.info, coverage-summary.json)
+#   coverage_floor  a percent, or a table per name: below it, a follow-up adds tests
+#   coverage_max_drop  optional: a drop of more than this many points against the base branch also does
+#   preview_egress  optional: the only hosts the preview may reach, e.g. ["api.themoviedb.org", ".stripe.com"]
+#                   ([] = none). Its services then sit on a network with no route out, behind the egress gate.
+#                   Host names only: no IP addresses, so LAN services can't be reached this way.
+#   test_cmd        shell command that must pass before a PR is opened. Leave it empty to skip the test gate
+#                   (a PR from a repo without a test_cmd is marked "untested").
+#   allowed_tools   extra Claude Code permission rules for this repo, e.g. ["Bash(npm test *)", "Bash(npm ci)"]
+#   maintenance     maintenance item ids from MAINTENANCE.md to rotate through (default: all)
+#   enabled         false = keep the entry but skip the repo
+#   auto_merge      leave it out to use the levels in config.toml [automerge.levels]. A table overrides only the kinds
+#                   of work it names, e.g. { features = "low", deps-audit = "off" }; its `maintenance` also goes before
+#                   the global level of a single item. A plain level covers every PR of the repo. Levels: "off",
+#                   "trivial" (docs, tests or lock files only), "low" (any risk:low PR), "medium" (or "med": risk:low or
+#                   risk:medium) or "high" (any risk; never a high review finding): merge a bot PR by itself once it is
+#                   all green, reviewed clean and unchanged for [automerge] quiet_hours.
+#                   Never for PRs here that change the runner, its prompts or config. `cq:hold` on the
+#                   PR stops it (manual, Reviewing fast).
+#   allow_workflows true = queue issues, and follow-ups on their PRs, may change .github/workflows/. Without it, an
+#                   issue needs the `allow-workflows` label. Such changes are held
+#                   until the owner approves the exact commit, then pushed with the workflow-scoped token (manual).
+#   workflow_secrets secret names the workflow checks don't flag, besides GITHUB_TOKEN, e.g. ["NPM_TOKEN"]
+#   preview         true = deploy each bot PR that has a .preview/ contract.
+#                   Also needs [preview] enabled = true in config.toml.
+#   e2e_ci          the name of the GitHub Actions check that runs the repo's e2e tests, exactly as the PR shows it.
+#                   When it ran on a commit it is the e2e gate, and the preview is only there to look at: a slow,
+#                   queued or evicted preview holds nothing up. If it is missing or skipped on a commit, the
+#                   preview's e2e run is the gate, as without this key.
+#   edge_ports      an edge copy of the default branch on the released `:edge` images: a port per exposed
+#                   service, from [edge] ports in config.toml, e.g. { frontend = 18000, backend = 18001 }. Needs an
+#                   [edge] table in .preview/preview.toml. Removing it stops the copy (its data volumes are kept).
+#   edge_profile    "live" (default: the keys in /srv/claude-preview/secrets/<owner>__<name>.edge.env) or "demo"
+#   standards_na    STANDARDS.md item ids that don't fit this repo (shown as ➖, never worked on), e.g. ["preview", "e2e"]
+#   standards       false = leave the repo out of the standards scorecard, the standards uplift and its gate (a repo
+#                   with gaps the bot can close gets one uplift PR first; its new feature issues wait for the merge,
+#                   `bug`/`security`/`run-now` issues don't). Every repo ships through channels: `release` (edge tag),
+#                   `release-promote` and `release-notes` fit image and no-image repos alike, so keep them out of
+#                   standards_na
+#   preview_profile "demo" (default): fake data and mocked services, no secrets. "live": real integrations, with
+#                   the preview-only keys in /srv/claude-preview/secrets/<owner>__<name>.env on the server. A PR
+#                   label `preview:demo` or `preview:live` overrides this for that PR. Automated tests only use demo.
+
+# Keep test_cmd close to the repo's own CI, minus what can't run in the agent container: Docker, databases, services.
+# Shared permission sets: Python = "Bash(cd *)", "Bash(uv *)", "Bash(uvx *)", "Bash(.venv/bin/*)", "Bash(python3 *)"
+#                         Node   = "Bash(cd *)", "Bash(npm ci)", "Bash(npm install *)", "Bash(npm run *)", "Bash(npm test *)", "Bash(npx *)"
+
+[repo."octo-owner/api"]
+priority = 10
+setup_cmd = "uv sync"
+test_cmd = "uv run ruff check . && uv run pytest"
+allowed_tools = ["Bash(cd *)", "Bash(uv *)", "Bash(uvx *)", "Bash(python3 *)"]
+
+[repo."octo-owner/webapp"]
+setup_cmd = "npm ci"
+test_cmd = "npm run lint && npm test"
+allowed_tools = ["Bash(cd *)", "Bash(npm ci)", "Bash(npm run *)", "Bash(npm test *)", "Bash(npx *)"]

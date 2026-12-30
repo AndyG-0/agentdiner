@@ -1,0 +1,111 @@
+// The words for what the server sends as codes.
+import type {Schemas} from "../api/client";
+import {clock, nowMs, since, span} from "./time";
+
+type Status = Schemas["Status"];
+export type Tone = "good" | "warn" | "bad" | "";
+
+export const STATUS: Record<Schemas["TaskStatus"], [string, Tone]> = {
+  working: ["Working", "good"], queued: ["Queued", "good"], approve: ["Approve a push", "warn"],
+  blocked: ["Needs an answer", "warn"], review: ["Ready for review", "good"], yours: ["Only you can do this", "warn"],
+  proposal: ["Proposal", ""], idle: ["Not queued", ""], closed: ["Closed", ""],
+};
+export const EFFORTS: Record<Schemas["Effort"], string> = {
+  uplift: "Standards uplift", security: "Security fix", bug: "Bug fix", feature: "Feature", maintenance: "Maintenance",
+  research: "Research", "new-repo": "New project", release: "Release",
+};
+const KINDS: Record<string, string> = {
+  code: "Code", review: "PR review", followup: "PR follow-up", proposal: "Answer on a proposal", dream: "Memory: dream",
+  memory: "Memory: condensing", chat: "Chat",
+};
+/** A kind of task or of work, on the Metrics page. */
+export const kindName = (kind: string) =>
+  (EFFORTS as Record<string, string>)[kind] ?? KINDS[kind] ?? (kind ? capital(kind) : "Unknown");
+export type Model = Schemas["Task"]["model"];
+export const MODELS: Record<Model, string> = {"": "Default", opus: "Opus", sonnet: "Sonnet"};
+export const taskStatus = (t: Pick<Schemas["Task"], "type" | "status">): [string, Tone] =>
+  t.type === "research" && t.status === "review" ? ["Answered", "good"] : STATUS[t.status];
+
+const OUTCOMES: Record<string, string> = {
+  review: "PR ready", usage_limit: "stopped by a usage limit", "no-op": "nothing to change",
+  "runner-error": "runner error", "review (workflow token)": "workflow change pushed",
+};
+export const outcome = (name: string | null) => (name ? OUTCOMES[name] ?? name : "");
+
+export const GROUPS: [Schemas["PrGroup"], string][] =
+  [["need", "Needs you"], ["ready", "Ready for review"], ["testing", "Still testing"]];
+const BUSY: Record<string, string> = {merge: "merging…", hold: "putting on hold…", unhold: "taking off hold…"};
+export const busyText = (kind: string) => BUSY[kind] ?? `${kind}…`;
+export const capital = (text: string) => text.charAt(0).toUpperCase() + text.slice(1);
+export const plain = (text: string | null | undefined) => (text ?? "").replaceAll("**", ""); // summaries are Markdown
+
+/** Whether a pause keeps the queue from running: a session burn overrides it. */
+export const pauseHolds = (s: Status | undefined) => Boolean(s?.paused) && s?.burn?.phase !== "active";
+/** Run now on one task also runs it during a pause; the button says so. */
+export const despitePause = (text: string, s: Status | undefined) => (pauseHolds(s) ? `${text} despite the pause` : text);
+
+/** The headline and the sentence under it, on Home. */
+export function describe(s: Status): [string, string] {
+  const next: string[] = [];
+  const until = s.burn?.until ? `until ${clock(s.burn.until)}` : "until it resets";
+  if (s.version.stop_requested) next.push("Stops after this task to update.");
+  else if (s.burn?.phase === "active") next.push(`Burning this session ${until}.`);
+  else if (s.paused) next.push(s.stopped ? "Stops after this task." : "Paused: after this, only work on open PRs.");
+  if (s.burn && s.mode !== "working" && s.mode !== "checking") {
+    if (s.burn.phase === "finishing") return ["Finishing one task after the reset",
+      `The session is used up${s.cooldown ? `. The interrupted task goes on after ${clock(s.cooldown.until)}` : ""}. Nothing else starts for this burn.`];
+    if (!s.cooldown) return [`Burning this session ${until}`, "Nothing to do right now. The runner looks for work every 15 minutes."];
+  }
+  switch (s.mode) {
+    case "working": return s.task
+      ? [s.task.label, [`Running for ${span(since(s.task.started))}.`, ...next].join(" ")] : ["Working", next.join(" ")];
+    case "checking": return ["Checking for work", ["Syncing with GitHub and choosing the next task.", ...next].join(" ")];
+    case "paused": {
+      const end = s.local_pause ? "Press Resume to end this." : `${s.paused}. Remove the PAUSE file on GitHub to resume.`;
+      if (s.stopped) return ["Stopped", `Open PRs wait too. Only tasks you start with Run now run. ${end}`];
+      const prs = s.cooldown ? `Open PRs wait for a Claude usage limit until ${clock(s.cooldown.until)}. `
+        : s.window.closed && !s.window.closed.startsWith("outside burn window") ? `Open PRs wait too: ${s.window.closed}. ` : "";
+      return ["Paused: finishing open PRs, no new tasks", `${prs}Of the other tasks, only those you start with Run now run. ${end}`];
+    }
+    case "cooldown": return ["Waiting for a Claude usage limit",
+      `No Claude task starts: ${s.cooldown?.reason ?? "usage limit"}, until ${clock(s.cooldown?.until)}. It carries on by itself.`];
+    case "window": return ["Waiting for the burn window", s.window.opens
+      ? `Opens ${clock(s.window.opens)}. Until then only run-now issues and work on open PRs run.`
+      : s.window.closed?.startsWith("outside burn window") ? `${s.window.closed}. Until then only run-now issues and work on open PRs run.`
+        : `${s.window.closed}. Until then only run-now issues run.`];
+    case "idle": return ["Idle", "Nothing to do right now. The runner looks for work every 15 minutes."];
+  }
+}
+
+export type RunnerAction = "pause" | "stop-everything" | "resume" | "run" | "update" | "clear-cooldown" | "burn-session" | "stop-burn" | "refresh-usage";
+export function runnerButtons(s: Status): {action: RunnerAction; text: string; primary?: boolean}[] {
+  const running = s.mode === "working" || s.mode === "checking";
+  return [
+    s.local_pause ? {action: "resume" as const, text: "Resume", primary: true} : {action: "pause" as const, text: "Pause"},
+    ...(!s.stopped ? [{action: "stop-everything" as const, text: "Stop everything"}] : []),
+    ...(s.can_burn ? [{action: "burn-session" as const, text: "Burn this session"}] : []),
+    ...(s.burn ? [{action: "stop-burn" as const, text: "Stop burn"}] : []),
+    ...(!running && !(s.stopped && pauseHolds(s)) ? [{action: "run" as const, text: "Check for work"}] : []),
+    ...(s.cooldown ? [{action: "clear-cooldown" as const, text: "Clear cooldown"}] : []),
+    ...(!s.version.stop_requested ? [{action: "update" as const, text: "Update now", primary: Boolean(s.version.waiting)}] : []),
+  ];
+}
+
+/** The Claude usage limits. `seen`: when Claude Code reported it. `reset`: that was before its last reset, so how much is
+ * used now isn't known. */
+export function usageLimits(limits: Status["limits"]): {name: string; used: number; resets: number; seen: string; reset: boolean}[] {
+  const windows = (limits?.unifiedWindows ?? {}) as Record<string, {utilization?: unknown; resetsAt?: unknown; at?: unknown} | undefined>;
+  return ([["five_hour", "5-hour limit"], ["seven_day", "Weekly limit"]] as const).flatMap(([key, name]) => {
+    const {utilization, resetsAt, at} = windows[key] ?? {};
+    if (typeof utilization !== "number" || typeof resetsAt !== "number") return [];
+    return [{name, used: Math.round(utilization * 100), resets: resetsAt * 1000, seen: typeof at === "string" ? at : "",
+      reset: resetsAt * 1000 <= nowMs()}];
+  });
+}
+
+/** The page here for a GitHub PR link, if that PR is open; else the link itself. */
+export function prLink(url: string, prs: Schemas["StatusPr"][] | undefined): string {
+  const pr = prs?.find((p) => p.url === url);
+  return pr ? prPage(pr.key) : url;
+}
+export const prPage = (key: string) => `#/pr/${key.replace("#", "/")}`;

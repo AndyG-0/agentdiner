@@ -1,0 +1,26 @@
+name: New project
+description: Scaffold a new project, in a repo you create or one the bot creates in its own account.
+labels: ["new-repo", "ready"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Two options:
+        - **`octo-bot/<name>`**: the bot creates a private repo in its own account, invites you and
+          scaffolds it. Transfer it to your account later if it's a keeper.
+        - **`octo-owner/<name>`**: create the repo yourself **with a README**, invite the bot (write access) and
+          add the repo to `repos.toml` first. Otherwise the runner comments with these steps and sets `blocked`.
+  - type: input
+    id: repo
+    attributes:
+      label: Repository
+      placeholder: octo-bot/new-project
+    validations:
+      required: true
+  - type: textarea
+    id: description
+    attributes:
+      label: Project description
+      description: What it does, the stack you want, the first features, and what "done" looks like for v0.
+    validations:
+      required: true

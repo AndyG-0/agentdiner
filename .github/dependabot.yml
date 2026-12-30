@@ -1,0 +1,39 @@
+# Dependabot finds the updates. The weekly `deps-dependabot` maintenance item (MAINTENANCE.md) tests its open PRs and
+# combines them into one bot PR, except the github-actions ones: the runner never pushes workflow changes from a
+# maintenance run, so the owner merges those.
+# `cooldown` holds back version updates until a release is a week old. Security updates are not delayed.
+version: 2
+updates:
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+    cooldown:
+      default-days: 7
+    groups:
+      actions:
+        update-types: [minor, patch]
+
+  - package-ecosystem: docker
+    directory: /runner/container
+    schedule:
+      interval: weekly
+    cooldown:
+      default-days: 7
+    groups:
+      images:
+        update-types: [minor, patch]
+    ignore:
+      # A new Node major is a deliberate change: nothing in CI builds this image, so the tests wouldn't catch a break.
+      - dependency-name: node
+        update-types: ["version-update:semver-major"]
+
+  - package-ecosystem: npm
+    directory: /runner/dashboard-app
+    schedule:
+      interval: weekly
+    cooldown:
+      default-days: 7
+    groups:
+      dashboard-app:
+        update-types: [minor, patch]

@@ -1,0 +1,132 @@
+# CI for agent-queue itself: unit tests, config validation, Python lint/format/types and shell/workflow lint.
+# Runs on every PR (yours and the bot's claude/* PRs) and on pushes to main. It uses no secrets and only reads the repo.
+# The job names below ("tests (3.11)", "tests (3.13)", "frontend", "lint", "secrets") are the required checks in .github/rulesets/main.json.
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  tests:
+    name: tests (${{ matrix.python }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        python: ["3.11", "3.13"]   # 3.11 = the oldest the runner supports; 3.13 = Debian 13 / current
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0  # v7.1.0
+        with:
+          python-version: ${{ matrix.python }}
+      - name: Install PyYAML (issue form checks only; the runner itself has no dependencies)
+        run: python -m pip install --quiet pyyaml==6.0.2
+      - name: Compile
+        run: python -m py_compile runner/bin/runner.py runner/bin/tasks.py runner/bin/metrics.py runner/bin/dashboard.py runner/bin/dashboard_tasks.py runner/bin/dashboard_metrics.py runner/bin/api.py runner/bin/mcp_servers.py runner/bin/mcp_oauth.py runner/bin/vault.py scripts/validate.py scripts/preview-lint.py
+      - name: Unit tests
+        run: python -m unittest discover -s runner/tests -v
+      - name: Validate config, repos, container settings, prompts, issue forms, tracked files
+        run: python scripts/validate.py
+
+  # The dashboard's React app. Its build is committed, because the server has no Node: this job builds it again and
+  # fails when the committed files aren't what the source gives.
+  frontend:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    defaults:
+      run:
+        working-directory: runner/dashboard-app
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce  # v7.2.0
+        with:
+          node-version: "24"
+          package-manager-cache: false
+      - name: Install (exactly the lockfile, no install scripts)
+        run: npm ci --ignore-scripts
+      - name: API types, typecheck, lint, tests, build
+        run: npm run check
+      - name: The committed build and API types are current
+        run: |
+          changed=$(git status --porcelain -- . ../bin/dashboard-ui/dist)
+          if [ -n "$changed" ]; then
+            echo "$changed"
+            echo "::error::Run 'npm run check' in runner/dashboard-app and commit the result"; exit 1
+          fi
+
+  secrets:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0   # every commit: a secret that was removed later still counts
+      - name: gitleaks
+        run: |
+          curl -fsSL -o gitleaks.tar.gz \
+            https://github.com/gitleaks/gitleaks/releases/download/v8.30.1/gitleaks_8.30.1_linux_x64.tar.gz
+          echo "${GITLEAKS_SHA256}  gitleaks.tar.gz" | sha256sum -c -
+          tar xzf gitleaks.tar.gz gitleaks
+          ./gitleaks git --redact --no-banner .
+        env:
+          GITLEAKS_SHA256: 551f6fc83ea457d62a0d98237cbad105af8d557003051f41f3e7ca7b3f2470eb
+
+  lint:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0  # v7.1.0
+        with:
+          python-version: "3.13"
+      - name: Install ruff and mypy (CI only; the runner itself has no dependencies)
+        run: python -m pip install --quiet ruff==0.14.10 mypy==1.19.1 types-PyYAML==6.0.12.20261223
+      - name: ruff check (lint)
+        run: ruff check --output-format=github .
+      - name: ruff format --check (format; baseline in ruff.toml)
+        run: ruff format --check .
+      - name: mypy (types; baseline in mypy.ini)
+        run: mypy
+      - name: Bash syntax
+        run: for f in runner/bin/*.sh runner/container/*.sh scripts/*.sh docs/templates/*.sh; do bash -n "$f" || exit 1; done
+      - name: shellcheck
+        run: shellcheck --severity=warning runner/bin/*.sh runner/container/*.sh scripts/*.sh docs/templates/*.sh
+      - name: actionlint
+        run: |
+          curl -fsSL -o actionlint.tar.gz \
+            https://github.com/rhysd/actionlint/releases/download/v1.7.12/actionlint_1.7.12_linux_amd64.tar.gz
+          echo "${ACTIONLINT_SHA256}  actionlint.tar.gz" | sha256sum -c -
+          tar xzf actionlint.tar.gz actionlint
+          ./actionlint -color
+        env:
+          ACTIONLINT_SHA256: 8aca8db96f1b94770f1b0d72b6dddcb1ebb8123cb3712530b08cc387b349a3d8
+      - name: systemd units
+        run: |
+          # Checks the unit files' syntax. ExecStart paths exist only on the server, so a missing-binary error is
+          # expected here and ignored; any other message about these units fails the job.
+          out=$(systemd-analyze verify --man=no runner/systemd/claude-queue.service runner/systemd/claude-queue.timer \
+            runner/systemd/claude-preview.service runner/systemd/claude-preview.path runner/systemd/claude-preview.timer \
+            runner/systemd/claude-dashboard.service runner/systemd/claude-actions.service \
+            runner/systemd/claude-chat.service 2>&1 || true)
+          echo "$out"
+          # Only lines about our units count (the runner VM's own units add unrelated warnings).
+          rest=$(grep -e 'claude-queue\.' -e 'claude-preview\.' -e 'claude-dashboard\.' -e 'claude-actions\.' -e 'claude-chat\.' <<<"$out" | grep -v -e 'is not executable' -e 'Unit .* not found' || true)
+          if [ -n "$rest" ]; then echo "::error::systemd-analyze verify reported problems"; exit 1; fi

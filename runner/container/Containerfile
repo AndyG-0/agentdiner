@@ -1,0 +1,93 @@
+# Agent image for claude-queue. It has no credentials; the runner passes CLAUDE_CODE_OAUTH_TOKEN at run time.
+# Build with runner/bin/build-image.sh, which pins the Claude Code version from config.toml.
+# Base images are pinned by digest (the tag is for reading); Dependabot's docker updates keep the digests current.
+# uv is a stage of its own because Dependabot updates FROM lines, not COPY --from images.
+FROM ghcr.io/astral-sh/uv:0.13.15@sha256:9e1afff0fa28872489c48436636abdb8b81f1a7cb4ad2052e73cb28b834f0027 AS uv
+
+FROM docker.io/library/node:22-bookworm-slim@sha256:c88745c2d38bc82ba20d2bdfdb18423b1d2b8968dbcfc6dbae140044ed14b31e
+
+ARG CLAUDE_CODE_VERSION
+RUN test -n "$CLAUDE_CODE_VERSION" || (echo "CLAUDE_CODE_VERSION build arg is required" >&2; exit 1)
+
+# Base toolchain. Add what your allowlisted repos need (go, rust, etc.) here.
+RUN apt-get update \
+ && apt-get install -y --no-install-recommends \
+      git ripgrep ca-certificates jq make g++ procps \
+      python3 python3-venv python3-pip \
+ && rm -rf /var/lib/apt/lists/*
+
+# uv (most of the Python repos use it; it also fetches whichever Python a repo pins) and pnpm via corepack.
+COPY --from=uv /uv /uvx /usr/local/bin/
+RUN corepack enable
+ENV COREPACK_ENABLE_DOWNLOAD_PROMPT=0 UV_LINK_MODE=copy
+
+RUN npm install -g "@anthropic-ai/claude-code@${CLAUDE_CODE_VERSION}" && npm cache clean --force
+
+# The system libraries Chromium needs, so the agent can run a repo's Playwright tests. That part needs root,
+# so it lives here. Any recent version's dependency list covers the others.
+ARG PLAYWRIGHT_VERSION=1.66.1
+RUN npx -y "playwright@${PLAYWRIGHT_VERSION}" install-deps chromium \
+ && rm -rf /var/lib/apt/lists/* /root/.npm
+
+# The browser itself must match a suite's Playwright version. The preview e2e suites all pin one version
+# (memory/PREFERENCES.md), so its Chromium is baked in here, once, instead of downloaded by every run: a repo's
+# setup_cmd `npx playwright install chromium` then finds it and does nothing. A suite on another version still
+# works; its setup_cmd downloads that browser into the same folder for that run only.
+ARG PLAYWRIGHT_E2E_VERSION=1.63.0
+ENV PLAYWRIGHT_BROWSERS_PATH=/opt/ms-playwright
+RUN npx -y "playwright@${PLAYWRIGHT_E2E_VERSION}" install chromium \
+ && chmod -R a+rwX /opt/ms-playwright && rm -rf /root/.npm
+
+# The built-in `playwright` MCP server (BUILT_IN in runner/bin/mcp_servers.py), so the agent can look at the app it changes.
+# It is baked in, so a run downloads nothing to start it, and it uses the Chromium from above through a fixed path.
+ARG PLAYWRIGHT_MCP_VERSION=0.0.88
+RUN npm install -g "@playwright/mcp@${PLAYWRIGHT_MCP_VERSION}" && npm cache clean --force \
+ && mkdir -p /opt/agent && ln -s /opt/ms-playwright/chromium-*/chrome-linux*/chrome /opt/agent/chromium \
+ && /opt/agent/chromium --version
+
+# the security scan of a PR's changed lines (cq-scan, run with no network) and the coverage reader
+# (cq-coverage, used by a repo's coverage_cmd). The Semgrep rules are pinned and baked in, so a scan never
+# fetches anything. They are under the Semgrep Rules License (internal use is fine; no reselling as a service).
+ARG SEMGREP_VERSION=1.190.0
+ARG BANDIT_VERSION=1.9.4
+ARG SEMGREP_RULES_SHA=bcee624f7732fd29d7fea9a3256a4aa9d3a9bbe3
+RUN uv venv -q /opt/scan --python /usr/bin/python3 \
+ && VIRTUAL_ENV=/opt/scan uv pip install -q "semgrep==${SEMGREP_VERSION}" "bandit==${BANDIT_VERSION}" \
+ && rm -rf /root/.cache/uv \
+ && git init -q /tmp/rules \
+ && git -C /tmp/rules fetch -q --depth 1 https://github.com/semgrep/semgrep-rules "${SEMGREP_RULES_SHA}" \
+ && git -C /tmp/rules checkout -q FETCH_HEAD \
+ && mkdir -p /opt/semgrep-rules && cp /tmp/rules/LICENSE /opt/semgrep-rules/ \
+ && cd /tmp/rules && find python javascript typescript bash dockerfile -name '*.yaml' -not -name '*.test.yaml' \
+      -exec cp --parents {} /opt/semgrep-rules/ \; \
+ && rm -rf /tmp/rules
+COPY cq-scan.py /usr/local/bin/cq-scan
+COPY cq-coverage.py /usr/local/bin/cq-coverage
+RUN chmod 755 /usr/local/bin/cq-scan /usr/local/bin/cq-coverage
+
+# Blender without a window, for repos that make their art with scripts (games): its Python package, a small
+# `blender` command around it, and cwebp. About 1 GB. The package has no Linux ARM build, so an ARM image goes without.
+ARG BPY_VERSION=5.3.1
+RUN apt-get update && apt-get install -y --no-install-recommends webp && rm -rf /var/lib/apt/lists/* \
+ && if [ "$(uname -m)" = x86_64 ]; then \
+      export UV_PYTHON_INSTALL_DIR=/opt/uv-python \
+      && uv venv -q /opt/blender --python 3.13 \
+      && uv pip install -q --python /opt/blender/bin/python "bpy==${BPY_VERSION}" \
+      && rm -rf /root/.cache/uv; \
+    fi
+COPY blender.py /usr/local/bin/blender
+RUN chmod 755 /usr/local/bin/blender \
+ && if [ "$(uname -m)" = x86_64 ]; then blender --version; fi
+
+COPY statusline-capture.sh /opt/agent/statusline-capture.sh
+RUN chmod 755 /opt/agent/statusline-capture.sh \
+ && git config --system --add safe.directory '*'
+
+ENV DISABLE_AUTOUPDATER=1 \
+    CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1
+WORKDIR /work
+
+# Not root: the base image's `node` user (uid 1000, home /home/node). The runner starts every container with
+# --userns=keep-id:uid=1000,gid=1000 (AGENT_UID in runner/bin/runner.py), so files in the mounted folders stay the
+# runner user's on the host.
+USER node

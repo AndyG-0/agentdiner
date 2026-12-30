@@ -1,0 +1,4 @@
+until: 2026-12-31
+# Uncomment to stop everything. Otherwise the runner still finishes open PRs (fixes, reviews, auto-merge).
+# mode: stop
+# Remove this file (or the until line) to resume. Without an until line, the runner is paused until the file is deleted.

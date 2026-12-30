@@ -1,0 +1,87 @@
+# Architecture
+
+How claude-queue is put together, for anyone changing it and for the `code-smells` review. [docs/manual.md](docs/manual.md) says what it
+does and how to operate it; this file says where things live, how they talk, and which lines must not be crossed.
+
+## Components
+
+| Component | Code | Runs as | What it does |
+|---|---|---|---|
+| Runner | `runner/bin/runner.py` | `claude-runner`, `claude-queue.service` (timer every 15 min) via `run-queue.sh` | Every decision and every GitHub write: gate, pick, clone, start the agent, check its diff, re-run tests, push, open PRs, comment, label. |
+| Task store | `runner/bin/tasks.py` | loaded by the runner and the dashboard | Reads and changes tasks: GitHub issues or `state/tasks.db` (`[tasks] store`). Returns `gh --json` shapes either way. |
+| Metrics | `runner/bin/metrics.py` (write), `dashboard_metrics.py` (read) | loaded by the runner / the dashboard | `state/metrics.db`: what each Claude run used and what came of it. |
+| MCP servers | `runner/bin/mcp_servers.py`, `mcp_oauth.py`, `vault.py` | loaded by the runner and the dashboard | Which MCP servers a run gets, their encrypted secrets (`systemd-creds`), OAuth sign-in. |
+| Agent | `runner/container/` | one rootless Podman container per task, as the image's `node` user | `claude -p` with no GitHub credential. Sees only `/work` (the clone), `/out` (result), `/cfg` (read-only settings and prompt), a kept session home at `/claude` when the task has one, and, for MCP, `/mcp-auth`. |
+| Dashboard | `runner/bin/dashboard.py`, `api.py`, `dashboard_tasks.py`; UI in `runner/dashboard-app/`, built into `runner/bin/dashboard-ui/dist/` | `claude-runner`, `claude-dashboard.service` | Web page and `/api/v1` on the LAN. Reads state and logs; its buttons write request files or start `claude-queue`, `claude-actions` (`runner.py --pr-actions`) or `claude-chat` (`runner.py --chat`). |
+| Previewer | `runner/bin/previewer.py`, `cq-gate.py` | `claude-preview`, a separate user with no GitHub token | Builds and runs per-PR preview stacks and edge copies with `podman compose`. |
+| Config | From the instance (example: `examples/instance/`): `config.toml`, `repos.toml`, `memory/`. From this repo: `MAINTENANCE.md`, `STANDARDS.md`, `prompts/` | read from the checkout on `main` (or the `[self] channel` tag) | What the runner may do, for which repos, with which prompts. |
+| Checks | `scripts/validate.py`, `runner/tests/` | CI and the clean test re-run | Config, sandbox and prompt checks; unit tests for the runner. |
+
+### How they talk
+
+```
+systemd timer ─► run-queue.sh ─► git pull/checkout ─► build-image.sh --if-changed ─► runner.py
+runner.py ─► gh / git (bot token) ─────────────────────────────────────────► GitHub
+runner.py ─► podman run (agent image) ─► /out/result.json + commits in /work ─► runner.py
+runner.py ─► bare mirror (fetch the agent's branch via neutralised upload-pack) ─► checks ─► push claude/*
+runner.py ─► /srv/cq-spool/requests ─► previewer.py ─► /srv/cq-spool/results ─► runner.py
+dashboard.py ─► state/*.json, state/*.db, logs/ (read) ; request files, systemctl --user start (write)
+```
+
+- The runner and the previewer share nothing but files in the spool. The runner copies its own code into
+  `<spool>/code/` and the previewer imports it from there. Neither executes what the other writes.
+- The dashboard never calls GitHub and never reads the GitHub or Claude tokens. Anything that needs GitHub becomes a
+  request file that a runner process (`--pr-actions`, `--chat`, the next run) carries out.
+- `tasks.py`, `metrics.py` and `mcp_servers.py` are loaded by file path (`load_tasks()`, `load_metrics()`,
+  `load_mcp()`), not imported as a package, so `runner/bin/` needs no `__init__.py` or install step.
+
+## State and data
+
+| Where | What |
+|---|---|
+| `/srv/claude-runner/state/` | Runner state: `tasks.db` (local task store), `metrics.db`, `ui.json` and `events.jsonl` (what the dashboard shows), `followups.json`, `gates.json`, `confidence.json`, `cooldown.json`, `lock`, `image.hash`, and the other JSON records the manual names. |
+| `/srv/claude-runner/work/<task>/` | The task's clone (mounted as `/work`), its `/out`, the clean test re-run checkouts, kept session homes. |
+| `/srv/claude-runner/logs/` | Per-run logs: the rendered prompt, `podman-cmd.txt`, `stream.jsonl`, `claude.json`, `verify.log`. |
+| `/srv/claude-runner/secrets/` | Tokens (`gh-bot.env`, `gh-bot-workflow.env`, `claude.env`) and encrypted MCP secrets. Never mounted into a container. |
+| `/srv/claude-runner/local.toml` | Server-only settings kept out of git (`[preview] host`, `[self] channel`). |
+| `runner-data` branch | `RUN_LOG.md`, research write-ups, dream journals, the standards scorecard, `tasks.jsonl` backups. |
+
+## Boundaries
+
+- **The agent container never gets a GitHub credential**, and `runner.py` never runs git inside the agent-writable
+  checkout after the agent ran: the branch is fetched into the trusted bare mirror and checked and pushed from there.
+- **Only `claude/*` refs (and the data branch) are pushed**, always through `validate_push_ref()`, never with force.
+- **Workflow changes are held**: a diff under `.github/workflows/` is pinned in the mirror and pushed with the
+  workflow-scoped token only after `approve-workflows` on that exact commit.
+- **Trust comes from API events, not text**: who wrote a task or added `ready` is read from label events; third-party
+  text goes into prompts inside `<untrusted>` blocks.
+- **Every agent-image container starts from `podman_base()`**: CPU, memory and pids caps, `no-new-privileges`, and
+  `--userns=keep-id:uid=1000,gid=1000`, which maps `claude-runner` to the image's `node` user so mounted folders stay
+  writable and owned by `claude-runner` on the host. The image's `USER` and `AGENT_UID` must change together.
+- **The runner and the dashboard use only the Python standard library** (the previewer also needs PyYAML). A new
+  dependency on the server is a deliberate change, not a convenience.
+- **API routes are closed by default**: a route in `api.py`'s `ROUTES` without a read scope needs the owner's
+  password, and `openapi.json` must match `ROUTES` (unit-tested).
+
+## Why it is built this way
+
+- **Stdlib only, one big runner file.** The server needs nothing but Python 3.11+, git, gh and podman, and a merge
+  deploys by `git pull`. That is also why the dashboard's React build is committed: the server has no Node.
+- **No credential in the container.** Prompt injection from third-party text can at worst produce a bad commit, and
+  the runner's checks and the owner's review stand between that commit and `main`.
+- **Rootless Podman with keep-id.** Rootless keeps the agent off the host's root; the non-root `node` user and the
+  keep-id mapping mean what the agent writes is still owned by `claude-runner`, so the runner can read and delete it.
+- **Files as the interface between users.** `claude-runner` and `claude-preview` are separate Unix users so a preview
+  (third-party code) can't reach the bot token; the spool directory is the only channel.
+- **Releases are git tags.** This repo ships no image: `edge.yml` moves the `edge` tag on every push to `main`,
+  `promote.yml` (`scripts/release.sh`) makes a `vX.Y.Z` release and moves `stable`, and `run-queue.sh` checks out
+  the tag named by `[self] channel`.
+
+## Known issues
+
+- `runner/bin/runner.py` is over 8,000 lines; most new behaviour still lands in it.
+- `ruff.toml` and `mypy.ini` keep baselines: some files aren't format-checked, and type errors in `runner`,
+  `previewer` and `validate` are ignored.
+- CI doesn't build the agent image, so a broken `Containerfile` shows only when the server rebuilds it (the old image
+  stays in use when the build fails).
+- `runner/systemd/` changes don't deploy by themselves: `install.sh` has to be run again on the server.

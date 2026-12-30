@@ -1,0 +1,686 @@
+import {act, cleanup, render, screen, waitFor, within} from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import {beforeEach, describe, expect, test, vi} from "vitest";
+import {App} from "./App";
+import {getDraft, setDraft} from "./lib/drafts";
+import {getToken, setToken} from "./lib/session";
+import type {Schemas} from "./api/client";
+import {detail, down, fail, metrics, pr, serve, status, task} from "./test/server";
+
+const open = (hash: string) => {
+  window.location.hash = hash;
+  return render(<App />);
+};
+const button = (name: string | RegExp) => screen.findByRole("button", {name});
+const link = (name: string | RegExp) => screen.findByRole("link", {name});
+
+describe("signing in", () => {
+  test("a wrong password, then the right one", async () => {
+    const server = serve({"POST /session": fail(401, "Wrong password."), "GET /status": status()});
+    open("#/");
+    await userEvent.type(screen.getByLabelText("Password"), "nope");
+    await userEvent.click(await button("Sign in"));
+    expect((await screen.findByRole("alert")).textContent).toBe("Wrong password.");
+    server.routes["POST /session"] = {token: "t1"};
+    await userEvent.click(await button("Sign in"));
+    expect(await screen.findByRole("heading", {name: "Idle"})).toBeTruthy();
+    expect(server.asked.at(-1)?.token).toBe("Bearer t1");
+  });
+
+  test("an ended session asks for the password and keeps unsent texts", async () => {
+    setToken("old");
+    setDraft("comment:5", "half a thought");
+    serve({"GET /status": fail(401, "Sign in first.")});
+    open("#/");
+    expect(await screen.findByLabelText("Password")).toBeTruthy();
+    expect(getDraft("comment:5")).toBe("half a thought");
+  });
+});
+
+describe("signed in", () => {
+  beforeEach(() => setToken("t"));
+
+  test("Home shows what needs you, and links lead to pages here", async () => {
+    serve({"GET /status": status({
+      tasks: {needs: [task({number: 6, title: "Which one?", url: "#/task/6", status: "blocked"})], unread: [task({unread: true})], proposals: 3},
+      prs: [{key: "me/app#7", group: "ready", url: "https://github.com/me/app/pull/7", title: "Fix it", effort: "uplift", risk: "low", risk_reasons: [],
+        merge_at: "", summary: "", draft: false, preview: "javascript:alert(1)", seen: "new"}],
+    })});
+    open("#/");
+    expect((await link("#6 Which one?")).getAttribute("href")).toBe("#/task/6");
+    expect((await link("Fix it")).getAttribute("href")).toBe("#/pr/me/app/7");
+    expect(screen.queryByRole("link", {name: "Open preview"})).toBeNull();
+    expect(screen.getByText("Standards uplift")).toBeTruthy();
+    expect(screen.getByRole("heading", {name: "Recent activity"})).toBeTruthy();
+    const nav = within(screen.getByRole("navigation"));
+    expect(nav.getByRole("link", {name: /Home/}).textContent).toBe("Home2");
+    expect(nav.getByRole("link", {name: /Proposals/}).textContent).toBe("Proposals3");
+  });
+
+  test("Claude usage says how old each number is", async () => {
+    const now = Date.now(), ago = (min: number) => new Date(now - min * 60_000).toISOString();
+    serve({"GET /status": status({now: new Date(now).toISOString(), limits: {unifiedWindows: {
+      five_hour: {utilization: 0.42, resetsAt: now / 1000 + 3600, at: ago(12)},
+      seven_day: {utilization: 0.9, resetsAt: now / 1000 - 60, at: ago(90)}, // has reset since
+    }}})});
+    open("#/");
+    expect(await screen.findByText("5-hour limit: 42%")).toBeTruthy();
+    expect(screen.getByText(/^resets .*, seen 12 min ago$/)).toBeTruthy();
+    expect(screen.getByText(/^From Claude runs on this server\./)).toBeTruthy();
+    expect(screen.getByText(/^Weekly limit: reset at .*, no reading since$/)).toBeTruthy();
+    expect(screen.queryByText(/90%/)).toBeNull();
+  });
+
+  test("Refresh asks for the Claude usage, and says when that failed", async () => {
+    const asked_at = new Date().toISOString();
+    const server = serve({
+      "GET /status": status(),
+      "POST /runner/refresh-usage": () => {
+        server.routes["GET /status"] = status({usage_check: {asked_at, error: null}});
+        return {data: {message: "Checking the usage."}};
+      },
+    });
+    open("#/");
+    expect(await screen.findByText("No reading yet.")).toBeTruthy();
+    await userEvent.click(await button("Refresh"));
+    expect((await button("Checking…") as HTMLButtonElement).disabled).toBe(true);
+    expect(server.posts().map((p) => p.path)).toEqual(["/runner/refresh-usage"]);
+    cleanup();
+    server.routes["GET /status"] = status({usage_check: {asked_at, error: "Claude didn't answer in time."}});
+    open("#/");
+    expect(await screen.findByText("Not refreshed. Claude didn't answer in time.")).toBeTruthy();
+    expect((await button("Refresh") as HTMLButtonElement).disabled).toBe(false);
+  });
+
+  test("the runner's buttons say what happened", async () => {
+    const server = serve({"GET /status": status(), "POST /runner/pause": {message: "Paused."}});
+    open("#/");
+    await userEvent.click(await button("Pause"));
+    expect(await screen.findByText("Paused.")).toBeTruthy();
+    server.routes["GET /status"] = status({mode: "paused", paused: "PAUSE", local_pause: true});
+    server.routes["POST /runner/resume"] = fail(409, "Not now.");
+    await userEvent.click(await button("Resume").catch(() => button("Pause")));
+  });
+
+  test("a paused queue can burn this session, and stop again", async () => {
+    const until = new Date(Date.now() + 3_600_000).toISOString();
+    const server = serve({
+      "GET /status": status({mode: "paused", paused: "PAUSE", local_pause: true, can_burn: true}),
+      "POST /runner/burn-session": () => {
+        server.routes["GET /status"] = status({paused: "PAUSE", local_pause: true, burn: {phase: "active", until}});
+        return {data: {message: "Burning this session."}};
+      },
+      "POST /runner/stop-burn": {message: "Session burn stopped."},
+    });
+    open("#/");
+    await userEvent.click(await button("Burn this session"));
+    expect(await screen.findByRole("heading", {name: /^Burning this session until /})).toBeTruthy();
+    expect(screen.queryByRole("button", {name: "Burn this session"})).toBeNull();
+    await userEvent.click(await button("Stop burn"));
+    expect(await screen.findByText("Session burn stopped.")).toBeTruthy();
+  });
+
+  test("Stop everything also holds open PRs", async () => {
+    const paused = {mode: "paused" as const, paused: "PAUSE", local_pause: true};
+    const server = serve({"GET /status": status({...paused, window: {closed: "weekly usage 90% >= reserve_pct 80%", opens: null}}),
+      "POST /runner/stop-everything": () => {
+        server.routes["GET /status"] = status({...paused, stopped: true});
+        return {data: {message: "Everything is stopped."}};
+      }});
+    open("#/");
+    expect(await screen.findByText(/Open PRs wait too: weekly usage 90%/)).toBeTruthy();
+    await userEvent.click(await button("Stop everything"));
+    expect(await screen.findByRole("heading", {name: "Stopped"})).toBeTruthy();
+    expect(await button("Resume")).toBeTruthy();
+    for (const name of ["Pause", "Stop everything", "Check for work"]) expect(screen.queryByRole("button", {name})).toBeNull();
+  });
+
+  test("a PR says what it waits for", async () => {
+    serve({"GET /status": status(), "GET /prs/me/app/7": pr({waiting: "The automatic fix is queued."})});
+    open("#/pr/me/app/7");
+    expect(await screen.findByText("The automatic fix is queued.")).toBeTruthy();
+  });
+
+  test("PRs you haven't opened are marked", async () => {
+    const listed = (number: number, seen: Schemas["PrSeen"]): Schemas["Pr"] => ({key: `me/app#${number}`, repo: "me/app", number, seen,
+      url: `https://github.com/me/app/pull/${number}`, title: `PR ${number}`, effort: "bug", group: "ready", risk: "low", summary: "",
+      draft: false, hold: false, merge_at: "", busy: ""});
+    serve({"GET /status": status(), "GET /prs": {prs: [listed(7, "new"), listed(8, "updated"), listed(9, "seen")]}});
+    open("#/prs");
+    const item = async (name: string) => within((await link(name)).closest("li")!);
+    expect((await item("PR 7")).getByRole("img", {name: "Not opened yet"})).toBeTruthy();
+    expect((await item("PR 8")).getByRole("img", {name: "New commits"})).toBeTruthy();
+    expect(screen.getAllByText("Updated")).toHaveLength(1);
+    expect((await item("PR 9")).queryByRole("img")).toBeNull();
+  });
+
+  test("opening a PR marks the commit you saw, once", async () => {
+    const server = serve({"GET /status": status(), "GET /prs/me/app/7": pr({seen: "updated"}),
+      "POST /prs/me/app/7/actions": () => {
+        server.routes["GET /prs/me/app/7"] = pr();
+        return {data: {message: ""}};
+      }});
+    open("#/pr/me/app/7");
+    await waitFor(() => expect(server.posts()[0]?.body).toEqual({action: "seen", sha: "c0ffee"}));
+    await waitFor(() => expect(server.asked.filter((a) => a.path === "/prs/me/app/7" && a.method === "GET")).toHaveLength(2));
+    expect(server.posts()).toHaveLength(1);
+  });
+
+  test("during a pause, Run now says that it overrides it", async () => {
+    const paused = {mode: "paused" as const, paused: "PAUSE", local_pause: true};
+    const chat = {enabled: true, state: "idle" as const, log: "", wait: "", offer: "run_now" as const, start: ""};
+    const server = serve({"GET /status": status(), "GET /forms": {repos: [], forms: {code: {label: "Code", help: "", fields: []}}},
+      "GET /tasks/5": detail({actions: ["run_now"], chat})});
+    const first = open("#/");
+    expect(await button("Check for work")).toBeTruthy();
+    first.unmount();
+    server.routes["GET /status"] = status(paused);
+    const home = open("#/");
+    expect(await screen.findByRole("heading", {name: "Paused: finishing open PRs, no new tasks"})).toBeTruthy();
+    expect(await button("Check for work")).toBeTruthy(); // for the open PRs
+    home.unmount();
+    const page = open("#/task/5");
+    expect(await button("Run now despite the pause")).toBeTruthy();
+    expect(await button("Start work despite the pause")).toBeTruthy();
+    page.unmount();
+    const form = open("#/new");
+    expect(await button("Run now despite the pause")).toBeTruthy();
+    form.unmount();
+    server.routes["GET /status"] = status({...paused, burn: {phase: "active", until: new Date(Date.now() + 3_600_000).toISOString()}});
+    open("#/task/5");
+    expect(await button("Run now")).toBeTruthy();
+  });
+
+  test("a burn waits for the reset to finish its last task", async () => {
+    const until = new Date(Date.now() + 3_600_000).toISOString();
+    serve({"GET /status": status({mode: "cooldown", cooldown: {until, reason: "session usage limit"}, burn: {phase: "finishing", until}})});
+    open("#/");
+    expect(await screen.findByRole("heading", {name: "Finishing one task after the reset"})).toBeTruthy();
+  });
+
+  test("live activity grows, and a finished run opens in place", async () => {
+    const log = "2026-01-05/run-1", line = (text: string) => ({at: null, kind: "text", text});
+    let asked = 0;
+    const server = serve({
+      "GET /status": status({mode: "working", task: {id: "a", task_kind: "issue", effort: "maintenance", label: "me/app#5", repo: "me/app", url: "#/task/5",
+        started: new Date().toISOString(), log}}),
+      [`GET /runs/${log}/activity`]: () => ({data: {id: "x", offset: ++asked, fresh: false, cut: false, items: [line(`step ${asked}`)]}}),
+    });
+    open("#/");
+    expect(await screen.findByText("step 1")).toBeTruthy();
+    expect(await screen.findByText("step 2", {}, {timeout: 4000})).toBeTruthy();
+    expect(screen.getByText("step 1")).toBeTruthy();
+    expect(server.asked.filter((a) => a.path.includes("activity"))[1]?.query).toEqual({id: "x", offset: "1"});
+  });
+
+  test("GitHub mode has no task pages", async () => {
+    serve({"GET /status": status({store: "github", tasks: null})});
+    open("#/task/5");
+    expect(await screen.findByRole("heading", {name: "Idle"})).toBeTruthy();
+    expect(screen.queryByRole("navigation")).toBeNull();
+    expect(window.location.hash).toBe("#/");
+  });
+
+  test("a lost connection keeps the page and says so", async () => {
+    const server = serve({"GET /status": status()});
+    open("#/");
+    await screen.findByRole("heading", {name: "Idle"});
+    server.routes["GET /status"] = down;
+    expect((await screen.findByRole("alert", {}, {timeout: 8000})).textContent).toContain("Can't reach the server.");
+    expect(screen.getByRole("heading", {name: "Idle"})).toBeTruthy();
+  }, 10_000);
+
+  test("a new server version offers a reload", async () => {
+    const server = serve({"GET /status": status()});
+    open("#/");
+    await screen.findByRole("heading", {name: "Idle"});
+    server.routes["GET /status"] = status({build: "two"});
+    expect(await screen.findByText("The dashboard was updated.", {}, {timeout: 6000})).toBeTruthy();
+  }, 10_000);
+
+  test("the task list filters what it has", async () => {
+    const {asked} = serve({"GET /status": status(), "GET /tasks": {more: 2, tasks: [task(),
+      task({number: 9, title: "Look it up", url: "#/task/9", type: "research", effort: "research", status: "review"})]}});
+    open("#/tasks");
+    expect(await screen.findByText(/^2 tasks\. 2 older/)).toBeTruthy();
+    await userEvent.selectOptions(screen.getByLabelText("type"), "research");
+    expect(screen.queryByText(/Fix the login/)).toBeNull();
+    expect(screen.getByText("Answered")).toBeTruthy();
+    await userEvent.selectOptions(screen.getByLabelText("type"), "");
+    await userEvent.type(screen.getByLabelText("Search tasks"), "log");
+    await waitFor(() => expect(asked.at(-1)?.query).toEqual({state: "open", q: "log"}));
+    await userEvent.clear(screen.getByLabelText("Search tasks"));
+  });
+
+  test("proposals: pick a repo, queue it", async () => {
+    const server = serve({
+      "GET /status": status(), "POST /tasks/triage": {message: "Queued 2 tasks."},
+      "GET /tasks": {more: 0, tasks: [1, 2, 3].map((n) =>
+        task({number: n, title: `P${n}`, url: `#/task/${n}`, status: "proposal", repo: n < 3 ? "me/app" : "me/site"}))},
+    });
+    open("#/proposals");
+    await userEvent.click(await screen.findByRole("checkbox", {name: "me/app"}));
+    expect(screen.getByText("2 selected")).toBeTruthy();
+    await userEvent.click(await button("Queue"));
+    expect(await screen.findByText("Queued 2 tasks.")).toBeTruthy();
+    expect(server.posts()[0]?.body).toEqual({action: "queue", numbers: [1, 2]});
+  });
+
+  test("a new task: the draft survives a failure, and only its own fields are sent", async () => {
+    const field = (id: string, label: string, kind: string, required = true) => ({id, label, kind, required, help: "", example: `Sample ${id}`});
+    const server = serve({
+      "GET /status": status(), "POST /tasks": down, "GET /tasks/5": detail(),
+      "GET /forms": {repos: ["me/app"], forms: {
+        code: {label: "Code", help: "", fields: [field("repo", "Repository", "repo"), field("task", "Task", "text")]},
+        research: {label: "Research", help: "", fields: [field("question", "Question", "text")]},
+      }},
+    });
+    setDraft("new", {type: "code", title: "", fields: {question: "left over"}});
+    open("#/new");
+    await userEvent.type(await screen.findByLabelText("Repository"), "me/app");
+    expect(screen.getByPlaceholderText("Sample task")).toBe(screen.getByLabelText("Task"));
+    await userEvent.type(screen.getByLabelText("Task"), "Fix it");
+    await userEvent.selectOptions(screen.getByLabelText(/^Kind of work/), "bug");
+    await userEvent.click(await button("Run now"));
+    expect(await screen.findByText(/No answer from the server/)).toBeTruthy();
+    expect(getDraft("new")).toMatchObject({fields: {task: "Fix it"}});
+    server.routes["POST /tasks"] = {number: 5, message: "Task 5 starts now."};
+    await userEvent.click(await button("Run now"));
+    expect(await screen.findByText("Task 5 starts now.")).toBeTruthy();
+    expect(server.posts().at(-1)?.body).toEqual({type: "code", title: "", effort: "bug", fields: {repo: "me/app", task: "Fix it"}, run_now: true});
+    expect(window.location.hash).toBe("#/task/5");
+    expect(getDraft("new")).toBeNull();
+  });
+
+  test("the model of a new task and of an open one", async () => {
+    const task = {id: "question", label: "Question", kind: "text", required: true, help: "", example: "Why?"};
+    const server = serve({
+      "GET /status": status(), "POST /tasks": {number: 5, message: "Queued."},
+      "GET /forms": {repos: [], forms: {research: {label: "Research", help: "", fields: [task]}}},
+      "GET /tasks/5": detail({model: "sonnet", actions: ["set_model"]}),
+      "POST /tasks/5/actions": {number: 5, message: "The next run uses Opus."},
+    });
+    setDraft("new", {type: "research", title: "", fields: {question: "Why?"}});
+    open("#/new");
+    await userEvent.selectOptions(await screen.findByLabelText(/^Model/), "sonnet");
+    await userEvent.click(await button("Queue"));
+    expect(await screen.findByText("Queued.")).toBeTruthy();
+    expect(server.posts()[0]?.body).toMatchObject({type: "research", model: "sonnet"});
+    const select = await screen.findByLabelText<HTMLSelectElement>(/^Model/);
+    expect(select.value).toBe("sonnet");
+    await userEvent.selectOptions(select, "opus");
+    expect(await screen.findByText("The next run uses Opus.")).toBeTruthy();
+    expect(server.posts().at(-1)?.body).toEqual({action: "set_model", model: "opus"});
+  });
+
+  test("a task: text, message, seen", async () => {
+    const server = serve({
+      "GET /status": status(), "POST /tasks/5/actions": {number: 5, message: ""}, "POST /tasks/5/messages": fail(409, "Not now."),
+      "GET /tasks/5": detail({unread: true, seen: {comment: 4, event: 8}, timeline: [
+        {id: "c1", at: "2026-01-05T10:00:00+00:00", who: "Bot", kind: "comment", text: "Done: <b>x</b>", log: ""},
+        {id: "e1", at: "2026-01-05T10:00:00+00:00", who: "You", kind: "event", text: "queued it", log: ""}]}),
+    });
+    open("#/task/5");
+    expect(await screen.findByRole("heading", {name: "Fix the login"})).toBeTruthy();
+    expect(screen.queryByText("Notes")).toBeNull(); // an empty field
+    expect(screen.getByText("Done: <b>x</b>")).toBeTruthy();
+    await waitFor(() => expect(server.posts()[0]?.body).toEqual({action: "seen", comment: 4, event: 8}));
+    const box = screen.getByLabelText<HTMLTextAreaElement>("Message");
+    await userEvent.type(box, "Thanks");
+    await userEvent.click(await button("Send"));
+    expect(await screen.findByText("Not now.")).toBeTruthy();
+    expect([box.value, getDraft("comment:5")]).toEqual(["Thanks", "Thanks"]);
+    server.routes["POST /tasks/5/messages"] = {number: 5, message: "Sent."};
+    await userEvent.click(await button("Send"));
+    expect(await screen.findByText("Sent.")).toBeTruthy();
+    expect([box.value, getDraft("comment:5")]).toEqual(["", null]);
+    expect(server.posts().filter((p) => p.path.endsWith("actions"))).toHaveLength(1);
+  });
+
+  test("the task list has a heading for each section, and no proposals", async () => {
+    const one = (number: number, status: Schemas["TaskStatus"]) => task({number, title: `T${number}`, url: `#/task/${number}`, status});
+    serve({"GET /status": status(), "GET /tasks": {more: 0, tasks: [
+      one(1, "blocked"), one(2, "working"), one(4, "queued"), one(3, "queued"), one(5, "review"), one(6, "idle"), one(7, "proposal")]}});
+    open("#/tasks");
+    await screen.findByText("6 tasks");
+    expect(screen.getAllByRole("heading", {level: 2}).map((h) => h.textContent)).toEqual(
+      ["Needs you 1", "Working 1", "Queued 2", "To review 1", "Not queued 1"]);
+    expect(within(screen.getByRole("region", {name: "Queued"})).getAllByRole("link").map((a) => a.textContent)).toEqual(["#4 T4", "#3 T3"]);
+    expect(screen.queryByText("T7")).toBeNull();
+    await userEvent.type(screen.getByLabelText("Search tasks"), "T");
+    expect(await screen.findByRole("link", {name: "1 proposal matches too"})).toBeTruthy();
+    await userEvent.clear(screen.getByLabelText("Search tasks"));
+  });
+
+  test("the conversation: runs in between, the answer being written, then its offer", async () => {
+    const say = (id: string, minute: number, who: string, text: string, log = "") =>
+      ({id, at: `2026-01-05T10:0${minute}:00Z`, who, kind: "comment" as const, text, log});
+    const timeline = [say("c1", 1, "You", "Why two?"), say("c2", 5, "You", "Still there?")];
+    const chat = {enabled: true, state: "waiting" as const, log: "", wait: "", offer: "" as const, start: ""};
+    const some = {status: "review" as const, actions: ["queue" as const, "run_now" as const, "comment" as const], timeline, runs: [
+      {at: "2026-01-05T10:03:00+00:00", label: "First run", outcome: "report", minutes: 2, has_log: true, log: "2026-01-05/i5-1", link: null, needs_you: false}]};
+    const server = serve({"GET /status": status(), "GET /tasks/5": detail({...some, chat: {...chat, wait: "Everything is paused: lunch."}}),
+      "POST /tasks/5/actions": {number: 5, message: "Queued to run now."},
+      "GET /runs/2026-01-05/c5-1/activity": {id: "a", offset: 1, cut: false, fresh: true, items: [{at: null, kind: "text", text: "Reading app.py", tool: ""}]}});
+    open("#/task/5");
+    expect(await screen.findByText("Everything is paused: lunch.")).toBeTruthy();
+    const order = [...screen.getByRole("list", {name: "Conversation"}).children].map((li) => li.textContent ?? "");
+    expect(["It fails.", "Why two?", "First run", "Still there?"].map((t, i) => order[i]?.includes(t))).toEqual([true, true, true, true]);
+    server.routes["GET /tasks/5"] = detail({...some, chat: {...chat, state: "running", log: "2026-01-05/c5-1"}});
+    const now = (await screen.findByText("Writing an answer…", {}, {timeout: 4000})).closest("section");
+    await userEvent.click(within(now as HTMLElement).getByRole("button", {name: "Activity"}));
+    expect(await screen.findByText("Reading app.py")).toBeTruthy();
+    server.routes["GET /tasks/5"] = detail({...some, chat: {...chat, state: "idle", offer: "run_now"},
+      timeline: [...timeline, say("c3", 6, "Bot", "Shall I?", "2026-01-05/c5-1")]});
+    await userEvent.click(await screen.findByRole("button", {name: "Start work"}, {timeout: 4000}));
+    expect(await screen.findByText("Queued to run now.")).toBeTruthy();
+    expect(server.posts().at(-1)?.body).toEqual({action: "run_now"});
+  }, 15_000);
+
+  test("a message or the whole conversation can be copied", async () => {
+    const copied: string[] = [];
+    let works = true;
+    document.execCommand = () => { // jsdom has none
+      const box = document.activeElement as HTMLTextAreaElement;
+      copied.push(box.value.slice(box.selectionStart, box.selectionEnd));
+      return works;
+    };
+    const at = "2026-01-05T10:00:00Z";
+    serve({"GET /status": status(), "GET /tasks/5": detail({timeline: [
+      {id: "c1", at, who: "Bot", kind: "comment", text: "Use **two**.", log: ""},
+      {id: "e1", at, who: "You", kind: "event", text: "queued it", log: ""}]})});
+    open("#/task/5");
+    const one = await button(/^Copy the message from Bot/);
+    await userEvent.click(one);
+    expect([copied[0], one.textContent, document.activeElement]).toEqual(["Use **two**.", "Copied", one]);
+    await userEvent.click(await button("Copy the request"));
+    expect(copied[1]).toContain("It **fails**.");
+    expect(copied[1]).not.toContain("_No response_");
+    works = false;
+    const all = await button("Copy conversation");
+    await userEvent.click(all);
+    expect(all.textContent).toBe("Not copied");
+    const parts = ["# Fix the login", "It **fails**.", "**Bot**", "Use **two**."].map((t) => copied[2]?.indexOf(t) ?? -1);
+    expect(parts).toEqual([...parts].sort((a, b) => a - b));
+    expect(parts).not.toContain(-1);
+    expect(copied[2]).not.toContain("queued it");
+    expect(document.querySelector("body > textarea")).toBeNull();
+  });
+
+  test("work that a message asked for can be undone", async () => {
+    const chat = {enabled: true, state: "idle" as const, log: "", wait: "", offer: "" as const, start: "Starting work."};
+    const server = serve({"GET /status": status(), "GET /tasks/5": detail({chat, actions: ["comment", "undo_start"]}),
+      "POST /tasks/5/actions": {number: 5, message: "Undone. No work starts."}});
+    open("#/task/5");
+    expect(await screen.findByText("Starting work.")).toBeTruthy();
+    server.routes["GET /tasks/5"] = detail({chat: {...chat, start: ""}});
+    await userEvent.click(await button("Undo"));
+    expect(await screen.findByText("Undone. No work starts.")).toBeTruthy();
+    expect(server.posts()[0]?.body).toEqual({action: "undo_start"});
+    expect(screen.queryByRole("button", {name: "Undo"})).toBeNull();
+  });
+
+  test("without the chat a message is a comment", async () => {
+    serve({"GET /status": status(), "GET /tasks/5": detail({chat: {enabled: false, state: "idle", log: "", wait: "", offer: "", start: ""}})});
+    open("#/task/5");
+    expect(await button("Comment")).toBeTruthy();
+  });
+
+  test("editing keeps the version you started from", async () => {
+    const server = serve({"GET /status": status(), "GET /tasks/5": detail(), "PATCH /tasks/5": {number: 5, message: "Saved."}});
+    open("#/task/5");
+    await userEvent.click(await button("Edit"));
+    const title = screen.getByLabelText("Title");
+    await userEvent.clear(title);
+    await userEvent.type(title, "Better");
+    server.routes["GET /tasks/5"] = detail({version: 4, title: "Changed elsewhere"});
+    await userEvent.click(await button("Save"));
+    expect(await screen.findByText("Saved.")).toBeTruthy();
+    expect(server.posts()[0]?.body).toMatchObject({title: "Better", version: 3});
+    expect(getDraft("edit:5")).toBeNull();
+  });
+
+  test("a held commit is approved by its hash", async () => {
+    const server = serve({"GET /status": status(), "POST /tasks/5/actions": {number: 5, message: "Pushing it."},
+      "GET /tasks/5": detail({status: "approve", actions: ["approve_push", "queue"],
+        held: {sha: "abc123", repo: "me/app", branch: "claude/x", files: [".github/workflows/ci.yml"], tests_ok: false}})});
+    open("#/task/5");
+    expect(await button("Continue")).toBeTruthy();
+    await userEvent.click(await button("Approve this commit"));
+    expect(await screen.findByText("Pushing it.")).toBeTruthy();
+    expect(server.posts()[0]?.body).toEqual({action: "approve_push", sha: "abc123"});
+  });
+
+  test("a task that isn't there", async () => {
+    serve({"GET /status": status(), "GET /tasks/5": fail(404, "There is no task 5.")});
+    open("#/task/5");
+    expect(await screen.findByText("There is no task 5.")).toBeTruthy();
+  });
+
+  test("merging a PR that isn't ready asks first, for the commit you saw", async () => {
+    const server = serve({"GET /status": status(), "POST /prs/me/app/7/actions": {message: "Asked."},
+      "GET /prs/me/app/7": pr({group: "need", summary: "**CI** failed"})});
+    open("#/pr/me/app/7");
+    await userEvent.click(await button("Merge"));
+    expect(server.posts()).toHaveLength(0);
+    expect(screen.getByText("CI failed")).toBeTruthy();
+    await userEvent.click(await button("Merge anyway"));
+    expect(await screen.findByText("Asked.")).toBeTruthy();
+    expect(server.posts()[0]?.body).toEqual({action: "merge", sha: "c0ffee", force: true});
+  });
+
+  test("tokens: made, shown once, revoked", async () => {
+    const made = {id: "a1", name: "widget", scopes: ["status:read"], created: "2026-01-05T10:00:00+00:00", last_used: null};
+    const scopes = {"status:read": "What the runner is doing.", "tasks:read": "Tasks."};
+    const server = serve({"GET /status": status({store: "github"}), "GET /tokens": {tokens: [], scopes},
+      "POST /tokens": {...made, token: "cq_secret"}, "DELETE /tokens/a1": {message: "Revoked."}});
+    open("#/settings");
+    await userEvent.type(await screen.findByLabelText(/^Name/), "widget");
+    await userEvent.click(await button("Create token"));
+    expect(await screen.findByText("Choose what the token may read.")).toBeTruthy();
+    server.routes["GET /tokens"] = {tokens: [made], scopes};
+    await userEvent.click(screen.getByRole("checkbox", {name: /What the runner is doing/}));
+    await userEvent.click(await button("Create token"));
+    expect((await screen.findByLabelText<HTMLInputElement>("Token")).value).toBe("cq_secret");
+    await userEvent.click(await button("Done"));
+    expect(screen.queryByLabelText("Token")).toBeNull();
+    await userEvent.click(await button("Revoke"));
+    await userEvent.click(await button("Revoke it"));
+    expect(await screen.findByText("Revoked.")).toBeTruthy();
+    expect(server.posts().map((p) => p.method)).toEqual(["POST", "DELETE"]);
+  });
+
+  test("MCP servers: added, changed without its secret, removed", async () => {
+    const made = {name: "docs", type: "http", url: "https://mcp.example/x", command: null, repos: [], tasks: true, chat: false, tools: [],
+      enabled: true, values: ["Authorization"], sign_in: null, last: null, built_in: false, paused_until: null};
+    const server = serve({"GET /status": status(), "GET /mcp-servers": {servers: [], repos: ["me/app", "me/site"], problem: null},
+      "POST /mcp-servers": made, "PATCH /mcp-servers/docs": made, "DELETE /mcp-servers/docs": {message: "Removed."}});
+    open("#/settings");
+    await userEvent.click(await button("Add a server"));
+    await userEvent.type(screen.getAllByLabelText(/^Name/)[0]!, "docs"); // the second is the new token's
+    await userEvent.type(screen.getByLabelText(/^Address/), "https://mcp.example/x");
+    await userEvent.click(await button("Add a header"));
+    await userEvent.type(screen.getByLabelText("Name of the header"), "Authorization");
+    const secret = screen.getByLabelText<HTMLInputElement>("Value of the header");
+    expect(secret.type).toBe("password");
+    await userEvent.type(secret, "Bearer abc");
+    await userEvent.click(screen.getByRole("checkbox", {name: /All repos/}));
+    await userEvent.click(await button("Save"));
+    expect(await screen.findByText("Choose at least one repo, or all of them.")).toBeTruthy();
+    expect(server.posts()).toEqual([]);
+    await userEvent.click(screen.getByRole("checkbox", {name: "me/app"}));
+    server.routes["GET /mcp-servers"] = {servers: [{...made, last: {status: "failed", at: "2026-01-05T10:00:00+00:00"}}], repos: ["me/app"], problem: null};
+    await userEvent.click(await button("Save"));
+    expect(await screen.findByText("docs is saved.")).toBeTruthy();
+    expect(server.posts()[0]?.body).toEqual({name: "docs", type: "http", url: "https://mcp.example/x", repos: ["me/app"],
+      values: {Authorization: "Bearer abc"}, tasks: true, chat: true, tools: []});
+    expect(await screen.findByText(/didn't connect \(failed\)/)).toBeTruthy();
+
+    await userEvent.click(await button("Edit"));
+    await userEvent.type(screen.getByLabelText(/^Tools/), "search, read");
+    await userEvent.click(await button("Save"));
+    expect(server.posts()[1]?.body).toEqual({url: "https://mcp.example/x", repos: [], values: {}, tasks: true, chat: false,
+      tools: ["search", "read"]});
+    await userEvent.click(await button("Turn off"));
+    expect(server.posts()[2]?.body).toEqual({enabled: false});
+    await userEvent.click(await button("Remove"));
+    await userEvent.click(await button("Remove it"));
+    expect(await screen.findByText("Removed.")).toBeTruthy();
+    expect(server.posts().map((p) => p.method)).toEqual(["POST", "PATCH", "PATCH", "DELETE"]);
+  });
+
+  test("MCP servers: a built-in one at its limit", async () => {
+    const made = {name: "context7", type: "http", url: "https://mcp.example/x", command: null, repos: [], tasks: true, chat: true, tools: [],
+      enabled: true, values: [], sign_in: null, last: null, built_in: true, paused_until: "2026-01-05T10:00:00+00:00"};
+    const server = serve({"GET /status": status(), "GET /mcp-servers": {servers: [made], repos: [], problem: null},
+      "PATCH /mcp-servers/context7": made});
+    open("#/settings");
+    expect(await screen.findByText("built in")).toBeTruthy();
+    expect(screen.getByText(/^usage limit reached, paused until /)).toBeTruthy();
+    expect(screen.queryByRole("button", {name: "Remove"})).toBeNull();
+    await userEvent.click(await button("Edit"));
+    expect(screen.getByLabelText<HTMLInputElement>(/^Address/).readOnly).toBe(true);
+    await userEvent.click(await button("Save"));
+    expect(await screen.findByText("context7 is saved.")).toBeTruthy();
+    expect(server.posts()[0]?.body).toEqual({repos: [], values: {}, tasks: true, chat: true, tools: []});
+  });
+
+  test("MCP servers: signing in with fewer permissions, and out", async () => {
+    const made = {name: "docs", type: "http", url: "https://mcp.example/x", command: null, repos: [], tasks: true, chat: false, tools: [],
+      enabled: true, values: [], sign_in: {state: "needed", service: null, scopes: []}, last: null, built_in: false, paused_until: null};
+    const signedIn = {...made, sign_in: {state: "signed_in", service: "login.example", scopes: ["read"]}};
+    const begun = {link: "https://login.example/a?state=1", service: "login.example", scopes: ["read", "write"], offered: ["read", "write"],
+      needs_client: null};
+    const server = serve({"GET /status": status(), "GET /mcp-servers": {servers: [made], repos: [], problem: null},
+      "POST /mcp-servers/docs/sign-in": {...begun, link: null, service: null, scopes: [], offered: [], needs_client: "Make an app there."},
+      "POST /mcp-servers/docs/sign-in/finish": signedIn, "DELETE /mcp-servers/docs/sign-in": made});
+    open("#/settings");
+    expect(await screen.findByText("needs a sign-in")).toBeTruthy();
+    await userEvent.click(await button("Sign in to docs"));
+    await userEvent.click(await button("Get the link"));
+    await userEvent.type(await screen.findByLabelText("Client ID"), "mine");
+    expect(screen.getByLabelText<HTMLInputElement>(/^Client secret/).type).toBe("password");
+    server.routes["POST /mcp-servers/docs/sign-in"] = begun;
+    await userEvent.click(await button("Get the link"));
+    expect((await screen.findByRole("link", {name: "Sign in at login.example"})).getAttribute("href")).toBe(begun.link);
+    await userEvent.click(screen.getByRole("checkbox", {name: "write"}));
+    expect(screen.queryByRole("link", {name: "Sign in at login.example"})).toBeNull(); // it asks for too much
+    server.routes["POST /mcp-servers/docs/sign-in"] = {...begun, scopes: ["read"]};
+    await userEvent.click(await button("Update the link"));
+    const pasted = "http://localhost:18090/callback?code=c&state=1";
+    await userEvent.type(await screen.findByLabelText("Address of the page that didn't load"), pasted);
+    server.routes["GET /mcp-servers"] = {servers: [signedIn], repos: [], problem: null};
+    await userEvent.click(await button("Finish"));
+    expect(await screen.findByText("Signed in to docs.")).toBeTruthy();
+    expect(await screen.findByText("signed in at login.example (read)")).toBeTruthy();
+    expect(screen.queryByDisplayValue(pasted)).toBeNull();
+    await userEvent.click(await button("Sign out of docs"));
+    expect(server.posts().map((p) => p.body)).toEqual([{}, {client_id: "mine", client_secret: ""}, {scopes: ["read"]}, {address: pasted},
+      undefined]);
+  });
+
+  test("MCP servers: secrets that can't be read are cleared only after a second click", async () => {
+    const server = serve({"GET /status": status(), "GET /mcp-servers": {servers: [], repos: [], problem: "It can't be decrypted."},
+      "POST /mcp-servers/clear-secrets": {message: "Cleared."}});
+    open("#/settings");
+    expect(await screen.findByText("It can't be decrypted.")).toBeTruthy();
+    await userEvent.click(await button("Clear the secrets"));
+    expect(server.posts()).toEqual([]);
+    await userEvent.click(await button("Clear them"));
+    expect(await screen.findByText("Cleared.")).toBeTruthy();
+  });
+
+  test("metrics: totals, charts with a table each, another period", async () => {
+    const server = serve({"GET /status": status({store: "github"}), "GET /metrics": metrics()});
+    open("#/");
+    await userEvent.click((await screen.findAllByRole("link", {name: "Metrics"}))[0]!);
+    expect((await screen.findByText("Tasks finished")).parentElement?.textContent).toBe("Tasks finished12Up 3 from the 30 days before");
+    expect(screen.getByText("Agent time", {selector: ".tile span"}).parentElement?.textContent).toContain("5 hDown 30 min from");
+    expect(screen.getByText("$41.50").parentElement?.textContent).toBe("Estimated cost$41.50"); // nothing to compare with
+    expect(screen.getByText(/On average 3.5/)).toBeTruthy();
+
+    act(() => screen.getByRole("img", {name: "Tasks finished per session"}).focus());
+    expect(screen.getByText("Limit used").parentElement?.textContent).toBe("97%Limit used");
+    await userEvent.keyboard("{ArrowLeft}{ArrowLeft}");
+    expect(screen.getByText("Limit used").parentElement?.textContent).toBe("40%Limit used");
+
+    await userEvent.click(await button("Show as table: Weekly usage"));
+    expect(within(screen.getByRole("table", {name: "Weekly usage"})).getByText("62%")).toBeTruthy();
+    expect(within(screen.getByRole("table", {name: "Repos"})).getByText("No repo")).toBeTruthy();
+    expect(within(screen.getByRole("table", {name: "Session burns"})).getByText("30% → 97%")).toBeTruthy();
+    expect(screen.getByRole("img", {name: "Bug fix: PR 7, Done without a PR 2, Needs you 1, Failed 2"})).toBeTruthy();
+
+    expect(screen.getAllByRole("link", {name: "API list prices"})[0]!.getAttribute("href")).toBe("https://platform.claude.com/docs/en/about-claude/pricing");
+    expect(screen.getByRole("img", {name: "Bug fix: Median 24 min"})).toBeTruthy();
+    await userEvent.click(await button("Show as table: Time per run"));
+    expect(within(screen.getByRole("table", {name: "Time per run"})).getByText("1 h 10 min")).toBeTruthy();
+    expect(screen.getByText(/Of the 6 that ended, 5 were merged \(83%\). Half of the merges came within 5 h/)).toBeTruthy();
+    expect(screen.getByRole("img", {name: "Its own proposals: Merged 2, Still open 1"})).toBeTruthy();
+    expect(screen.getByText("Run, typically 25 h 0 min after the proposal").parentElement?.textContent).toMatch(/proposal3$/);
+    expect(screen.getByText("Not merged: 4 waiting for a run, 1 closed without a run, 1 with an open PR.")).toBeTruthy();
+    expect(screen.getByText(/1 more is for you to do/)).toBeTruthy();
+
+    expect(screen.getByText(/3 of 12 finished tasks \(25%\) stopped/).textContent).toMatch(/1.3 h of agent time and \$9.50. In the 30 days before: 11%/);
+    const problems = within(screen.getByRole("table", {name: "Problem points"}));
+    expect(problems.getByRole("link", {name: "#5 Fix the login"}).getAttribute("href")).toBe("#/task/5");
+    expect(problems.getByText("Had a question for you").closest("tr")!.textContent).toBe("Had a question for you1–20 min–maint:deps");
+    expect(screen.getByRole("img", {name: "Results over time"})).toBeTruthy();
+    expect(screen.getByRole("img", {name: "Failing checks: Times 3"})).toBeTruthy();
+    expect(screen.getByText(/Of the 5 merged PRs opened in this period, 3 \(60%\) needed none/)).toBeTruthy();
+    expect(screen.getByRole("img", {name: "Nothing found: Reviews 3"})).toBeTruthy();
+    expect(within(screen.getByRole("table", {name: "Results per model"})).getByText("$3.00")).toBeTruthy();
+
+    await userEvent.click(await button("90 days"));
+    await waitFor(() => expect(server.asked.filter((a) => a.path === "/metrics").at(-1)?.query).toEqual({days: "90"}));
+  });
+
+  test("metrics without the weekly limit, and before the first run", async () => {
+    const [week] = metrics().weeks;
+    const server = serve({"GET /status": status(), "GET /metrics": metrics({weeks: [{...week!, used: null, points: []}], before: null})});
+    const {unmount} = open("#/metrics");
+    expect(await screen.findByText(/hasn't reported the weekly limit/)).toBeTruthy();
+    expect(screen.getByRole("img", {name: "Estimated cost per week"})).toBeTruthy();
+    unmount();
+    server.routes["GET /metrics"] = metrics({since: null});
+    open("#/metrics");
+    expect(await screen.findByText(/Nothing is recorded yet/)).toBeTruthy();
+  });
+
+  test("metrics before the PRs are read, and with none", async () => {
+    const server = serve({"GET /status": status(), "GET /metrics": metrics({prs: null, proposals: null, run_times: []})});
+    const {unmount} = open("#/metrics");
+    expect(await screen.findAllByText(/Not read yet/)).toHaveLength(2);
+    expect(screen.queryByText("Time per run")).toBeNull();
+    unmount();
+    const none = {waiting: 0, dropped: 0, no_pr: 0, open: 0, closed: 0, merged: 0, needs_user: 0, to_run: null, to_pr: null, to_merge: null};
+    server.routes["GET /metrics"] = metrics({prs: {sources: [], to_merge: null}, proposals: none});
+    open("#/metrics");
+    expect(await screen.findByText("None were opened in this period.")).toBeTruthy();
+    expect(screen.getByText("Nothing was proposed in this period.")).toBeTruthy();
+  });
+
+  test("signing out deletes unsent texts", async () => {
+    serve({"GET /status": status(), "GET /tokens": {tokens: [], scopes: {}}});
+    setDraft("comment:5", "secret plan");
+    open("#/settings");
+    await userEvent.click(await button("Sign out"));
+    expect(await screen.findByLabelText("Password")).toBeTruthy();
+    expect([getToken(), getDraft("comment:5")]).toEqual(["", null]);
+  });
+
+  test("nothing is asked while the page is hidden", async () => {
+    vi.useFakeTimers({shouldAdvanceTime: true});
+    try {
+      const {asked} = serve({"GET /status": status()});
+      open("#/");
+      await screen.findByRole("heading", {name: "Idle"});
+      vi.spyOn(document, "visibilityState", "get").mockReturnValue("hidden");
+      act(() => void document.dispatchEvent(new Event("visibilitychange")));
+      const before = asked.length;
+      await act(() => vi.advanceTimersByTimeAsync(20_000));
+      expect(asked.length).toBe(before);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+});

@@ -1,0 +1,22 @@
+# ruff settings for the runner's own code. CI runs `ruff check .` and `ruff format --check .`.
+line-length = 120
+target-version = "py311"
+
+[format]
+# Baseline: these files predate the format check and reformatting them would rewrite thousands of lines.
+# Every other Python file (including new ones) is checked. Drop a file from this list once it has been formatted.
+exclude = [
+    "runner/bin/cq-gate.py",
+    "runner/bin/previewer.py",
+    "runner/bin/runner.py",
+    "runner/container/cq-scan.py",
+    "runner/tests/test_previewer.py",
+    "runner/tests/test_runner.py",
+    "runner/tests/test_validate.py",
+    "scripts/preview-lint.py",
+    "scripts/validate.py",
+]
+
+[lint.per-file-ignores]
+# Tests use short lambda helpers (e.g. `git = lambda *a: ...`) on purpose.
+"runner/tests/*" = ["E731"]

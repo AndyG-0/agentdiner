@@ -1,0 +1,4647 @@
+{
+  "openapi": "3.1.0",
+  "info": {
+    "title": "claude-queue dashboard",
+    "version": "1.0.0",
+    "description": "Sign in with POST /session, or send a read-only token made by the owner, as `Authorization: Bearer <token>`. x-scope names what a token needs; `owner` means only a sign-in with the password will do. Every request except GET must carry the page's own Origin. All text from the server is untrusted: show it as text, never as HTML."
+  },
+  "servers": [
+    {
+      "url": "/api/v1"
+    }
+  ],
+  "security": [
+    {
+      "bearer": []
+    }
+  ],
+  "paths": {
+    "/openapi.json": {
+      "get": {
+        "operationId": "getSpec",
+        "summary": "This description",
+        "x-scope": "public",
+        "security": [],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        }
+      }
+    },
+    "/session": {
+      "post": {
+        "operationId": "signIn",
+        "summary": "Sign in with the password. The token lasts 30 days.",
+        "x-scope": "public",
+        "security": [],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "password": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "password"
+                ],
+                "additionalProperties": false
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "token": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "token"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        }
+      }
+    },
+    "/status": {
+      "get": {
+        "operationId": "getStatus",
+        "summary": "What the runner is doing. A token gets only the parts its scopes cover.",
+        "x-scope": "status:read",
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Status"
+                }
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        }
+      }
+    },
+    "/metrics": {
+      "get": {
+        "operationId": "getMetrics",
+        "summary": "What the queue used and got done",
+        "x-scope": "status:read",
+        "parameters": [
+          {
+            "name": "days",
+            "in": "query",
+            "description": "Default: 30.",
+            "schema": {
+              "type": "integer",
+              "enum": [
+                7,
+                30,
+                90,
+                365
+              ]
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Metrics"
+                }
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        }
+      }
+    },
+    "/runner/{action}": {
+      "post": {
+        "operationId": "runnerAction",
+        "summary": "Pause, stop everything, resume, start a run, update, clear a cooldown, burn the current Claude session, or refresh the Claude usage",
+        "x-scope": "owner",
+        "parameters": [
+          {
+            "name": "action",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "enum": [
+                "pause",
+                "stop-everything",
+                "resume",
+                "run",
+                "update",
+                "clear-cooldown",
+                "burn-session",
+                "stop-burn",
+                "refresh-usage"
+              ]
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Message"
+                }
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        }
+      }
+    },
+    "/tasks": {
+      "get": {
+        "operationId": "listTasks",
+        "summary": "Tasks, in the order they need attention",
+        "x-scope": "tasks:read",
+        "parameters": [
+          {
+            "name": "state",
+            "in": "query",
+            "description": "Default: open.",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "open",
+                "closed",
+                "all"
+              ]
+            }
+          },
+          {
+            "name": "q",
+            "in": "query",
+            "description": "Words that must all be in the number, title or text.",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "tasks": {
+                      "type": "array",
+                      "items": {
+                        "$ref": "#/components/schemas/Task"
+                      }
+                    },
+                    "more": {
+                      "type": "integer",
+                      "description": "How many closed tasks were left out."
+                    }
+                  },
+                  "required": [
+                    "tasks",
+                    "more"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "description": "First what needs you, then what is being worked on, the queue in the order it runs, what is ready for review, what isn't queued, proposals, and finished tasks. Newest change first, except the queue. At most 100 finished ones."
+      },
+      "post": {
+        "operationId": "createTask",
+        "summary": "Add a task and queue it",
+        "x-scope": "owner",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "type": {
+                    "type": "string",
+                    "enum": [
+                      "code",
+                      "research",
+                      "new-repo",
+                      "release"
+                    ]
+                  },
+                  "effort": {
+                    "type": "string",
+                    "enum": [
+                      "feature",
+                      "bug",
+                      "security",
+                      "maintenance"
+                    ],
+                    "description": "Only for type code. Default: feature."
+                  },
+                  "title": {
+                    "type": "string",
+                    "description": "Empty: the first line of the text."
+                  },
+                  "fields": {
+                    "type": "object",
+                    "additionalProperties": {
+                      "type": "string"
+                    },
+                    "description": "By field id, see /forms."
+                  },
+                  "run_now": {
+                    "type": "boolean",
+                    "description": "Don't wait for the burn window or a pause."
+                  },
+                  "model": {
+                    "type": "string",
+                    "enum": [
+                      "",
+                      "opus",
+                      "sonnet"
+                    ],
+                    "description": "The model for its runs. Default: the configured one."
+                  }
+                },
+                "required": [
+                  "type",
+                  "fields"
+                ],
+                "additionalProperties": false
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TaskResult"
+                }
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        }
+      }
+    },
+    "/tasks/triage": {
+      "post": {
+        "operationId": "triageTasks",
+        "summary": "Queue or close several proposals. One that is no longer waiting is skipped.",
+        "x-scope": "owner",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "action": {
+                    "type": "string",
+                    "enum": [
+                      "queue",
+                      "close"
+                    ]
+                  },
+                  "numbers": {
+                    "type": "array",
+                    "items": {
+                      "type": "integer"
+                    },
+                    "minItems": 1,
+                    "maxItems": 200
+                  }
+                },
+                "required": [
+                  "action",
+                  "numbers"
+                ],
+                "additionalProperties": false
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Message"
+                }
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        }
+      }
+    },
+    "/tasks/{n}": {
+      "get": {
+        "operationId": "getTask",
+        "summary": "One task, with its messages and runs",
+        "x-scope": "tasks:read",
+        "parameters": [
+          {
+            "name": "n",
+            "in": "path",
+            "required": true,
+            "description": "The task's number.",
+            "schema": {
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TaskDetail"
+                }
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        }
+      },
+      "patch": {
+        "operationId": "editTask",
+        "summary": "Change the title and text. Refused if someone else changed them since the version you send.",
+        "x-scope": "owner",
+        "parameters": [
+          {
+            "name": "n",
+            "in": "path",
+            "required": true,
+            "description": "The task's number.",
+            "schema": {
+              "type": "integer"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "title": {
+                    "type": "string"
+                  },
+                  "body": {
+                    "type": "string"
+                  },
+                  "version": {
+                    "type": "integer"
+                  }
+                },
+                "required": [
+                  "title",
+                  "body",
+                  "version"
+                ],
+                "additionalProperties": false
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TaskResult"
+                }
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        }
+      }
+    },
+    "/tasks/{n}/actions": {
+      "post": {
+        "operationId": "taskAction",
+        "summary": "Press one of the task's buttons",
+        "x-scope": "owner",
+        "parameters": [
+          {
+            "name": "n",
+            "in": "path",
+            "required": true,
+            "description": "The task's number.",
+            "schema": {
+              "type": "integer"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "action": {
+                    "type": "string",
+                    "enum": [
+                      "queue",
+                      "run_now",
+                      "unqueue",
+                      "approve_push",
+                      "allow_workflows",
+                      "block_workflows",
+                      "set_model",
+                      "close",
+                      "reopen",
+                      "undo_start",
+                      "seen"
+                    ]
+                  },
+                  "sha": {
+                    "type": "string",
+                    "description": "For approve_push: the held commit you were shown."
+                  },
+                  "model": {
+                    "type": "string",
+                    "enum": [
+                      "",
+                      "opus",
+                      "sonnet"
+                    ],
+                    "description": "For set_model. Empty: the configured one."
+                  },
+                  "comment": {
+                    "type": "integer",
+                    "description": "For seen: from the task's seen."
+                  },
+                  "event": {
+                    "type": "integer",
+                    "description": "For seen: from the task's seen."
+                  }
+                },
+                "required": [
+                  "action"
+                ],
+                "additionalProperties": false
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TaskResult"
+                }
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        }
+      }
+    },
+    "/tasks/{n}/messages": {
+      "get": {
+        "operationId": "listMessages",
+        "summary": "The conversation, or only what is new or edited since a cursor. A message may come twice, with the same id: the later one counts.",
+        "x-scope": "tasks:read",
+        "parameters": [
+          {
+            "name": "n",
+            "in": "path",
+            "required": true,
+            "description": "The task's number.",
+            "schema": {
+              "type": "integer"
+            }
+          },
+          {
+            "name": "after",
+            "in": "query",
+            "description": "The cursor from the last answer.",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "messages": {
+                      "type": "array",
+                      "items": {
+                        "$ref": "#/components/schemas/ChatMessage"
+                      }
+                    },
+                    "cursor": {
+                      "type": "string",
+                      "description": "Send it back as after."
+                    }
+                  },
+                  "required": [
+                    "messages",
+                    "cursor"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        }
+      },
+      "post": {
+        "operationId": "sendMessage",
+        "summary": "Write to the agent",
+        "x-scope": "owner",
+        "parameters": [
+          {
+            "name": "n",
+            "in": "path",
+            "required": true,
+            "description": "The task's number.",
+            "schema": {
+              "type": "integer"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "text": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "text"
+                ],
+                "additionalProperties": false
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TaskResult"
+                }
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        }
+      }
+    },
+    "/forms": {
+      "get": {
+        "operationId": "getForms",
+        "summary": "The kinds of task and their fields",
+        "x-scope": "tasks:read",
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "forms": {
+                      "type": "object",
+                      "additionalProperties": {
+                        "$ref": "#/components/schemas/Form"
+                      }
+                    },
+                    "repos": {
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      }
+                    },
+                    "bot": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "forms",
+                    "repos",
+                    "bot"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        }
+      }
+    },
+    "/runs/{date}/{run}/activity": {
+      "get": {
+        "operationId": "getActivity",
+        "summary": "What the agent did in a run, or only what is new",
+        "x-scope": "logs:read",
+        "parameters": [
+          {
+            "name": "date",
+            "in": "path",
+            "required": true,
+            "description": "The day the run started, YYYY-MM-DD.",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "run",
+            "in": "path",
+            "required": true,
+            "description": "The run's name.",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "offset",
+            "in": "query",
+            "description": "The offset from the last answer.",
+            "schema": {
+              "type": "integer"
+            }
+          },
+          {
+            "name": "id",
+            "in": "query",
+            "description": "The id from the last answer.",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Activity"
+                }
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        }
+      }
+    },
+    "/prs": {
+      "get": {
+        "operationId": "listPrs",
+        "summary": "The bot's open PRs",
+        "x-scope": "prs:read",
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "prs": {
+                      "type": "array",
+                      "items": {
+                        "$ref": "#/components/schemas/Pr"
+                      }
+                    }
+                  },
+                  "required": [
+                    "prs"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        }
+      }
+    },
+    "/prs/{owner}/{repo}/{n}": {
+      "get": {
+        "operationId": "getPr",
+        "summary": "One PR",
+        "x-scope": "prs:read",
+        "parameters": [
+          {
+            "name": "owner",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "repo",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "n",
+            "in": "path",
+            "required": true,
+            "description": "The PR's number.",
+            "schema": {
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PrDetail"
+                }
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        }
+      }
+    },
+    "/prs/{owner}/{repo}/{n}/actions": {
+      "post": {
+        "operationId": "prAction",
+        "summary": "Comment on, hold or merge a PR. This only asks: the runner checks the PR on GitHub again and does it.",
+        "x-scope": "owner",
+        "parameters": [
+          {
+            "name": "owner",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "repo",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "n",
+            "in": "path",
+            "required": true,
+            "description": "The PR's number.",
+            "schema": {
+              "type": "integer"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "action": {
+                    "type": "string",
+                    "enum": [
+                      "comment",
+                      "hold",
+                      "unhold",
+                      "merge",
+                      "seen"
+                    ]
+                  },
+                  "sha": {
+                    "type": "string",
+                    "description": "For merge and seen: the commit you were shown."
+                  },
+                  "force": {
+                    "type": "boolean",
+                    "description": "For merge: although not everything is green."
+                  },
+                  "text": {
+                    "type": "string",
+                    "description": "For comment."
+                  }
+                },
+                "required": [
+                  "action"
+                ],
+                "additionalProperties": false
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Message"
+                }
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        }
+      }
+    },
+    "/tokens": {
+      "get": {
+        "operationId": "listTokens",
+        "summary": "The read-only tokens, without their text",
+        "x-scope": "owner",
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "tokens": {
+                      "type": "array",
+                      "items": {
+                        "$ref": "#/components/schemas/Token"
+                      }
+                    },
+                    "scopes": {
+                      "type": "object",
+                      "additionalProperties": {
+                        "type": "string"
+                      },
+                      "description": "Every scope and what it opens."
+                    }
+                  },
+                  "required": [
+                    "tokens",
+                    "scopes"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        }
+      },
+      "post": {
+        "operationId": "createToken",
+        "summary": "Make a read-only token. Its text is shown only in this answer.",
+        "x-scope": "owner",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "name": {
+                    "type": "string"
+                  },
+                  "scopes": {
+                    "type": "array",
+                    "items": {
+                      "$ref": "#/components/schemas/Scope"
+                    },
+                    "minItems": 1
+                  }
+                },
+                "required": [
+                  "name",
+                  "scopes"
+                ],
+                "additionalProperties": false
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "id": {
+                      "type": "string"
+                    },
+                    "name": {
+                      "type": "string"
+                    },
+                    "scopes": {
+                      "type": "array",
+                      "items": {
+                        "$ref": "#/components/schemas/Scope"
+                      }
+                    },
+                    "created": {
+                      "type": "string",
+                      "description": "ISO 8601 time."
+                    },
+                    "last_used": {
+                      "type": [
+                        "string",
+                        "null"
+                      ],
+                      "description": "The day it was last used."
+                    },
+                    "token": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "id",
+                    "name",
+                    "scopes",
+                    "created",
+                    "last_used",
+                    "token"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        }
+      }
+    },
+    "/tokens/{id}": {
+      "delete": {
+        "operationId": "revokeToken",
+        "summary": "Revoke a token",
+        "x-scope": "owner",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Message"
+                }
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        }
+      }
+    },
+    "/mcp-servers": {
+      "get": {
+        "operationId": "listMcpServers",
+        "summary": "The MCP servers that the agent may use, without their secret values",
+        "x-scope": "owner",
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "servers": {
+                      "type": "array",
+                      "items": {
+                        "$ref": "#/components/schemas/McpServer"
+                      }
+                    },
+                    "repos": {
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      },
+                      "description": "The repos to choose from."
+                    },
+                    "problem": {
+                      "type": [
+                        "string",
+                        "null"
+                      ],
+                      "description": "Why the stored secrets can't be read, if they can't. Runs have no MCP servers until then."
+                    }
+                  },
+                  "required": [
+                    "servers",
+                    "repos",
+                    "problem"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        }
+      },
+      "post": {
+        "operationId": "addMcpServer",
+        "summary": "Add an MCP server",
+        "x-scope": "owner",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/NewMcpServer"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/McpServer"
+                }
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        }
+      }
+    },
+    "/mcp-servers/{name}": {
+      "patch": {
+        "operationId": "editMcpServer",
+        "summary": "Change an MCP server. What isn't sent stays as it is.",
+        "x-scope": "owner",
+        "parameters": [
+          {
+            "name": "name",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/McpServerChange"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/McpServer"
+                }
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        }
+      },
+      "delete": {
+        "operationId": "removeMcpServer",
+        "summary": "Remove an MCP server and its secret values",
+        "x-scope": "owner",
+        "parameters": [
+          {
+            "name": "name",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Message"
+                }
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        }
+      }
+    },
+    "/mcp-servers/clear-secrets": {
+      "post": {
+        "operationId": "clearMcpSecrets",
+        "summary": "Start over with stored secrets that can't be decrypted. Refused while they can be read.",
+        "x-scope": "owner",
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Message"
+                }
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        }
+      }
+    },
+    "/mcp-servers/{name}/sign-in": {
+      "post": {
+        "operationId": "startMcpSignIn",
+        "summary": "Begin a sign-in at the service of a remote server",
+        "x-scope": "owner",
+        "parameters": [
+          {
+            "name": "name",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "scopes": {
+                    "type": "array",
+                    "items": {
+                      "type": "string"
+                    },
+                    "description": "The permissions to ask for. Left out: what the service proposes."
+                  },
+                  "client_id": {
+                    "type": "string",
+                    "description": "Only for a service that doesn't register apps by itself."
+                  },
+                  "client_secret": {
+                    "type": "string"
+                  }
+                },
+                "additionalProperties": false
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/McpSignIn"
+                }
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        }
+      },
+      "delete": {
+        "operationId": "endMcpSignIn",
+        "summary": "Sign out: forget the login, and revoke it if the service can do that",
+        "x-scope": "owner",
+        "parameters": [
+          {
+            "name": "name",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/McpServer"
+                }
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        }
+      }
+    },
+    "/mcp-servers/{name}/sign-in/finish": {
+      "post": {
+        "operationId": "finishMcpSignIn",
+        "summary": "Finish a sign-in",
+        "x-scope": "owner",
+        "parameters": [
+          {
+            "name": "name",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "address": {
+                    "type": "string",
+                    "description": "The address of the page that didn't load after signing in."
+                  }
+                },
+                "required": [
+                  "address"
+                ],
+                "additionalProperties": false
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/McpServer"
+                }
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        }
+      }
+    }
+  },
+  "components": {
+    "securitySchemes": {
+      "bearer": {
+        "type": "http",
+        "scheme": "bearer"
+      }
+    },
+    "responses": {
+      "Error": {
+        "description": "It can't be done. Status 400, 401, 403, 404, 405, 409, 413, 421, 429 or 500.",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/Error"
+            }
+          }
+        }
+      }
+    },
+    "schemas": {
+      "Error": {
+        "type": "object",
+        "properties": {
+          "error": {
+            "type": "object",
+            "properties": {
+              "code": {
+                "type": "string",
+                "enum": [
+                  "bad_request",
+                  "unauthorized",
+                  "forbidden",
+                  "not_found",
+                  "method_not_allowed",
+                  "conflict",
+                  "too_large",
+                  "wrong_host",
+                  "rate_limited",
+                  "failed"
+                ]
+              },
+              "message": {
+                "type": "string",
+                "description": "A sentence for the user."
+              }
+            },
+            "required": [
+              "code",
+              "message"
+            ],
+            "additionalProperties": false
+          }
+        },
+        "required": [
+          "error"
+        ],
+        "additionalProperties": false
+      },
+      "Message": {
+        "type": "object",
+        "properties": {
+          "message": {
+            "type": "string",
+            "description": "What happened, as a sentence for the user."
+          }
+        },
+        "required": [
+          "message"
+        ],
+        "additionalProperties": false
+      },
+      "TaskResult": {
+        "type": "object",
+        "properties": {
+          "number": {
+            "type": "integer"
+          },
+          "message": {
+            "type": "string",
+            "description": "What happened, as a sentence for the user."
+          }
+        },
+        "required": [
+          "number",
+          "message"
+        ],
+        "additionalProperties": false
+      },
+      "TaskStatus": {
+        "type": "string",
+        "enum": [
+          "proposal",
+          "queued",
+          "working",
+          "approve",
+          "blocked",
+          "review",
+          "yours",
+          "idle",
+          "closed"
+        ],
+        "description": "approve: a held commit waits for your approval. yours: only you can do it. idle: not queued."
+      },
+      "Effort": {
+        "type": "string",
+        "enum": [
+          "uplift",
+          "security",
+          "bug",
+          "feature",
+          "maintenance",
+          "research",
+          "new-repo",
+          "release"
+        ],
+        "description": "What sort of work it is. The queue runs uplift (bringing a repo up to standard), security, bug, feature and maintenance in this order."
+      },
+      "KnownEffort": {
+        "type": "string",
+        "enum": [
+          "uplift",
+          "security",
+          "bug",
+          "feature",
+          "maintenance",
+          "research",
+          "new-repo",
+          "release",
+          ""
+        ],
+        "description": "An Effort, or empty when the runner doesn't know."
+      },
+      "Task": {
+        "type": "object",
+        "properties": {
+          "number": {
+            "type": "integer"
+          },
+          "title": {
+            "type": "string"
+          },
+          "url": {
+            "type": "string",
+            "description": "Link to the task in the dashboard."
+          },
+          "repo": {
+            "type": "string",
+            "description": "owner/name, or empty."
+          },
+          "type": {
+            "type": "string",
+            "enum": [
+              "code",
+              "research",
+              "new-repo",
+              "release"
+            ]
+          },
+          "effort": {
+            "$ref": "#/components/schemas/Effort"
+          },
+          "status": {
+            "$ref": "#/components/schemas/TaskStatus"
+          },
+          "run_now": {
+            "type": "boolean"
+          },
+          "model": {
+            "type": "string",
+            "enum": [
+              "",
+              "opus",
+              "sonnet"
+            ],
+            "description": "The model you chose for its runs. Empty: the configured one."
+          },
+          "unread": {
+            "type": "boolean",
+            "description": "There is an answer you haven't opened."
+          },
+          "risk": {
+            "type": "string",
+            "description": "Of a proposal: low, medium, high or empty."
+          },
+          "created": {
+            "type": "string",
+            "description": "ISO 8601 time."
+          },
+          "updated": {
+            "type": "string",
+            "description": "ISO 8601 time."
+          }
+        },
+        "required": [
+          "number",
+          "title",
+          "url",
+          "repo",
+          "type",
+          "effort",
+          "status",
+          "run_now",
+          "model",
+          "unread",
+          "risk",
+          "created",
+          "updated"
+        ],
+        "additionalProperties": false
+      },
+      "QueuedTask": {
+        "type": "object",
+        "properties": {
+          "number": {
+            "type": "integer"
+          },
+          "title": {
+            "type": "string"
+          },
+          "url": {
+            "type": "string",
+            "description": "Link to the task in the dashboard."
+          },
+          "repo": {
+            "type": "string",
+            "description": "owner/name, or empty."
+          },
+          "type": {
+            "type": "string",
+            "enum": [
+              "code",
+              "research",
+              "new-repo",
+              "release"
+            ]
+          },
+          "effort": {
+            "$ref": "#/components/schemas/Effort"
+          },
+          "status": {
+            "$ref": "#/components/schemas/TaskStatus"
+          },
+          "run_now": {
+            "type": "boolean"
+          },
+          "model": {
+            "type": "string",
+            "enum": [
+              "",
+              "opus",
+              "sonnet"
+            ],
+            "description": "The model you chose for its runs. Empty: the configured one."
+          },
+          "unread": {
+            "type": "boolean",
+            "description": "There is an answer you haven't opened."
+          },
+          "risk": {
+            "type": "string",
+            "description": "Of a proposal: low, medium, high or empty."
+          },
+          "created": {
+            "type": "string",
+            "description": "ISO 8601 time."
+          },
+          "updated": {
+            "type": "string",
+            "description": "ISO 8601 time."
+          },
+          "held": {
+            "type": "string",
+            "description": "Why it waits, or empty."
+          }
+        },
+        "required": [
+          "number",
+          "title",
+          "url",
+          "repo",
+          "type",
+          "effort",
+          "status",
+          "run_now",
+          "model",
+          "unread",
+          "risk",
+          "created",
+          "updated",
+          "held"
+        ],
+        "additionalProperties": false
+      },
+      "SeenIssue": {
+        "type": "object",
+        "properties": {
+          "number": {
+            "type": "integer"
+          },
+          "title": {
+            "type": "string"
+          },
+          "url": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "repo": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "effort": {
+            "$ref": "#/components/schemas/Effort"
+          },
+          "kind": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "run_now": {
+            "type": "boolean"
+          },
+          "held": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "number",
+          "title",
+          "url",
+          "repo"
+        ],
+        "additionalProperties": false,
+        "description": "An issue as the runner last saw it. Only while tasks are GitHub issues."
+      },
+      "TaskDetail": {
+        "type": "object",
+        "properties": {
+          "number": {
+            "type": "integer"
+          },
+          "title": {
+            "type": "string"
+          },
+          "url": {
+            "type": "string",
+            "description": "Link to the task in the dashboard."
+          },
+          "repo": {
+            "type": "string",
+            "description": "owner/name, or empty."
+          },
+          "type": {
+            "type": "string",
+            "enum": [
+              "code",
+              "research",
+              "new-repo",
+              "release"
+            ]
+          },
+          "effort": {
+            "$ref": "#/components/schemas/Effort"
+          },
+          "status": {
+            "$ref": "#/components/schemas/TaskStatus"
+          },
+          "run_now": {
+            "type": "boolean"
+          },
+          "model": {
+            "type": "string",
+            "enum": [
+              "",
+              "opus",
+              "sonnet"
+            ],
+            "description": "The model you chose for its runs. Empty: the configured one."
+          },
+          "unread": {
+            "type": "boolean",
+            "description": "There is an answer you haven't opened."
+          },
+          "risk": {
+            "type": "string",
+            "description": "Of a proposal: low, medium, high or empty."
+          },
+          "created": {
+            "type": "string",
+            "description": "ISO 8601 time."
+          },
+          "updated": {
+            "type": "string",
+            "description": "ISO 8601 time."
+          },
+          "body": {
+            "type": "string"
+          },
+          "author": {
+            "type": "string"
+          },
+          "version": {
+            "type": "integer",
+            "description": "Send it back when you edit the text."
+          },
+          "github_url": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "prs": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Links to its PRs on GitHub."
+          },
+          "held": {
+            "anyOf": [
+              {
+                "type": "object",
+                "properties": {
+                  "sha": {
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  },
+                  "repo": {
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  },
+                  "branch": {
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  },
+                  "files": {
+                    "type": [
+                      "array",
+                      "null"
+                    ],
+                    "items": {
+                      "type": "string"
+                    }
+                  },
+                  "tests_ok": {
+                    "type": [
+                      "boolean",
+                      "null"
+                    ]
+                  }
+                },
+                "required": [
+                  "sha",
+                  "repo",
+                  "branch",
+                  "files",
+                  "tests_ok"
+                ],
+                "additionalProperties": false
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The commit that waits for your approval."
+          },
+          "actions": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "enum": [
+                "queue",
+                "run_now",
+                "unqueue",
+                "approve_push",
+                "allow_workflows",
+                "block_workflows",
+                "set_model",
+                "comment",
+                "edit",
+                "close",
+                "reopen",
+                "undo_start"
+              ]
+            },
+            "description": "What can be done now. comment and edit have their own routes."
+          },
+          "timeline": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ChatMessage"
+            }
+          },
+          "seen": {
+            "type": "object",
+            "properties": {
+              "comment": {
+                "type": "integer"
+              },
+              "event": {
+                "type": "integer"
+              }
+            },
+            "required": [
+              "comment",
+              "event"
+            ],
+            "additionalProperties": false,
+            "description": "Send it back with the action seen, to mark the task as read."
+          },
+          "runs": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/TaskRun"
+            }
+          },
+          "masked": {
+            "type": "boolean",
+            "description": "Something that looks like a token is hidden, so the text can't be edited here."
+          },
+          "chat": {
+            "type": "object",
+            "description": "The agent's answer to your newest messages.",
+            "properties": {
+              "enabled": {
+                "type": "boolean",
+                "description": "Messages are answered right away. Otherwise they wait for the runner."
+              },
+              "state": {
+                "type": "string",
+                "enum": [
+                  "idle",
+                  "waiting",
+                  "running"
+                ],
+                "description": "waiting: a message has no answer yet. running: it is being written."
+              },
+              "log": {
+                "type": "string",
+                "description": "date/run of the answer being written, or empty."
+              },
+              "wait": {
+                "type": "string",
+                "description": "Why the answer doesn't start yet, as a sentence, or empty."
+              },
+              "offer": {
+                "type": "string",
+                "enum": [
+                  "",
+                  "run_now",
+                  "queue",
+                  "close"
+                ],
+                "description": "The next step that the newest answer offers: one of `actions`, or empty."
+              },
+              "start": {
+                "type": "string",
+                "description": "Work you asked for in a message that hasn't started, as a sentence, or empty. undo_start stops it."
+              }
+            },
+            "required": [
+              "enabled",
+              "state",
+              "log",
+              "wait",
+              "offer",
+              "start"
+            ],
+            "additionalProperties": false
+          }
+        },
+        "required": [
+          "number",
+          "title",
+          "url",
+          "repo",
+          "type",
+          "effort",
+          "status",
+          "run_now",
+          "model",
+          "unread",
+          "risk",
+          "created",
+          "updated",
+          "body",
+          "author",
+          "version",
+          "github_url",
+          "prs",
+          "held",
+          "actions",
+          "timeline",
+          "seen",
+          "runs",
+          "masked",
+          "chat"
+        ],
+        "additionalProperties": false
+      },
+      "TaskRun": {
+        "type": "object",
+        "properties": {
+          "at": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "label": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "outcome": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "minutes": {
+            "type": [
+              "number",
+              "null"
+            ]
+          },
+          "has_log": {
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
+          "log": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "link": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "needs_you": {
+            "type": [
+              "boolean",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "at",
+          "label",
+          "outcome",
+          "minutes",
+          "has_log",
+          "log",
+          "link",
+          "needs_you"
+        ],
+        "additionalProperties": false
+      },
+      "ChatMessage": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "at": {
+            "type": "string",
+            "description": "ISO 8601 time."
+          },
+          "who": {
+            "type": "string",
+            "description": "You, Bot, or a GitHub login."
+          },
+          "kind": {
+            "type": "string",
+            "enum": [
+              "comment",
+              "status",
+              "event"
+            ],
+            "description": "status: the runner's status comment, which it edits. event: a short line, such as \"queued it\"."
+          },
+          "text": {
+            "type": "string",
+            "description": "Markdown."
+          },
+          "log": {
+            "type": "string",
+            "description": "date/run of the run that wrote this reply, for /runs/{date}/{run}/activity. Empty when there is none."
+          }
+        },
+        "required": [
+          "id",
+          "at",
+          "who",
+          "kind",
+          "text",
+          "log"
+        ],
+        "additionalProperties": false
+      },
+      "Status": {
+        "type": "object",
+        "properties": {
+          "now": {
+            "type": "string",
+            "description": "ISO 8601 time."
+          },
+          "build": {
+            "type": "string",
+            "description": "Changes when the server runs new code."
+          },
+          "at": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "synced_at": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "mode": {
+            "type": "string",
+            "enum": [
+              "working",
+              "checking",
+              "paused",
+              "cooldown",
+              "window",
+              "idle"
+            ]
+          },
+          "task": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/CurrentTask"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "crashed": {
+            "type": "boolean"
+          },
+          "paused": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Why no new task starts. Work on open PRs goes on, unless stopped."
+          },
+          "stopped": {
+            "type": "boolean",
+            "description": "The pause stops everything, so open PRs wait too."
+          },
+          "local_pause": {
+            "type": "boolean",
+            "description": "The pause that resume removes."
+          },
+          "cooldown": {
+            "anyOf": [
+              {
+                "type": "object",
+                "properties": {
+                  "until": {
+                    "type": "string",
+                    "description": "ISO 8601 time."
+                  },
+                  "reason": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "until"
+                ],
+                "additionalProperties": false
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "window": {
+            "type": "object",
+            "properties": {
+              "closed": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "description": "Why the burn window is closed."
+              },
+              "opens": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              }
+            },
+            "required": [
+              "closed",
+              "opens"
+            ],
+            "additionalProperties": false
+          },
+          "burn": {
+            "anyOf": [
+              {
+                "type": "object",
+                "properties": {
+                  "phase": {
+                    "type": "string",
+                    "enum": [
+                      "active",
+                      "finishing"
+                    ],
+                    "description": "active: tasks run, whatever the pause and the window say. finishing: only the task that the usage limit cut off still runs, after the reset."
+                  },
+                  "until": {
+                    "type": [
+                      "string",
+                      "null"
+                    ],
+                    "description": "When the Claude session resets, as an ISO 8601 time; null until the first task has reported it."
+                  }
+                },
+                "required": [
+                  "phase",
+                  "until"
+                ],
+                "additionalProperties": false
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "can_burn": {
+            "type": "boolean",
+            "description": "Whether burn-session would be accepted."
+          },
+          "store": {
+            "type": "string",
+            "enum": [
+              "local",
+              "github"
+            ]
+          },
+          "store_problem": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "queue": {
+            "type": "array",
+            "items": {
+              "anyOf": [
+                {
+                  "$ref": "#/components/schemas/QueuedTask"
+                },
+                {
+                  "$ref": "#/components/schemas/SeenIssue"
+                }
+              ]
+            },
+            "description": "Needs tasks:read."
+          },
+          "queue_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Needs tasks:read."
+          },
+          "tasks": {
+            "anyOf": [
+              {
+                "type": "object",
+                "properties": {
+                  "needs": {
+                    "type": "array",
+                    "items": {
+                      "$ref": "#/components/schemas/Task"
+                    }
+                  },
+                  "unread": {
+                    "type": "array",
+                    "items": {
+                      "$ref": "#/components/schemas/Task"
+                    }
+                  },
+                  "proposals": {
+                    "type": "integer"
+                  }
+                },
+                "required": [
+                  "needs",
+                  "unread",
+                  "proposals"
+                ],
+                "additionalProperties": false
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Null while tasks are GitHub issues. Needs tasks:read."
+          },
+          "blocked": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/SeenIssue"
+            },
+            "description": "Needs tasks:read."
+          },
+          "prs": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/StatusPr"
+            },
+            "description": "Needs prs:read."
+          },
+          "recent": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/FinishedRun"
+            }
+          },
+          "limits": {
+            "type": [
+              "object",
+              "null"
+            ],
+            "additionalProperties": true,
+            "description": "The Claude usage limits, as a run, chat reply or usage check on this server last reported them. `at` in each of `unifiedWindows` is when."
+          },
+          "usage_check": {
+            "type": [
+              "object",
+              "null"
+            ],
+            "properties": {
+              "asked_at": {
+                "type": "string"
+              },
+              "error": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              }
+            },
+            "required": [
+              "asked_at",
+              "error"
+            ],
+            "additionalProperties": false,
+            "description": "The last refresh-usage: it is under way while `error` is null, and null once there is a newer reading."
+          },
+          "version": {
+            "type": "object",
+            "properties": {
+              "sha": {
+                "type": "string"
+              },
+              "at": {
+                "type": "string"
+              },
+              "subject": {
+                "type": "string"
+              },
+              "channel": {
+                "type": "string"
+              },
+              "waiting": {
+                "anyOf": [
+                  {
+                    "type": "object",
+                    "properties": {
+                      "sha": {
+                        "type": "string"
+                      },
+                      "at": {
+                        "type": "string"
+                      },
+                      "subject": {
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "sha",
+                      "at",
+                      "subject"
+                    ],
+                    "additionalProperties": false
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "last_pull": {
+                "type": "string"
+              },
+              "stop_requested": {
+                "type": "boolean"
+              }
+            },
+            "required": [
+              "sha",
+              "at",
+              "subject",
+              "waiting",
+              "last_pull",
+              "stop_requested"
+            ],
+            "additionalProperties": false
+          }
+        },
+        "required": [
+          "now",
+          "build",
+          "at",
+          "synced_at",
+          "mode",
+          "task",
+          "crashed",
+          "paused",
+          "stopped",
+          "local_pause",
+          "cooldown",
+          "window",
+          "burn",
+          "can_burn",
+          "store",
+          "store_problem",
+          "recent",
+          "limits",
+          "usage_check",
+          "version"
+        ],
+        "additionalProperties": false
+      },
+      "CurrentTask": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "task_kind": {
+            "type": "string"
+          },
+          "effort": {
+            "$ref": "#/components/schemas/KnownEffort"
+          },
+          "label": {
+            "type": "string"
+          },
+          "repo": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "url": {
+            "type": "string"
+          },
+          "started": {
+            "type": "string",
+            "description": "ISO 8601 time."
+          },
+          "log": {
+            "type": "string",
+            "description": "date/run: use it in /runs/{date}/{run}/activity."
+          }
+        },
+        "required": [
+          "id",
+          "task_kind",
+          "effort",
+          "label",
+          "repo",
+          "url",
+          "started",
+          "log"
+        ],
+        "additionalProperties": false
+      },
+      "FinishedRun": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "task_kind": {
+            "type": "string"
+          },
+          "effort": {
+            "$ref": "#/components/schemas/KnownEffort"
+          },
+          "label": {
+            "type": "string"
+          },
+          "repo": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "url": {
+            "type": "string"
+          },
+          "log": {
+            "type": "string",
+            "description": "date/run: use it in /runs/{date}/{run}/activity."
+          },
+          "at": {
+            "type": "string",
+            "description": "ISO 8601 time."
+          },
+          "kind": {
+            "type": "string",
+            "enum": [
+              "task_finished"
+            ]
+          },
+          "outcome": {
+            "type": "string"
+          },
+          "minutes": {
+            "type": "number"
+          },
+          "link": {
+            "type": "string"
+          },
+          "has_log": {
+            "type": "boolean"
+          },
+          "needs_you": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "id",
+          "task_kind",
+          "effort",
+          "label",
+          "repo",
+          "url",
+          "log",
+          "at",
+          "kind",
+          "outcome",
+          "minutes",
+          "link",
+          "has_log",
+          "needs_you"
+        ],
+        "additionalProperties": false
+      },
+      "StatusPr": {
+        "type": "object",
+        "properties": {
+          "key": {
+            "type": "string"
+          },
+          "group": {
+            "$ref": "#/components/schemas/PrGroup"
+          },
+          "url": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "title": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "effort": {
+            "$ref": "#/components/schemas/KnownEffort"
+          },
+          "risk": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "risk_reasons": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "type": "string"
+            }
+          },
+          "merge_at": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "summary": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "draft": {
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
+          "preview": {
+            "type": "string",
+            "description": "Link to its running preview, or empty."
+          },
+          "seen": {
+            "$ref": "#/components/schemas/PrSeen"
+          }
+        },
+        "required": [
+          "key",
+          "group",
+          "url",
+          "title",
+          "effort",
+          "risk",
+          "risk_reasons",
+          "merge_at",
+          "summary",
+          "draft",
+          "preview",
+          "seen"
+        ],
+        "additionalProperties": false
+      },
+      "PrGroup": {
+        "type": "string",
+        "enum": [
+          "need",
+          "ready",
+          "testing"
+        ]
+      },
+      "PrSeen": {
+        "type": "string",
+        "enum": [
+          "new",
+          "updated",
+          "seen"
+        ],
+        "description": "Whether you opened its page: never (new), or before its newest commit (updated). Always seen when the tasks are GitHub issues."
+      },
+      "Pr": {
+        "type": "object",
+        "properties": {
+          "key": {
+            "type": "string",
+            "description": "owner/name#number"
+          },
+          "repo": {
+            "type": "string"
+          },
+          "number": {
+            "type": "integer"
+          },
+          "url": {
+            "type": "string"
+          },
+          "title": {
+            "type": "string"
+          },
+          "effort": {
+            "$ref": "#/components/schemas/KnownEffort"
+          },
+          "group": {
+            "$ref": "#/components/schemas/PrGroup"
+          },
+          "risk": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "summary": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "draft": {
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
+          "hold": {
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
+          "merge_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "When it merges itself, in words. Empty: it doesn't."
+          },
+          "busy": {
+            "type": "string",
+            "description": "The request that is being done, or empty."
+          },
+          "seen": {
+            "$ref": "#/components/schemas/PrSeen"
+          }
+        },
+        "required": [
+          "key",
+          "repo",
+          "number",
+          "url",
+          "title",
+          "effort",
+          "group",
+          "risk",
+          "summary",
+          "draft",
+          "hold",
+          "merge_at",
+          "busy",
+          "seen"
+        ],
+        "additionalProperties": false
+      },
+      "PrDetail": {
+        "type": "object",
+        "properties": {
+          "key": {
+            "type": "string",
+            "description": "owner/name#number"
+          },
+          "repo": {
+            "type": "string"
+          },
+          "number": {
+            "type": "integer"
+          },
+          "url": {
+            "type": "string"
+          },
+          "title": {
+            "type": "string"
+          },
+          "effort": {
+            "$ref": "#/components/schemas/KnownEffort"
+          },
+          "group": {
+            "$ref": "#/components/schemas/PrGroup"
+          },
+          "risk": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "summary": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "draft": {
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
+          "hold": {
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
+          "merge_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "When it merges itself, in words. Empty: it doesn't."
+          },
+          "merge_note": {
+            "type": "string",
+            "description": "Why it doesn't merge itself, or when it does and how to stop that. Markdown. Empty: auto-merge is off for it, or the runner hasn't looked at it since you put it on hold or took it off."
+          },
+          "waiting": {
+            "type": "string",
+            "description": "What the PR still waits for (a fix, a review, the merge) and why it doesn't happen yet, or what you can do when it gets no more automatic fixes. Markdown. Empty: nothing is due."
+          },
+          "busy": {
+            "type": "string",
+            "description": "The request that is being done, or empty."
+          },
+          "merged": {
+            "type": "boolean"
+          },
+          "risk_reasons": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "type": "string"
+            }
+          },
+          "state": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "head": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The commit you look at. Send it as sha when you merge."
+          },
+          "branch": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "base": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "body": {
+            "type": "string"
+          },
+          "created": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "conflict": {
+            "type": "boolean"
+          },
+          "rows": {
+            "type": "array",
+            "items": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              },
+              "minItems": 3,
+              "maxItems": 3
+            },
+            "description": "The checks: icon, name, result."
+          },
+          "review": {
+            "anyOf": [
+              {
+                "type": "object",
+                "properties": {
+                  "verdict": {
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  },
+                  "fresh": {
+                    "type": "boolean",
+                    "description": "It is about the newest commit."
+                  },
+                  "brief": {
+                    "type": "object",
+                    "properties": {
+                      "what": {
+                        "type": "array",
+                        "items": {
+                          "type": "string"
+                        }
+                      },
+                      "look_at": {
+                        "type": "array",
+                        "items": {
+                          "type": "object",
+                          "properties": {
+                            "path": {
+                              "type": "string"
+                            },
+                            "line": {
+                              "type": [
+                                "integer",
+                                "null"
+                              ]
+                            },
+                            "why": {
+                              "type": "string"
+                            }
+                          },
+                          "required": [
+                            "path",
+                            "line",
+                            "why"
+                          ],
+                          "additionalProperties": false
+                        }
+                      },
+                      "not_checked": {
+                        "type": "array",
+                        "items": {
+                          "type": "string"
+                        }
+                      },
+                      "sha": {
+                        "type": "string"
+                      }
+                    },
+                    "required": [],
+                    "additionalProperties": false
+                  },
+                  "findings": {
+                    "type": "array",
+                    "items": {
+                      "$ref": "#/components/schemas/Finding"
+                    }
+                  }
+                },
+                "required": [
+                  "verdict",
+                  "fresh",
+                  "brief",
+                  "findings"
+                ],
+                "additionalProperties": false
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "files": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "path": {
+                  "type": "string"
+                },
+                "additions": {
+                  "type": [
+                    "integer",
+                    "null"
+                  ]
+                },
+                "deletions": {
+                  "type": [
+                    "integer",
+                    "null"
+                  ]
+                }
+              },
+              "required": [
+                "path",
+                "additions",
+                "deletions"
+              ],
+              "additionalProperties": false
+            }
+          },
+          "changed_files": {
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "additions": {
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "deletions": {
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "own_files": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Files that decide what the runner does. With one, the PR can only be merged on GitHub."
+          },
+          "comments": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "at": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "who": {
+                  "type": "string"
+                },
+                "text": {
+                  "type": "string"
+                },
+                "status": {
+                  "type": "string",
+                  "enum": [
+                    "pending",
+                    "running",
+                    "done",
+                    "failed",
+                    "unsure"
+                  ]
+                },
+                "message": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "at",
+                "who",
+                "text"
+              ],
+              "additionalProperties": false
+            }
+          },
+          "request": {
+            "anyOf": [
+              {
+                "type": "object",
+                "properties": {
+                  "kind": {
+                    "type": "string",
+                    "enum": [
+                      "merge",
+                      "hold",
+                      "unhold"
+                    ]
+                  },
+                  "status": {
+                    "type": "string",
+                    "enum": [
+                      "pending",
+                      "running",
+                      "done",
+                      "failed",
+                      "unsure"
+                    ]
+                  },
+                  "message": {
+                    "type": "string"
+                  },
+                  "sha": {
+                    "type": "string"
+                  },
+                  "created_at": {
+                    "type": "string",
+                    "description": "ISO 8601 time."
+                  }
+                },
+                "required": [
+                  "kind",
+                  "status",
+                  "message",
+                  "sha",
+                  "created_at"
+                ],
+                "additionalProperties": false
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The last button that was pressed."
+          },
+          "actions": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "enum": [
+                "comment",
+                "hold",
+                "unhold",
+                "merge"
+              ]
+            }
+          },
+          "preview": {
+            "type": "string"
+          },
+          "seen": {
+            "$ref": "#/components/schemas/PrSeen"
+          }
+        },
+        "required": [
+          "key",
+          "repo",
+          "number",
+          "url",
+          "title",
+          "effort",
+          "group",
+          "risk",
+          "summary",
+          "draft",
+          "hold",
+          "merge_at",
+          "merge_note",
+          "waiting",
+          "busy",
+          "merged",
+          "risk_reasons",
+          "state",
+          "head",
+          "comments",
+          "request",
+          "actions",
+          "preview",
+          "seen"
+        ],
+        "additionalProperties": false
+      },
+      "Finding": {
+        "type": "object",
+        "properties": {
+          "severity": {
+            "type": "string"
+          },
+          "title": {
+            "type": "string"
+          },
+          "body": {
+            "type": "string"
+          },
+          "path": {
+            "type": "string"
+          },
+          "line": {
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "security": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "severity",
+          "title"
+        ],
+        "additionalProperties": true
+      },
+      "Activity": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "description": "Names the log's content. Send it back with the offset."
+          },
+          "offset": {
+            "type": "integer",
+            "description": "Send it back to get only what is new."
+          },
+          "fresh": {
+            "type": "boolean",
+            "description": "Start over: these items replace the ones you have."
+          },
+          "cut": {
+            "type": "boolean",
+            "description": "Older items are left out."
+          },
+          "items": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "at": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "kind": {
+                  "type": "string",
+                  "enum": [
+                    "start",
+                    "text",
+                    "tool",
+                    "result",
+                    "error"
+                  ]
+                },
+                "text": {
+                  "type": "string"
+                },
+                "tool": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "at",
+                "kind",
+                "text"
+              ],
+              "additionalProperties": false
+            }
+          }
+        },
+        "required": [
+          "id",
+          "offset",
+          "fresh",
+          "cut",
+          "items"
+        ],
+        "additionalProperties": false
+      },
+      "Form": {
+        "type": "object",
+        "properties": {
+          "label": {
+            "type": "string"
+          },
+          "help": {
+            "type": "string"
+          },
+          "fields": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "id": {
+                  "type": "string"
+                },
+                "label": {
+                  "type": "string"
+                },
+                "required": {
+                  "type": "boolean"
+                },
+                "kind": {
+                  "type": "string",
+                  "enum": [
+                    "repo",
+                    "text",
+                    "line",
+                    "choice"
+                  ]
+                },
+                "help": {
+                  "type": "string"
+                },
+                "example": {
+                  "type": "string",
+                  "description": "Sample text for the empty field."
+                },
+                "options": {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  }
+                }
+              },
+              "required": [
+                "id",
+                "label",
+                "required",
+                "kind",
+                "help"
+              ],
+              "additionalProperties": false
+            }
+          }
+        },
+        "required": [
+          "label",
+          "help",
+          "fields"
+        ],
+        "additionalProperties": false
+      },
+      "Scope": {
+        "type": "string",
+        "enum": [
+          "status:read",
+          "tasks:read",
+          "prs:read",
+          "logs:read"
+        ]
+      },
+      "Token": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "scopes": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Scope"
+            }
+          },
+          "created": {
+            "type": "string",
+            "description": "ISO 8601 time."
+          },
+          "last_used": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The day it was last used."
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "scopes",
+          "created",
+          "last_used"
+        ],
+        "additionalProperties": false
+      },
+      "McpServer": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string"
+          },
+          "type": {
+            "type": "string",
+            "enum": [
+              "http",
+              "local"
+            ]
+          },
+          "url": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "For http."
+          },
+          "command": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "For local: the command with its arguments, quoted as in a shell. No shell runs it."
+          },
+          "repos": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "The repos it is for. Empty: every task, also one without a repo."
+          },
+          "tasks": {
+            "type": "boolean",
+            "description": "The agent has it while it works on a task."
+          },
+          "chat": {
+            "type": "boolean",
+            "description": "The agent has it while it answers a message on a task's page."
+          },
+          "tools": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "The only tools it may use. Empty: all."
+          },
+          "enabled": {
+            "type": "boolean"
+          },
+          "values": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "The names of its headers or environment variables. Their values are never returned."
+          },
+          "sign_in": {
+            "type": [
+              "object",
+              "null"
+            ],
+            "description": "Its sign-in in the browser. null: it can't have one, because it is local or has an Authorization header.",
+            "properties": {
+              "state": {
+                "type": "string",
+                "enum": [
+                  "possible",
+                  "needed",
+                  "signed_in",
+                  "again"
+                ],
+                "description": "needed: it refused the last run. again: the service ended the login."
+              },
+              "service": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "description": "Where the login is from."
+              },
+              "scopes": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                },
+                "description": "The permissions that were given."
+              }
+            },
+            "required": [
+              "state",
+              "service",
+              "scopes"
+            ],
+            "additionalProperties": false
+          },
+          "last": {
+            "type": [
+              "object",
+              "null"
+            ],
+            "description": "How it started in the last run that had it with these settings.",
+            "properties": {
+              "status": {
+                "type": "string",
+                "description": "connected, failed, or another word of Claude Code's."
+              },
+              "at": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "status",
+              "at"
+            ],
+            "additionalProperties": false
+          },
+          "built_in": {
+            "type": "boolean",
+            "description": "It comes with the runner. Its address or command can't be changed, and it can't be removed, only turned off."
+          },
+          "paused_until": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Its usage limit is reached, so it is left out of runs until this time. A change to the server ends the pause."
+          }
+        },
+        "required": [
+          "name",
+          "type",
+          "url",
+          "command",
+          "repos",
+          "tasks",
+          "chat",
+          "tools",
+          "enabled",
+          "values",
+          "sign_in",
+          "last",
+          "built_in",
+          "paused_until"
+        ],
+        "additionalProperties": false
+      },
+      "NewMcpServer": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string"
+          },
+          "type": {
+            "type": "string",
+            "enum": [
+              "http",
+              "local"
+            ]
+          },
+          "url": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "For http."
+          },
+          "command": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "For local: the command with its arguments, quoted as in a shell. No shell runs it."
+          },
+          "repos": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "The repos it is for. Empty: every task, also one without a repo."
+          },
+          "tasks": {
+            "type": "boolean",
+            "description": "The agent has it while it works on a task."
+          },
+          "chat": {
+            "type": "boolean",
+            "description": "The agent has it while it answers a message on a task's page."
+          },
+          "tools": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "The only tools it may use. Empty: all."
+          },
+          "enabled": {
+            "type": "boolean"
+          },
+          "values": {
+            "type": "object",
+            "additionalProperties": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "description": "Headers (http) or environment variables (local) to set. null removes one, and those not named stay."
+          }
+        },
+        "required": [
+          "name",
+          "type"
+        ],
+        "additionalProperties": false
+      },
+      "McpServerChange": {
+        "type": "object",
+        "properties": {
+          "type": {
+            "type": "string",
+            "enum": [
+              "http",
+              "local"
+            ]
+          },
+          "url": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "For http."
+          },
+          "command": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "For local: the command with its arguments, quoted as in a shell. No shell runs it."
+          },
+          "repos": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "The repos it is for. Empty: every task, also one without a repo."
+          },
+          "tasks": {
+            "type": "boolean",
+            "description": "The agent has it while it works on a task."
+          },
+          "chat": {
+            "type": "boolean",
+            "description": "The agent has it while it answers a message on a task's page."
+          },
+          "tools": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "The only tools it may use. Empty: all."
+          },
+          "enabled": {
+            "type": "boolean"
+          },
+          "values": {
+            "type": "object",
+            "additionalProperties": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "description": "Headers (http) or environment variables (local) to set. null removes one, and those not named stay."
+          }
+        },
+        "additionalProperties": false
+      },
+      "McpSignIn": {
+        "type": "object",
+        "properties": {
+          "link": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Where to sign in. It works for 10 minutes and replaces an earlier link."
+          },
+          "service": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The host of the link."
+          },
+          "scopes": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "The permissions that the link asks for. Empty: the service decides."
+          },
+          "offered": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "The permissions to choose from."
+          },
+          "needs_client": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Set if there is no link, because the service wants a client ID: what to do."
+          }
+        },
+        "required": [
+          "link",
+          "service",
+          "scopes",
+          "offered",
+          "needs_client"
+        ],
+        "additionalProperties": false
+      },
+      "MetricsTotals": {
+        "type": "object",
+        "properties": {
+          "tasks": {
+            "type": "integer",
+            "description": "Finished tasks. One that a usage limit stopped counts when it is finished."
+          },
+          "prs": {
+            "type": "integer"
+          },
+          "runs": {
+            "type": "integer",
+            "description": "Starts of Claude, chat included."
+          },
+          "minutes": {
+            "type": "number"
+          },
+          "cost": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "description": "Estimate in USD at API list prices, not what you pay. null: no run reported one."
+          }
+        },
+        "required": [
+          "tasks",
+          "prs",
+          "runs",
+          "minutes",
+          "cost"
+        ],
+        "additionalProperties": false
+      },
+      "MetricsWeek": {
+        "type": "object",
+        "description": "From one weekly reset to the next",
+        "properties": {
+          "start": {
+            "type": "string"
+          },
+          "reset": {
+            "type": "string"
+          },
+          "tasks": {
+            "type": "integer",
+            "description": "Finished tasks. One that a usage limit stopped counts when it is finished."
+          },
+          "runs": {
+            "type": "integer",
+            "description": "Starts of Claude, chat included."
+          },
+          "minutes": {
+            "type": "number"
+          },
+          "cost": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "description": "Estimate in USD at API list prices, not what you pay. null: no run reported one."
+          },
+          "used": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "description": "The most of the limit that was seen used, 0 to 1. null: not reported."
+          },
+          "points": {
+            "type": "array",
+            "description": "Each rise of the limit that a run reported. Only for the newest weeks.",
+            "items": {
+              "type": "object",
+              "properties": {
+                "at": {
+                  "type": "string"
+                },
+                "used": {
+                  "type": "number"
+                }
+              },
+              "required": [
+                "at",
+                "used"
+              ],
+              "additionalProperties": false
+            }
+          }
+        },
+        "required": [
+          "start",
+          "reset",
+          "tasks",
+          "runs",
+          "minutes",
+          "cost",
+          "used",
+          "points"
+        ],
+        "additionalProperties": false
+      },
+      "MetricsSession": {
+        "type": "object",
+        "description": "One 5-hour session",
+        "properties": {
+          "start": {
+            "type": "string"
+          },
+          "reset": {
+            "type": "string"
+          },
+          "tasks": {
+            "type": "integer",
+            "description": "Finished tasks. One that a usage limit stopped counts when it is finished."
+          },
+          "runs": {
+            "type": "integer",
+            "description": "Starts of Claude, chat included."
+          },
+          "minutes": {
+            "type": "number"
+          },
+          "cost": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "description": "Estimate in USD at API list prices, not what you pay. null: no run reported one."
+          },
+          "used": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "description": "The most of the limit that was seen used, 0 to 1. null: not reported."
+          },
+          "burn": {
+            "type": "boolean",
+            "description": "A session burn ran in it."
+          }
+        },
+        "required": [
+          "start",
+          "reset",
+          "tasks",
+          "runs",
+          "minutes",
+          "cost",
+          "used",
+          "burn"
+        ],
+        "additionalProperties": false
+      },
+      "MetricsModel": {
+        "type": "object",
+        "description": "One model on one day",
+        "properties": {
+          "day": {
+            "type": "string"
+          },
+          "model": {
+            "type": "string",
+            "description": "Empty: not known."
+          },
+          "runs": {
+            "type": "integer",
+            "description": "Runs in which this model cost the most."
+          },
+          "output": {
+            "type": "integer",
+            "description": "Output tokens"
+          },
+          "cost": {
+            "type": "number"
+          }
+        },
+        "required": [
+          "day",
+          "model",
+          "runs",
+          "output",
+          "cost"
+        ],
+        "additionalProperties": false
+      },
+      "MetricsKind": {
+        "type": "object",
+        "description": "How the tasks of one kind ended",
+        "properties": {
+          "kind": {
+            "type": "string",
+            "description": "An Effort for code, else the kind of task. Empty: not known."
+          },
+          "pr": {
+            "type": "integer"
+          },
+          "done": {
+            "type": "integer",
+            "description": "Finished without a PR to open"
+          },
+          "blocked": {
+            "type": "integer"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Stopped by a usage limit; it goes on later"
+          },
+          "failed": {
+            "type": "integer"
+          }
+        },
+        "required": [
+          "kind",
+          "pr",
+          "done",
+          "blocked",
+          "limit",
+          "failed"
+        ],
+        "additionalProperties": false
+      },
+      "MetricsRepo": {
+        "type": "object",
+        "properties": {
+          "repo": {
+            "type": "string",
+            "description": "Empty: none."
+          },
+          "tasks": {
+            "type": "integer",
+            "description": "Finished tasks. One that a usage limit stopped counts when it is finished."
+          },
+          "stopped": {
+            "type": "integer",
+            "description": "Of these, the ones that stopped before they were done: they failed or wait for the owner"
+          },
+          "runs": {
+            "type": "integer",
+            "description": "Starts of Claude, chat included."
+          },
+          "minutes": {
+            "type": "number"
+          },
+          "cost": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "description": "Estimate in USD at API list prices, not what you pay. null: no run reported one."
+          }
+        },
+        "required": [
+          "repo",
+          "tasks",
+          "stopped",
+          "runs",
+          "minutes",
+          "cost"
+        ],
+        "additionalProperties": false
+      },
+      "MetricsBurn": {
+        "type": "object",
+        "properties": {
+          "start": {
+            "type": "string"
+          },
+          "end": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "null: it is still going."
+          },
+          "tasks": {
+            "type": "integer"
+          },
+          "used_from": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "description": "The 5-hour limit when it began, 0 to 1"
+          },
+          "used_to": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "description": "The same at its end"
+          }
+        },
+        "required": [
+          "start",
+          "end",
+          "tasks",
+          "used_from",
+          "used_to"
+        ],
+        "additionalProperties": false
+      },
+      "MetricsRunTime": {
+        "type": "object",
+        "description": "How long the runs of one kind took, in minutes. A run is one start of Claude.",
+        "properties": {
+          "kind": {
+            "type": "string",
+            "description": "As in MetricsKind"
+          },
+          "runs": {
+            "type": "integer"
+          },
+          "median": {
+            "type": "number",
+            "description": "Half of the runs took no longer"
+          },
+          "most": {
+            "type": "number",
+            "description": "9 of 10 runs took no longer"
+          },
+          "longest": {
+            "type": "number"
+          },
+          "total": {
+            "type": "number"
+          },
+          "turns": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "description": "Median turns of Claude, without resumed runs. null: not recorded."
+          }
+        },
+        "required": [
+          "kind",
+          "runs",
+          "median",
+          "most",
+          "longest",
+          "total",
+          "turns"
+        ],
+        "additionalProperties": false
+      },
+      "MetricsPrSource": {
+        "type": "object",
+        "description": "What became of the bot's PRs of one source",
+        "properties": {
+          "source": {
+            "type": "string",
+            "enum": [
+              "task",
+              "proposal",
+              "maintenance",
+              "memory",
+              "other"
+            ],
+            "description": "What the PR was for. task: one that the bot didn't propose."
+          },
+          "merged": {
+            "type": "integer"
+          },
+          "closed": {
+            "type": "integer",
+            "description": "Closed without merging"
+          },
+          "open": {
+            "type": "integer"
+          }
+        },
+        "required": [
+          "source",
+          "merged",
+          "closed",
+          "open"
+        ],
+        "additionalProperties": false
+      },
+      "MetricsPrs": {
+        "type": "object",
+        "description": "The bot's PRs that were opened in the period, each counted once",
+        "properties": {
+          "sources": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/MetricsPrSource"
+            }
+          },
+          "to_merge": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "description": "Median minutes from opened to merged"
+          }
+        },
+        "required": [
+          "sources",
+          "to_merge"
+        ],
+        "additionalProperties": false
+      },
+      "MetricsProposals": {
+        "type": "object",
+        "description": "How far the bot's proposals that were filed in the period got. Each is in one of the first six numbers, or in needs_user.",
+        "properties": {
+          "waiting": {
+            "type": "integer",
+            "description": "Open, and no run yet"
+          },
+          "dropped": {
+            "type": "integer",
+            "description": "Closed without a run"
+          },
+          "no_pr": {
+            "type": "integer",
+            "description": "Run, but no PR"
+          },
+          "open": {
+            "type": "integer",
+            "description": "Has an open PR"
+          },
+          "closed": {
+            "type": "integer",
+            "description": "Its PR was closed without merging"
+          },
+          "merged": {
+            "type": "integer",
+            "description": "Its PR was merged"
+          },
+          "needs_user": {
+            "type": "integer",
+            "description": "Only the owner can do it, so it isn't in the other numbers"
+          },
+          "to_run": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "description": "Median minutes from filed to the first run"
+          },
+          "to_pr": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "description": "Median minutes from that run's start to the PR"
+          },
+          "to_merge": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "description": "Median minutes from the PR to its merge"
+          }
+        },
+        "required": [
+          "waiting",
+          "dropped",
+          "no_pr",
+          "open",
+          "closed",
+          "merged",
+          "needs_user",
+          "to_run",
+          "to_pr",
+          "to_merge"
+        ],
+        "additionalProperties": false
+      },
+      "MetricsStopped": {
+        "type": "object",
+        "description": "How many tasks stopped",
+        "properties": {
+          "tasks": {
+            "type": "integer",
+            "description": "Finished tasks. One that a usage limit stopped counts when it is finished."
+          },
+          "stopped": {
+            "type": "integer",
+            "description": "Of these, the ones that stopped before they were done: they failed or wait for the owner"
+          }
+        },
+        "required": [
+          "tasks",
+          "stopped"
+        ],
+        "additionalProperties": false
+      },
+      "MetricsCause": {
+        "type": "object",
+        "description": "One reason why tasks stopped before they were done",
+        "properties": {
+          "cause": {
+            "type": "string",
+            "enum": [
+              "question",
+              "failed",
+              "turns",
+              "timeout",
+              "tests",
+              "workflows",
+              "environment",
+              "dependency",
+              "history",
+              "check",
+              "approval",
+              "fixes",
+              "setup",
+              "clone",
+              "release",
+              "review",
+              "crash",
+              "unknown"
+            ],
+            "description": "question: the agent asked one. failed: it gave up, or ended without a result. turns, timeout: the limits of one run. tests to history: a check of the runner refused the changes; check: one of these, not recorded which. approval: a workflow change waits for it. fixes: the automatic fixes of a PR were used up. crash: an error in the runner."
+          },
+          "tasks": {
+            "type": "integer"
+          },
+          "before": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "description": "In the period before. null: not recorded."
+          },
+          "minutes": {
+            "type": "number"
+          },
+          "cost": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "description": "Estimate in USD at API list prices, not what you pay. null: no run reported one."
+          },
+          "last": {
+            "$ref": "#/components/schemas/MetricsExample"
+          }
+        },
+        "required": [
+          "cause",
+          "tasks",
+          "before",
+          "minutes",
+          "cost",
+          "last"
+        ],
+        "additionalProperties": false
+      },
+      "MetricsExample": {
+        "type": "object",
+        "description": "The newest task that a cause stopped",
+        "properties": {
+          "at": {
+            "type": "string"
+          },
+          "label": {
+            "type": "string"
+          },
+          "url": {
+            "type": "string",
+            "description": "Empty: none."
+          }
+        },
+        "required": [
+          "at",
+          "label",
+          "url"
+        ],
+        "additionalProperties": false
+      },
+      "MetricsProblems": {
+        "type": "object",
+        "description": "The tasks that stopped before they were done",
+        "properties": {
+          "tasks": {
+            "type": "integer",
+            "description": "Finished tasks. One that a usage limit stopped counts when it is finished."
+          },
+          "stopped": {
+            "type": "integer",
+            "description": "Of these, the ones that stopped before they were done: they failed or wait for the owner"
+          },
+          "before": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/MetricsStopped"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The period before. null: not recorded."
+          },
+          "minutes": {
+            "type": "number",
+            "description": "Agent time of the tasks that stopped"
+          },
+          "cost": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "description": "Estimate in USD at API list prices, not what you pay. null: no run reported one."
+          },
+          "causes": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/MetricsCause"
+            }
+          }
+        },
+        "required": [
+          "tasks",
+          "stopped",
+          "before",
+          "minutes",
+          "cost",
+          "causes"
+        ],
+        "additionalProperties": false
+      },
+      "MetricsResult": {
+        "type": "object",
+        "description": "How the tasks of one day ended, as in MetricsKind",
+        "properties": {
+          "day": {
+            "type": "string"
+          },
+          "pr": {
+            "type": "integer"
+          },
+          "done": {
+            "type": "integer"
+          },
+          "blocked": {
+            "type": "integer"
+          },
+          "limit": {
+            "type": "integer"
+          },
+          "failed": {
+            "type": "integer"
+          }
+        },
+        "required": [
+          "day",
+          "pr",
+          "done",
+          "blocked",
+          "limit",
+          "failed"
+        ],
+        "additionalProperties": false
+      },
+      "MetricsFixReason": {
+        "type": "object",
+        "description": "Why the bot went back to its PRs",
+        "properties": {
+          "reason": {
+            "type": "string",
+            "description": "ci, conflict, review, coverage, feedback or asked"
+          },
+          "times": {
+            "type": "integer",
+            "description": "Follow-ups. One with several reasons counts for each."
+          },
+          "prs": {
+            "type": "integer"
+          }
+        },
+        "required": [
+          "reason",
+          "times",
+          "prs"
+        ],
+        "additionalProperties": false
+      },
+      "MetricsFixes": {
+        "type": "object",
+        "description": "The follow-ups on PRs",
+        "properties": {
+          "reasons": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/MetricsFixReason"
+            }
+          },
+          "merged": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "description": "PRs opened in the period and merged. null: the runner hasn't read them yet."
+          },
+          "at_once": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "description": "Of these, the ones without a follow-up"
+          }
+        },
+        "required": [
+          "reasons",
+          "merged",
+          "at_once"
+        ],
+        "additionalProperties": false
+      },
+      "MetricsReviews": {
+        "type": "object",
+        "description": "Independent reviews by their worst finding",
+        "properties": {
+          "clean": {
+            "type": "integer"
+          },
+          "low": {
+            "type": "integer"
+          },
+          "medium": {
+            "type": "integer"
+          },
+          "high": {
+            "type": "integer"
+          }
+        },
+        "required": [
+          "clean",
+          "low",
+          "medium",
+          "high"
+        ],
+        "additionalProperties": false
+      },
+      "MetricsModelResult": {
+        "type": "object",
+        "description": "How the tasks went whose last run used mainly this model",
+        "properties": {
+          "model": {
+            "type": "string"
+          },
+          "tasks": {
+            "type": "integer",
+            "description": "Finished tasks. One that a usage limit stopped counts when it is finished."
+          },
+          "stopped": {
+            "type": "integer",
+            "description": "Of these, the ones that stopped before they were done: they failed or wait for the owner"
+          },
+          "minutes": {
+            "type": "number"
+          },
+          "cost": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "description": "Estimate in USD at API list prices, not what you pay. null: no run reported one."
+          }
+        },
+        "required": [
+          "model",
+          "tasks",
+          "stopped",
+          "minutes",
+          "cost"
+        ],
+        "additionalProperties": false
+      },
+      "Metrics": {
+        "type": "object",
+        "description": "What the queue used and got done",
+        "properties": {
+          "days": {
+            "type": "integer"
+          },
+          "start": {
+            "type": "string",
+            "description": "Start of the first day"
+          },
+          "since": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The first run that is known"
+          },
+          "timezone": {
+            "type": "string",
+            "description": "Of the days"
+          },
+          "week_hours": {
+            "type": "number",
+            "description": "The burn window: the last hours before the weekly reset"
+          },
+          "totals": {
+            "$ref": "#/components/schemas/MetricsTotals"
+          },
+          "before": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/MetricsTotals"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The same number of days before. null: not all of them are known."
+          },
+          "problems": {
+            "$ref": "#/components/schemas/MetricsProblems"
+          },
+          "results": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/MetricsResult"
+            }
+          },
+          "fixes": {
+            "$ref": "#/components/schemas/MetricsFixes"
+          },
+          "reviews": {
+            "$ref": "#/components/schemas/MetricsReviews"
+          },
+          "by_model": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/MetricsModelResult"
+            }
+          },
+          "weeks": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/MetricsWeek"
+            }
+          },
+          "sessions": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/MetricsSession"
+            },
+            "description": "The newest 60"
+          },
+          "models": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/MetricsModel"
+            }
+          },
+          "kinds": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/MetricsKind"
+            }
+          },
+          "run_times": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/MetricsRunTime"
+            }
+          },
+          "prs": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/MetricsPrs"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "null: the runner hasn't read them yet."
+          },
+          "proposals": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/MetricsProposals"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "null: the runner hasn't read them yet."
+          },
+          "repos": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/MetricsRepo"
+            }
+          },
+          "burns": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/MetricsBurn"
+            }
+          }
+        },
+        "required": [
+          "days",
+          "start",
+          "since",
+          "timezone",
+          "week_hours",
+          "totals",
+          "before",
+          "problems",
+          "results",
+          "fixes",
+          "reviews",
+          "by_model",
+          "weeks",
+          "sessions",
+          "models",
+          "kinds",
+          "run_times",
+          "prs",
+          "proposals",
+          "repos",
+          "burns"
+        ],
+        "additionalProperties": false
+      }
+    }
+  }
+}

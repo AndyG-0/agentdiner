@@ -1,0 +1,11 @@
+[Unit]
+Description=Run the claude-queue previewer every 10 minutes (deferred builds, expiry, missed requests)
+
+[Timer]
+OnCalendar=*:0/10
+RandomizedDelaySec=60
+Persistent=false
+Unit=claude-preview.service
+
+[Install]
+WantedBy=timers.target

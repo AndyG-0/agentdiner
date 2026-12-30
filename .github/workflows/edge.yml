@@ -1,0 +1,50 @@
+# Edge channel: the `release` item in STANDARDS.md, from docs/templates/edge-release.yml.
+#
+# Every push to main runs the unit tests and config validation (the same commands as ci.yml's tests job), then moves
+# the git tag `edge` to the commit. agent-queue ships no image (the server runs it from a git checkout), so the
+# template's `publish` job is left out and the `edge` tag is the channel: a server with `[self] channel = "edge"` in
+# local.toml checks that tag out (runner/bin/run-queue.sh). `stable` is promoted from it by promote.yml.
+# `contents: write` is the only write, only in the job that moves the tag, and only on push to main.
+name: Edge release
+
+on:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: edge-release
+  cancel-in-progress: true   # a newer merge replaces an edge run still in progress
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0  # v7.1.0
+        with:
+          python-version: "3.13"
+      - name: Install PyYAML (issue form checks only; the runner itself has no dependencies)
+        run: python -m pip install --quiet pyyaml==6.0.2
+      - name: Unit tests
+        run: python -m unittest discover -s runner/tests
+      - name: Validate config, repos, container settings, prompts, issue forms, tracked files
+        run: python scripts/validate.py
+
+  tag-edge:
+    needs: test
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: write   # move the `edge` tag
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+      - name: Move the edge tag
+        run: |
+          git tag -f edge "$GITHUB_SHA"
+          git push --force origin refs/tags/edge

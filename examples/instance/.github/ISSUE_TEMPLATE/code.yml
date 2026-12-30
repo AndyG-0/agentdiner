@@ -1,0 +1,29 @@
+name: Code task
+description: A code change for Claude to make on a branch and open as a PR.
+labels: ["code", "ready"]
+body:
+  - type: input
+    id: repo
+    attributes:
+      label: Repository
+      description: owner/name. It must be listed in repos.toml.
+      placeholder: owner/name
+    validations:
+      required: true
+  - type: textarea
+    id: task
+    attributes:
+      label: Task
+      description: What should change, and why.
+    validations:
+      required: true
+  - type: textarea
+    id: acceptance
+    attributes:
+      label: Acceptance criteria
+      description: How you'll judge the PR. Include tests that should exist or pass.
+  - type: textarea
+    id: constraints
+    attributes:
+      label: Constraints / out of scope
+      description: Files not to touch, libraries to avoid, size limits, and so on.

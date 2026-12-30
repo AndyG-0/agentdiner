@@ -1,0 +1,9 @@
+[Unit]
+Description=Run the claude-queue previewer when the runner drops a request in the spool
+
+[Path]
+PathChanged=/srv/cq-spool/requests
+Unit=claude-preview.service
+
+[Install]
+WantedBy=default.target

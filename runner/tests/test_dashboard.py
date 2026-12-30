@@ -1,0 +1,522 @@
+"""Tests for runner/bin/dashboard.py: sign-in and request checks, the snapshot, the buttons, and the activity feed."""
+
+import datetime as dt
+import gzip
+import http.client
+import json
+import os
+import re
+import shutil
+import sys
+import tempfile
+import threading
+import unittest
+from pathlib import Path
+from typing import Any
+from unittest import mock
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "bin"))
+import dashboard as D  # noqa: E402
+
+NOW = dt.datetime(2026, 12, 25, 1, 20, tzinfo=dt.UTC)
+PASSWORD = "correct horse battery"
+GH_TOKEN = "ghp_" + "a" * 36
+
+
+class Home(unittest.TestCase):
+    def setUp(self) -> None:
+        self.home = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, self.home)
+        for d in ("queue", "state", "logs", "secrets", "spool/results"):
+            (self.home / d).mkdir(parents=True)
+        window = '[window]\nreset = "Fri 00:00 UTC"\nhours = 24\n'
+        (self.home / "queue/config.toml").write_text(f'[preview]\nspool = "{self.home}/spool"\n{window}')
+        self.dash = D.Dashboard(self.home)
+
+    def ui(self, **fields: Any) -> None:
+        (self.home / "state" / D.R.UI_FILE).write_text(json.dumps(fields))
+
+    def running(self, **fields: Any) -> None:
+        self.ui(run={"pid": os.getpid()}, **fields)
+        patch = mock.patch.object(D, "pid_is_runner", side_effect=lambda pid: pid == os.getpid())
+        patch.start()
+        self.addCleanup(patch.stop)
+
+    def stream(self, *messages: Any, log: str = "2026-12-25/i1") -> Path:
+        path = self.home / "logs" / log / D.R.STREAM_FILE
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text("".join(json.dumps(m) + "\n" for m in messages))
+        return path
+
+
+def says(text: str) -> dict:
+    return {"type": "assistant", "message": {"content": [{"type": "text", "text": text}]}}
+
+
+class Snapshot(Home):
+    def mode(self) -> str:
+        return self.dash.snapshot(NOW)["mode"]
+
+    def test_empty_server(self) -> None:
+        snap = self.dash.snapshot(NOW)
+        self.assertEqual((snap["mode"], snap["queue"], snap["prs"], snap["recent"]), ("idle", [], [], []))
+
+    def test_modes(self) -> None:
+        reset = NOW + dt.timedelta(hours=60)
+        window = {"closed": "outside burn window (…)", "hours": 48, "reset": reset.isoformat()}
+        self.ui(window=window)
+        snap = self.dash.snapshot(NOW)
+        self.assertEqual(
+            (snap["mode"], snap["window"]["opens"]), ("window", (NOW + dt.timedelta(hours=12)).isoformat())
+        )
+        self.assertEqual(self.dash.snapshot(NOW + dt.timedelta(hours=13))["mode"], "idle")  # opened since
+        (self.home / "state/cooldown.json").write_text(
+            json.dumps({"until": (NOW + dt.timedelta(minutes=5)).isoformat(), "reason": "session usage limit"})
+        )
+        self.assertEqual(self.mode(), "cooldown")
+        (self.home / "queue/PAUSE").write_text("")
+        snap = self.dash.snapshot(NOW)
+        self.assertEqual((snap["mode"], snap["local_pause"]), ("paused", False))
+        self.running(task={"id": "i1", "label": "x"})
+        self.assertEqual(self.mode(), "working")
+        self.running(task=None)
+        self.assertEqual(self.mode(), "checking")
+
+    def test_dead_run_is_not_running(self) -> None:
+        self.ui(run={"pid": 2**22 + 12345}, task={"id": "i1"})
+        snap = self.dash.snapshot(NOW)
+        self.assertEqual((snap["mode"], snap["task"], snap["crashed"]), ("idle", None, True))
+
+    def test_waiting_version(self) -> None:
+        self.ui(version={"sha": "old", "subject": "a"})
+        with mock.patch.object(self.dash, "checkout", return_value={"sha": "new", "at": "", "subject": "b"}):
+            self.assertEqual(self.dash.snapshot(NOW)["version"]["waiting"]["sha"], "new")
+        with mock.patch.object(self.dash, "checkout", return_value={"sha": "old", "at": "", "subject": "a"}):
+            self.assertIsNone(self.dash.snapshot(NOW)["version"]["waiting"])
+
+    def test_recent_preview_and_masking(self) -> None:
+        self.stream(says("hi"))
+        events = [
+            {"kind": "task_finished", "label": "one", "log": "2026-12-25/i1", "outcome": "review"},
+            {"kind": "task_started", "label": "no"},
+            {"kind": "task_finished", "label": f"two {GH_TOKEN}", "log": "2026-12-25/i2", "outcome": "blocked"},
+        ]
+        (self.home / "state" / D.R.EVENTS_FILE).write_text("\n".join(map(json.dumps, events)) + "\nbroken")
+        name = D.R.preview_id("o/app", 3)
+        (self.home / f"spool/results/{name}.json").write_text(
+            '{"status": "up", "entry_url": "http://192.0.2.1:18100/"}'
+        )
+        self.ui(prs=[{"key": "o/app#3"}, {"key": "o/app#4"}])
+        snap = self.dash.snapshot(NOW)
+        self.assertEqual(
+            [(r["label"], r["has_log"], r["needs_you"]) for r in snap["recent"]],
+            [("two [hidden]", False, True), ("one", True, False)],
+        )
+        self.assertEqual([p["preview"] for p in snap["prs"]], ["http://192.0.2.1:18100/", ""])
+
+    def test_restarts_when_settings_change(self) -> None:
+        self.assertFalse(self.dash.changed())
+        (self.home / "secrets/dashboard.env").write_text("DASHBOARD_PASSWORD=x\n")
+        self.assertTrue(self.dash.changed())
+
+
+class Buttons(Home):
+    def test_pause_and_resume(self) -> None:
+        self.assertIn("Paused. Open PRs are still finished", self.dash.act("pause", NOW))
+        self.assertTrue(self.dash.snapshot(NOW)["local_pause"])
+        self.assertIn("Resumed", self.dash.act("resume", NOW))
+        self.assertFalse((self.home / "PAUSE").exists())
+
+    def test_pause_replaces_an_expired_file_and_keeps_a_valid_one(self) -> None:
+        (self.home / "PAUSE").write_text("until: 2026-12-01")
+        self.dash.act("pause", NOW)
+        self.assertTrue(self.dash.local_pause(NOW))
+        (self.home / "PAUSE").write_text("until: 2026-12-30")
+        self.dash.act("pause", NOW)
+        self.assertEqual((self.home / "PAUSE").read_text(), "until: 2026-12-30")
+
+    def test_stop_everything(self) -> None:
+        path = self.home / "PAUSE"
+        path.write_text("until: 2026-12-30")
+        self.assertFalse(self.dash.snapshot(NOW)["stopped"])
+        self.assertIn("Everything is stopped", self.dash.act("stop_everything", NOW))
+        self.assertTrue(self.dash.snapshot(NOW)["stopped"])
+        text = path.read_text()
+        self.assertIn("until: 2026-12-30", text)
+        self.assertIn("stopped already", self.dash.act("pause", NOW))  # Pause doesn't loosen it
+        self.dash.act("stop_everything", NOW)
+        self.assertEqual(path.read_text(), text)
+        self.dash.act("resume", NOW)
+        self.assertFalse(self.dash.snapshot(NOW)["stopped"])
+        path.write_text("until: 2026-12-01")  # expired: its date must not end the new stop
+        self.dash.act("stop_everything", NOW)
+        self.assertTrue(self.dash.snapshot(NOW)["stopped"])
+
+    def test_resume_leaves_the_repo_pause(self) -> None:
+        (self.home / "queue/PAUSE").write_text("")
+        self.assertIn("Still paused", self.dash.act("resume", NOW))
+        self.assertTrue((self.home / "queue/PAUSE").exists())
+
+    def test_clear_cooldown(self) -> None:
+        path = self.home / "state/cooldown.json"
+        path.write_text("{}")
+        self.dash.act("clear_cooldown", NOW)
+        self.assertFalse(path.exists())
+        self.dash.act("clear_cooldown", NOW)  # already gone
+
+    def test_refresh_usage(self) -> None:
+        path = self.home / "state" / D.R.USAGE_CHECK_FILE
+
+        def shown(now: dt.datetime = NOW) -> str | None:
+            check = self.dash.snapshot(now)["usage_check"]
+            return check and (check["error"] or "waits")
+
+        self.dash.act("pause", NOW)  # doesn't matter
+        with mock.patch.object(self.dash, "start_service", side_effect=RuntimeError("no unit")):
+            self.assertRaises(RuntimeError, self.dash.act, "refresh_usage", NOW)
+        self.assertIsNone(shown())
+        with mock.patch.object(self.dash, "start_service") as start:
+            self.dash.retry_helpers(NOW)
+            start.assert_not_called()
+            self.dash.act("refresh_usage", NOW)
+            self.assertEqual(shown(), "waits")
+            self.assertRaises(D.T.Refused, self.dash.act, "refresh_usage", NOW)
+            self.dash.retry_helpers(NOW)
+            self.assertEqual(start.call_args_list, [mock.call(D.CHAT_SERVICE)] * 2)
+            late = NOW + dt.timedelta(minutes=D.R.USAGE_CHECK_MAX_MIN + 1)
+            self.assertEqual(shown(late), "The check didn't finish.")
+            self.dash.retry_helpers(late)
+            self.assertEqual(start.call_count, 2)
+            self.dash.act("refresh_usage", late)
+            self.assertEqual(shown(late), "waits")
+        path.write_text(json.dumps({"asked_at": NOW.isoformat(), "error": "No."}))
+        self.assertEqual(shown(), "No.")
+        window = {"five_hour": {"utilization": 0.1, "resetsAt": 1}}
+        self.ui(limits={"unifiedWindows": window, "at": (NOW + dt.timedelta(minutes=1)).isoformat()})
+        self.assertIsNone(shown())  # a run has reported them since
+        for broken in ("[]", "{", '{"asked_at": 5}'):
+            path.write_text(broken)
+            self.assertIsNone(shown())
+
+    def test_usage_comes_from_the_newest_reading(self) -> None:
+        resets = NOW + dt.timedelta(hours=2)
+        metrics = D.R.load_metrics()
+
+        def info(**used: float) -> dict:
+            return {"unifiedWindows": {k: {"utilization": v, "resetsAt": resets.timestamp()} for k, v in used.items()}}
+
+        def shown() -> dict:
+            windows = self.dash.snapshot(NOW)["limits"]["unifiedWindows"]
+            self.assertEqual({w["resetsAt"] for w in windows.values()}, {resets.timestamp()})
+            return {k: (w["utilization"], w["at"]) for k, w in windows.items()}
+
+        self.assertIsNone(self.dash.snapshot(NOW)["limits"])
+        ended = (NOW - dt.timedelta(minutes=50)).isoformat()
+        old = {**info(five_hour=0.1, seven_day=0.3), "at": ended}
+        self.ui(limits=old)
+        self.assertEqual(shown(), {"five_hour": (0.1, ended), "seven_day": (0.3, ended)})  # no metrics yet
+        chat = metrics.stamp(NOW - dt.timedelta(minutes=20))
+        with metrics.Metrics(self.home / "state").change() as db:
+            db.execute("INSERT INTO limits VALUES ('five_hour', ?, ?, 0.2)", (metrics.stamp(resets), chat))
+        self.assertEqual(shown(), {"five_hour": (0.2, chat), "seven_day": (0.3, ended)})
+        said = metrics.stamp(NOW - dt.timedelta(minutes=1))
+        event = {"type": "rate_limit_event", "rate_limit_info": info(five_hour=0.4)}
+        self.stream({**says("Hi"), "timestamp": said}, event)
+        started = (NOW - dt.timedelta(minutes=5)).isoformat()
+        self.running(limits=old, task={"log": "2026-12-25/i1", "started": started})
+        self.assertEqual(shown(), {"five_hour": (0.4, said), "seven_day": (0.3, ended)})
+        self.assertEqual(self.dash.snapshot(NOW)["limits"]["at"], said)
+        (self.home / "state" / metrics.DB_FILE).write_text("not a database, but long enough to look at" * 50)
+        self.assertEqual(shown()["five_hour"], (0.4, said))
+
+    def test_burn_this_session(self) -> None:
+        def state() -> tuple:
+            snap = self.dash.snapshot(NOW)
+            return snap["mode"], snap["can_burn"], snap["burn"] and snap["burn"]["phase"]
+
+        self.assertEqual(state(), ("idle", False, None))  # the window is open: tasks run anyway
+        with self.assertRaises(D.T.Refused):
+            self.dash.act("burn_session", NOW)
+        resets = NOW + dt.timedelta(hours=2)
+        self.ui(limits={"unifiedWindows": {"five_hour": {"utilization": 0.2, "resetsAt": resets.timestamp()}}})
+        self.dash.act("pause", NOW)
+        self.assertEqual(state(), ("paused", True, None))
+        with mock.patch.object(D.subprocess, "run", return_value=mock.Mock(returncode=0)) as run:
+            self.assertIn("A run is starting", self.dash.act("burn_session", NOW))
+        self.assertEqual(run.call_args.args[0][-1], D.SERVICE)
+        self.assertEqual(state(), ("idle", False, "active"))
+        self.assertEqual(self.dash.snapshot(NOW)["burn"]["until"], resets.isoformat())
+        with self.assertRaises(D.T.Refused):
+            self.dash.act("burn_session", NOW)
+        self.assertEqual(self.dash.snapshot(resets)["mode"], "paused")  # over: the pause is back
+        self.dash.act("stop_burn", NOW)
+        self.assertEqual(state(), ("paused", True, None))
+
+    def test_pause_ends_a_burn(self) -> None:
+        record = {"id": "b", "asked_at": NOW.isoformat(), "phase": "active", "resets_at": None}
+        path = self.home / "state" / D.R.BURN_FILE
+        path.write_text(json.dumps(record))
+        self.assertEqual(self.dash.snapshot(NOW)["burn"], {"phase": "active", "until": None})
+        self.dash.act("pause", NOW)
+        self.assertFalse(path.exists())
+
+    def test_no_burn_during_a_cooldown(self) -> None:
+        self.dash.act("pause", NOW)
+        until = (NOW + dt.timedelta(hours=1)).isoformat()
+        (self.home / "state/cooldown.json").write_text(json.dumps({"until": until, "reason": "session usage limit"}))
+        self.assertFalse(self.dash.snapshot(NOW)["can_burn"])
+        with self.assertRaises(D.T.Refused):
+            self.dash.act("burn_session", NOW)
+
+    def test_run_and_update_when_idle_start_the_service(self) -> None:
+        with mock.patch.object(D.subprocess, "run", return_value=mock.Mock(returncode=0)) as run:
+            self.dash.act("run", NOW)
+            self.dash.act("update", NOW)
+        self.assertEqual([c.args[0][-1] for c in run.call_args_list], [D.SERVICE, D.SERVICE])
+        self.assertFalse((self.home / "state" / D.R.STOP_FILE).exists())
+
+    def test_run_and_update_during_a_run(self) -> None:
+        self.running()
+        with mock.patch.object(D.subprocess, "run") as run:
+            self.assertEqual(self.dash.act("run", NOW), "A run is already going.")
+            self.dash.act("update", NOW)
+        run.assert_not_called()
+        self.assertTrue((self.home / "state" / D.R.STOP_FILE).exists())
+
+    def test_unknown_button(self) -> None:
+        with self.assertRaises(ValueError):
+            self.dash.act("rm", NOW)
+
+
+class Feed(Home):
+    def feed(self, path: Path, offset: int | None = None, seen: str = "") -> dict:
+        got = D.read_feed(path, offset, seen)
+        assert got is not None
+        return got
+
+    def test_messages(self) -> None:
+        items = [
+            i
+            for m in (
+                {"type": "system", "subtype": "init", "model": "claude-x"},
+                {
+                    "type": "assistant",
+                    "message": {
+                        "content": [
+                            {"type": "thinking", "thinking": "secret thoughts"},
+                            {"type": "text", "text": "<b>hi</b>"},
+                            {"type": "tool_use", "name": "Bash", "input": {"command": "ls /work/a"}},
+                        ]
+                    },
+                },
+                {"type": "user", "message": {"content": [{"type": "tool_result", "content": "fine"}]}},
+                {"type": "user", "message": {"content": [{"type": "tool_result", "is_error": True, "content": "no"}]}},
+                {"type": "user", "message": {"content": "text"}},
+                {"type": "result", "subtype": "success", "num_turns": 3},
+                {"type": "result", "subtype": "error_max_turns", "is_error": True},
+                {"type": "new_thing"},
+                [1],
+            )
+            for i in D.feed_items(json.dumps(m).encode())
+        ]
+        self.assertEqual(
+            [(i["kind"], i["text"]) for i in items],
+            [
+                ("start", "Started claude-x"),
+                ("text", "<b>hi</b>"),
+                ("tool", "ls a"),
+                ("error", "no"),
+                ("result", "Claude finished after 3 turns. The runner checks the work next."),
+                ("error", "Claude stopped: error_max_turns"),
+            ],
+        )
+        self.assertEqual(D.feed_items(b"not json"), [])
+
+    def test_tokens_are_hidden(self) -> None:
+        jwt = "eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjM0In0.c2lnbmF0dXJlLWhlcmU"  # made up. gitleaks:allow
+        for secret in (GH_TOKEN, "sk-ant-oat01-" + "b" * 40, jwt, "Bearer " + "c" * 30, "password=hunter2hunter2"):
+            shown = D.clip(f"x {secret} y", 2000)
+            self.assertNotIn(secret[-12:], shown, secret)
+            self.assertTrue(shown.startswith("x ") and shown.endswith(" y"), shown)
+        name = "RSA PRIVATE" + " KEY-----"  # in two parts, so validate.py doesn't take this file for a leak
+        key = f"-----BEGIN {name}\nMIIabc\n-----END {name}"
+        self.assertEqual(D.mask(f"a {key} b"), "a [hidden] b")
+        self.assertNotIn("ghp_", D.clip("z" * 1990 + " " + GH_TOKEN, 2000))  # masked before it is cut
+
+    def test_follows_and_starts_over(self) -> None:
+        path = self.stream(says("one"))
+        first = self.feed(path)
+        self.assertEqual([i["text"] for i in first["items"]], ["one"])
+        with open(path, "a") as f:
+            f.write(json.dumps(says("two")) + "\n" + '{"type": "assis')
+        more = self.feed(path, first["offset"], first["id"])
+        self.assertEqual(([i["text"] for i in more["items"]], more["fresh"]), (["two"], False))
+        with open(path, "a") as f:
+            f.write('tant", "message": {"content": [{"type": "text", "text": "three"}]}}\n')
+        self.assertEqual([i["text"] for i in self.feed(path, more["offset"], more["id"])["items"]], ["three"])
+        self.stream(says("a new run, longer than the first one was " * 20))
+        again = self.feed(path, more["offset"], more["id"])
+        self.assertTrue(again["fresh"])
+        self.assertEqual(len(again["items"]), 1)
+
+    def test_long_log_starts_near_the_end(self) -> None:
+        path = self.stream(*(says(f"{n} " + "x" * 100) for n in range(100)))
+        with mock.patch.object(D, "FEED_FIRST", 1000):
+            got = self.feed(path)
+        self.assertTrue(got["cut"] and 0 < len(got["items"]) < 10)
+        self.assertTrue(got["items"][-1]["text"].startswith("99 "))
+
+    def test_a_huge_line_does_not_block_the_feed(self) -> None:
+        path = self.stream(says("x" * 5000), says("after"))
+        offset, seen, texts = 0, self.feed(path)["id"], []
+        with mock.patch.object(D, "FEED_CHUNK", 1000):
+            for _ in range(10):
+                got = self.feed(path, offset, seen)
+                offset = got["offset"]
+                texts += [i["text"] for i in got["items"]]
+        self.assertEqual(texts, ["after"])
+
+    def test_log_ids_stay_inside_logs(self) -> None:
+        self.stream(says("x"))
+        (self.home / "secrets" / D.R.STREAM_FILE).write_text("{}")
+        self.assertIsNotNone(self.dash.log_path("2026-12-25/i1"))
+        for bad in ("", "2026-12-25/..", "../secrets", "2026-12-25/../../secrets", "2026-12-25/i1/", "2026-12-25/i1\n"):
+            self.assertIsNone(self.dash.log_path(bad), bad)
+
+
+class Online(Home):
+    """The dashboard, listening on a free port."""
+
+    def setUp(self) -> None:
+        super().setUp()
+        self.auth = D.Auth(PASSWORD, "s" * 64)
+        self.server = D.Server(("127.0.0.1", 0), self.dash, self.auth, ["127.0.0.1"])
+        thread = threading.Thread(target=self.server.serve_forever, kwargs={"poll_interval": 0.01}, daemon=True)
+        thread.start()
+        self.addCleanup(self.server.server_close)
+        self.addCleanup(self.server.shutdown)
+        self.port = self.server.server_address[1]
+
+    def call(self, path: str, body: Any = None, token: str = "", **headers: str | None) -> tuple[int, dict, str]:
+        """(status, response headers, body). A header given as None is left out."""
+        send: dict[str, str | None] = {"Authorization": f"Bearer {token}" if token else None}
+        if body is not None:
+            send |= {"Content-Type": "application/json", "Origin": f"http://127.0.0.1:{self.port}"}
+        send |= {k.replace("_", "-"): v for k, v in headers.items()}
+        conn = http.client.HTTPConnection("127.0.0.1", self.port, timeout=10)
+        try:
+            data = None if body is None else body if isinstance(body, str) else json.dumps(body)
+            conn.request(
+                "GET" if body is None else "POST", path, data, {k: v for k, v in send.items() if v is not None}
+            )
+            res = conn.getresponse()
+            return res.status, dict(res.getheaders()), res.read().decode(errors="replace")
+        finally:
+            conn.close()
+
+    def login(self) -> str:
+        status, _, body = self.call("/api/v1/session", {"password": PASSWORD})
+        self.assertEqual(status, 200)
+        return json.loads(body)["token"]
+
+
+class Web(Online):
+    def test_page_is_public_but_empty_and_locked_down(self) -> None:
+        self.assertIn("/", self.server.pages)
+        for path in self.server.pages:
+            status, headers, _ = self.call(path)
+            self.assertEqual(status, 200)
+            self.assertIn("default-src 'none'; script-src 'self'", headers["Content-Security-Policy"])
+            self.assertNotIn("unsafe", headers["Content-Security-Policy"])
+            self.assertNotIn("Set-Cookie", headers)
+
+    def test_app_is_served_with_its_files(self) -> None:
+        status, headers, html = self.call("/")
+        self.assertEqual((status, headers["Cache-Control"]), (200, "no-store"))
+        self.assertIn("img-src 'self' data:; manifest-src 'self'", headers["Content-Security-Policy"])
+        self.assertNotRegex(html, r"<style|<script(?![^>]* src=)| style=| on\w+=")  # the CSP would block it
+        named = re.findall(r'(?:src|href)="\./([^"]+)"', html)
+        self.assertEqual(len([n for n in named if n.startswith("assets/")]), 2, named)
+        for name in named:
+            status, headers, _ = self.call(f"/{name}")
+            self.assertEqual(status, 200, name)
+            self.assertEqual("immutable" in headers["Cache-Control"], name.startswith("assets/"), name)
+        manifest = json.loads(self.call("/manifest.webmanifest")[2])
+        self.assertEqual((manifest["start_url"], manifest["scope"], manifest["display"]), ("./", "./", "standalone"))
+        for icon in manifest["icons"]:
+            self.assertIn(f"/{icon['src']}", self.server.pages)
+        self.assertEqual(self.call("/../dashboard.py")[0], 404)
+
+    def test_the_first_address_of_the_app_still_leads_to_it(self) -> None:
+        for path in ("/next", "/next/"):
+            status, headers, _ = self.call(path)
+            self.assertEqual((status, headers["Location"], headers["Cache-Control"]), (308, "/", "no-store"))
+            self.assertEqual(self.call(path, Host="evil.example")[0], 421)
+
+    def test_app_is_compressed_only_when_asked(self) -> None:
+        page = self.server.pages["/"]
+        self.assertEqual(gzip.decompress(page.small), page.body)
+        self.assertNotIn("Content-Encoding", self.call("/")[1])
+        conn = http.client.HTTPConnection("127.0.0.1", self.port, timeout=10)
+        try:
+            conn.request("GET", "/", headers={"Accept-Encoding": "gzip, br"})
+            res = conn.getresponse()
+            self.assertEqual((res.headers["Content-Encoding"], res.read()), ("gzip", page.small))
+        finally:
+            conn.close()
+
+    def test_sign_ins_that_are_not_valid(self) -> None:
+        old = self.auth.issue(0)
+        other = D.Auth("another password", "s" * 64).issue(9e9)
+        payload = self.auth.issue(9e9).rsplit(".", 1)[0]
+        for token in ("", "x", "1.2.3", old, other, payload + ".", payload + ".é"[:1]):
+            self.assertEqual(self.call("/api/v1/status", token=token)[0], 401, token)
+            self.assertEqual(self.call("/api/v1/runner/pause", {}, token=token)[0], 401, token)
+        self.assertFalse((self.home / "PAUSE").exists())
+        self.assertEqual(self.call("/api/v1/status", token=self.login())[0], 200)
+
+    def test_a_page_from_before_an_update_is_told_to_reload(self) -> None:
+        for path, body in (("/api/state", None), ("/api/action", {"action": "pause"}), ("/api/v1", None)):
+            for token in ("", self.login()):
+                status, _, got = self.call(path, body, token=token)
+                self.assertEqual(status, 404, path)  # a 401 would sign it out
+                self.assertIn("reload", json.loads(got)["error"])
+        self.assertFalse((self.home / "PAUSE").exists())
+
+    def test_a_blocked_address_can_try_again_later(self) -> None:
+        for _ in range(D.LOGIN_TRIES):
+            self.assertIsNone(self.auth.login("no", "127.0.0.1", D.time.time()))
+        with self.assertRaises(PermissionError):
+            self.auth.login(PASSWORD, "127.0.0.1", D.time.time())
+        later = D.time.time() + D.LOGIN_WINDOW_S + 1
+        self.assertIsNotNone(self.auth.login(PASSWORD, "127.0.0.1", later))
+
+    def test_other_hosts_and_origins_are_refused(self) -> None:
+        token = self.login()
+        self.assertEqual(self.call("/", Host="evil.example")[0], 421)
+        self.assertEqual(self.call("/api/v1/status", token=token, Host=f"evil.example:{self.port}")[0], 421)
+        for origin in ("http://evil.example", f"http://127.0.0.1:{self.port + 1}", "null", None):
+            self.assertEqual(self.call("/api/v1/runner/pause", {}, token=token, Origin=origin)[0], 403, origin)
+        self.assertFalse((self.home / "PAUSE").exists())
+
+    def test_agent_output_is_sent_as_json(self) -> None:
+        self.stream(says("<script>alert(1)</script>"))
+        status, headers, body = self.call("/api/v1/runs/2026-12-25/i1/activity", token=self.login())
+        self.assertEqual((status, headers["Content-Type"]), (200, "application/json"))
+        self.assertEqual(headers["X-Content-Type-Options"], "nosniff")
+        self.assertEqual(json.loads(body)["items"][0]["text"], "<script>alert(1)</script>")
+
+
+class Start(Home):
+    def test_refuses_without_password_or_address(self) -> None:
+        args = ["--home", str(self.home)]
+        self.assertEqual(D.main(args), D.EXIT_CONFIG)
+        env = self.home / "secrets/dashboard.env"
+        env.write_text(f"DASHBOARD_PASSWORD=short\nDASHBOARD_SECRET={'s' * 64}\n")
+        self.assertEqual(D.main(args), D.EXIT_CONFIG)
+        env.write_text(f"DASHBOARD_PASSWORD={PASSWORD}\nDASHBOARD_SECRET={'s' * 64}\n")
+        self.assertEqual(D.main(args), D.EXIT_CONFIG)  # no [preview] host
+
+
+if __name__ == "__main__":
+    unittest.main()
