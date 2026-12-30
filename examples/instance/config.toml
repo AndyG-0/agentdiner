@@ -6,6 +6,11 @@ bot = "octo-bot"                 # machine user login the runner acts as
 queue_repo = "octo-owner/my-queue"  # your private repo with these files
 data_branch = "runner-data"      # RUN_LOG.md and research/ live here, never on main
 
+[self]
+# The repo agent-queue's own code comes from. The runner reads it from the checkout in <home>/app, so set this only if
+# that isn't a clone of the GitHub repo you merge changes in. PRs there that change the runner wait for you to merge them.
+# repo = "octo-owner/agent-queue"
+
 [window]
 # Weekly reset, used when the actual reset time can't be read from Claude Code (see the manual, "Reset detection").
 # Format: "<Mon|Tue|Wed|Thu|Fri|Sat|Sun> HH:MM <IANA timezone>"
@@ -89,7 +94,7 @@ max_issues = 10                  # up to this many ready bot proposals for one r
 # longer: quiet_hours_medium and quiet_hours_high default to 2x and 3x quiet_hours.
 # A PR merges only when it is all green (e2e included), has a clean independent review of its head commit, is within
 # its risk level, and nothing changed and you didn't comment for `quiet_hours`. `cq:hold` stops it.
-# PRs to this repo that change the runner, its prompts or its config always wait for you.
+# PRs that change the runner, its prompts or its config, here or in agent-queue, always wait for you.
 quiet_hours = 24
 quiet_hours_memory = 4           # memory PRs (lessons): counted from the last lesson added, and only after a review
 method = "squash"                # squash, merge or rebase (passed to `gh pr merge`)

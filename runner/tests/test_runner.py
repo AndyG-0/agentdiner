@@ -2783,7 +2783,7 @@ class StandardsRunnerTests(unittest.TestCase):
         self.assertIn("Standards uplift: app", args)
         self.assertEqual(runner.parse_issue_repo(body), "o/app")
         self.assertIn("allow_workflows = true", body)
-        self.assertIn("Template (`docs/templates/release.sh` in the queue repo)", body)
+        self.assertIn("Template (`docs/templates/release.sh`)", body)
         fixes = self.state["standards.json"]["fixes"]
         self.assertEqual({k for k, v in fixes.items() if v.get("issue") == 77},
                          {"o/app::ci", "o/app::release", "o/app::release-promote"})

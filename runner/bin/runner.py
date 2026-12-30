@@ -268,12 +268,13 @@ def defang_mentions(text: str, keep: str) -> str:
 
 GUARDRAIL_FILES = ("runner/bin/", "runner/container/", "runner/systemd/", "prompts/system.md", "config.toml",
                    "repos.toml", "scripts/validate.py", ".github/")
-# Queue repo files the owner always merges by hand: merging one changes what the runner does or tells its agents.
+# Files the owner always merges by hand, in the app's repo and in the instance (Runner.is_own): merging one changes what
+# the runner does or tells its agents. One list for both, as an instance can hold its own MAINTENANCE.md.
 OWNER_MERGE_FILES = GUARDRAIL_FILES + ("runner/", "prompts/", "scripts/", "MAINTENANCE.md")
 
 
 def guardrail_note(files: list[str]) -> str:
-    """For PRs against the queue repo: name the changed files that control what the runner may do."""
+    """For PRs against the app's repo or the instance: name the changed files that control what the runner may do."""
     hit = sorted(f for f in files if f.startswith(GUARDRAIL_FILES))
     if not hit:
         return ""
@@ -3487,9 +3488,10 @@ PRS_FILE = "prs.json"                # the open PRs in detail, for the dashboard
 STOP_FILE = "stop-after-task"        # the dashboard's "Update now" during a run: stop after the current task
 BURN_FILE = "session-burn.json"      # the dashboard's "Burn this session", while it is on: see burn_in_force()
 USAGE_CHECK_FILE = "usage-check.json"  # the dashboard's "Refresh" for the Claude usage: see usage_check()
-LAST_PULL_FILE = "last-pull"         # when the queue checkout was last updated (also written by run-queue.sh)
+LAST_PULL_FILE = "last-pull"         # when the checkouts were last updated (also written by run-queue.sh)
 STREAM_KEEP_DAYS = 30
 RUNNER_FILE = Path(__file__).resolve()
+APP_DIR = RUNNER_FILE.parent.parent.parent  # the checkout this code runs from: <home>/app on a server
 TASKS_FILE = RUNNER_FILE.with_name("tasks.py")
 METRICS_FILE = RUNNER_FILE.with_name("metrics.py")
 MCP_FILE = RUNNER_FILE.with_name("mcp_servers.py")
@@ -3576,11 +3578,21 @@ def load_mcp():
     return sys.modules["claude_queue_mcp"]
 
 
+def github_repo(url: str) -> str:
+    """owner/name, in lower case, of a GitHub remote URL, or ""."""
+    m = re.fullmatch(r"(?:https://(?:[^@/\s]+@)?|ssh://git@|git@)github\.com[:/]([\w.-]+/[\w.-]+?)(?:\.git)?/?",
+                     url.strip(), re.I)
+    return m.group(1).lower() if m else ""
+
+
 class Runner:
+    app = APP_DIR  # code, prompts and container files: only ever from here, never from the instance
+    app_repos: frozenset[str] = frozenset()  # the app's GitHub repos, in lower case (load_config)
+
     def __init__(self, args: argparse.Namespace):
         self.args = args
         self.home = Path(args.home)
-        self.queue = self.home / "queue"
+        self.queue = self.home / "queue"  # the instance: config.toml, repos.toml, memory/, PAUSE, BURN_NOW
         self.data = self.home / "queue-data"
         self.mirrors = self.home / "mirrors"
         self.work = self.home / "work"
@@ -3745,18 +3757,37 @@ class Runner:
     def load_config(self) -> None:
         self.cfg = tomllib.loads((self.queue / "config.toml").read_text())
         self.repos = tomllib.loads((self.queue / "repos.toml").read_text()).get("repo", {})
-        self.items = parse_maintenance((self.queue / "MAINTENANCE.md").read_text())
-        std = self.queue / "STANDARDS.md"
-        self.standards = parse_standards(std.read_text()) if std.exists() else []
+        self.items = parse_maintenance(self.own_or_default("MAINTENANCE.md").read_text())
+        self.standards = parse_standards(self.own_or_default("STANDARDS.md").read_text())
         local = self.home / "local.toml"
         for problem in merge_local_config(self.cfg, local.read_text() if local.exists() else None):
             log.error("%s (%s)", problem, local)
         gh = self.cfg["github"]
         self.owner, self.bot, self.queue_repo = gh["owner"], gh["bot"], gh["queue_repo"]
+        self.app_repos = self.find_app_repos()
         self.data_branch = gh.get("data_branch", "runner-data")
         self.new_repos = self.cfg.get("new_repos", {})
         if "CHANGE-ME" in (self.owner + self.bot + self.queue_repo):
             raise RunnerError("config.toml still has CHANGE-ME placeholders")
+
+    def own_or_default(self, name: str) -> Path:
+        """The instance's own copy of a file, if it has one, otherwise the app's."""
+        own = self.queue / name
+        return own if own.is_file() else self.app / name
+
+    def find_app_repos(self) -> frozenset[str]:
+        """The GitHub repos this code comes from: the one its checkout pulls from, and `[self] repo`. Both count, so a
+        wrong setting can't take the protection off the repo that is really deployed."""
+        url = run(["git", "-C", self.app, "remote", "get-url", "origin"], check=False).stdout
+        found = {github_repo(url), str(self.cfg.get("self", {}).get("repo") or "").lower()} - {""}
+        if not found:
+            log.warning("the app's GitHub repo isn't known, so PRs to it get no extra protection: set [self] repo in "
+                        "config.toml")
+        return frozenset(found)
+
+    def is_own(self, repo: str) -> bool:
+        """The app's repo or the instance: a merge there changes this runner."""
+        return repo.lower() in self.app_repos or repo.lower() == self.queue_repo.lower()
 
     def now(self) -> dt.datetime:
         return dt.datetime.fromisoformat(self.args.now) if self.args.now else utcnow()
@@ -3997,7 +4028,7 @@ class Runner:
         return True
 
     def continue_prompt(self, task: Task) -> str:
-        return render((self.queue / "prompts" / "task-continue.md").read_text(), {
+        return render((self.app / "prompts" / "task-continue.md").read_text(), {
             "branch_note": f" on branch `{task.branch}`" if task.branch and task.kind != "research" else ""})
 
     # ---- GitHub ------------------------------------------------------------------------------------
@@ -4101,10 +4132,10 @@ class Runner:
             self._gh_wrote = time.monotonic()
 
     def git_auth(self, *args, cwd=None, check=True, env=None):
-        """git with the bot token (or `env`, e.g. the workflow token). Global and system git config are ignored,
-        so a url.insteadOf, proxy or credential helper set up for someone else on the machine can never carry
-        these pushes."""
-        return run(["git", "-c", "credential.helper=", "-c", f"credential.helper={CRED_HELPER}", *args],
+        """git with the bot token (or `env`, e.g. the workflow token), which only github.com gets. Global and system git
+        config are ignored, so a url.insteadOf, proxy or credential helper set up for someone else on the machine can
+        never carry these pushes."""
+        return run(["git", "-c", "credential.helper=", "-c", f"credential.https://github.com.helper={CRED_HELPER}", *args],
                    cwd=cwd, env={**(env or self.gh_env), **GIT_ISOLATED}, check=check)
     def workflow_env(self) -> dict[str, str]:
         """Env with the workflow-scoped PAT. Read only when an approved workflow push is about to happen."""
@@ -5498,14 +5529,14 @@ class Runner:
         if workdir is None:
             workdir = self.work / task.id / "empty"
             workdir.mkdir(exist_ok=True)
-        base = json.loads((self.queue / "runner/container/settings.json").read_text())
+        base = json.loads((self.app / "runner/container/settings.json").read_text())
         extra = (self.repo_cfg(task.repo) or {}).get("allowed_tools", [])
         read_at = utcnow()
         mcp = self.mcp_config(task.repo, False, cfgdir) if task.kind in MCP_KINDS else load_mcp().RunConfig()
         base["permissions"]["allow"] = base["permissions"]["allow"] + list(extra) + mcp.allow
         base["permissions"]["deny"] = base["permissions"]["deny"] + env_deny_rules(workdir)
         (cfgdir / "settings.json").write_text(json.dumps(base, indent=2))
-        system = render((self.queue / "prompts/system.md").read_text(),
+        system = render((self.app / "prompts/system.md").read_text(),
                         {"owner": self.owner, "queue_repo": self.queue_repo,
                          "branch": task.branch or "(none: this task makes no commits)",
                          "mcp_servers": ", ".join(mcp.servers) or "none",
@@ -5917,7 +5948,7 @@ class Runner:
                           context=self.maintenance_context(task))
             template = "maintenance.md"
         prompt = self.continue_prompt(task) if task.resume else \
-            render((self.queue / "prompts" / template).read_text(), values)
+            render((self.app / "prompts" / template).read_text(), values)
         res = self.run_agent(task, prompt, clone, task.kind == "research", logdir)
         if res is None:  # dry run
             return "dry-run", ""
@@ -5994,9 +6025,8 @@ class Runner:
         pr_body += (f"\n\n---\n{MARKER}\nOpened by claude-queue from {src}. Tests: {tested}. "
                     f"Commits: {commits}. @{self.owner}, please review; the bot never merges.")
         pr_body = startup_note(files) + test_plan_section(result.get("test_plan")) + "## What changed\n\n" + pr_body
-        if task.repo == self.queue_repo:
-            pr_body = (f"> [!WARNING]\n> This PR changes claude-queue itself. Merging deploys it: the server pulls "
-                       f"`main` before every run.{guardrail_note(files)}\n\n" + pr_body)
+        if self.is_own(task.repo):
+            pr_body = f"> [!WARNING]\n> {self.own_pr_warning(task.repo)}{guardrail_note(files)}\n\n" + pr_body
         title = (result.get("pr_title") or (issue["title"] if issue else f"Maintenance: {task.item.id}"))[:120]
         if workflows:
             return self.hold_for_workflow_review(task, logdir, mirror, ref, branch, default, title, pr_body,
@@ -6176,7 +6206,7 @@ class Runner:
 
     def _dream(self, task: Task, logdir: Path) -> tuple[str, str]:
         ctx = self.dream_context(task)
-        prompt = render((self.queue / "prompts" / "dream.md").read_text(),
+        prompt = render((self.app / "prompts" / "dream.md").read_text(),
                         {"owner": self.owner, "queue_repo": self.queue_repo,
                          "lookback_days": self.cfg.get("dream", {}).get("lookback_days", 14)})
         res = self.run_agent(task, prompt, ctx, True, logdir)
@@ -6381,7 +6411,7 @@ class Runner:
             "setup_cmd": rcfg.get("setup_cmd") or "(none)", "test_cmd": rcfg.get("test_cmd") or "(none)",
             "allow_workflows": "yes" if allow_wf else "no", **self.followup_context(task)}
         prompt = self.continue_prompt(task) if task.resume else \
-            render((self.queue / "prompts" / "task-followup.md").read_text(), values)
+            render((self.app / "prompts" / "task-followup.md").read_text(), values)
         res = self.run_agent(task, prompt, clone, False, logdir)
         if res is None:  # dry run
             return "dry-run", ""
@@ -6648,7 +6678,7 @@ class Runner:
                   "pr_text": untrusted(f"{pr['title']}\n\n{own_names(pr.get('body')).replace(MARKER, '')}"[:8000]),
                   "setup_cmd": rcfg.get("setup_cmd") or "(none)", "test_cmd": rcfg.get("test_cmd") or "(none)"}
         template = "task-review-memory.md" if files and len(memory) == len(files) else "task-review.md"
-        prompt = render((self.queue / "prompts" / template).read_text(), values)
+        prompt = render((self.app / "prompts" / template).read_text(), values)
         res = self.run_agent(task, prompt, clone, False, logdir,
                              max_turns=int(self.review_cfg().get("max_turns", 40)))
         if res is None:
@@ -6882,9 +6912,17 @@ class Runner:
                                key=lambda c: c["at"] or "")[-40:],
         }
 
+    def own_pr_warning(self, repo: str) -> str:
+        if repo.lower() == self.queue_repo.lower():
+            return "This PR changes the queue's own settings. Merging deploys it: the server pulls `main` before every run."
+        channel = self.cfg.get("self", {}).get("channel", "main")
+        return ("This PR changes the queue's own code. Merging deploys it: "
+                + ("the server pulls `main` before every run." if channel == "main"
+                   else f"the server runs it once it is on the `{channel}` channel."))
+
     def owner_only(self, repo: str, path: str) -> bool:
         """A file that decides what the runner does. Only the owner merges a change to one, and only on GitHub."""
-        return repo.lower() == self.queue_repo.lower() and path.startswith(OWNER_MERGE_FILES)
+        return self.is_own(repo) and path.startswith(OWNER_MERGE_FILES)
 
     def is_memory(self, repo: str, path: str) -> bool:
         """A file under the queue repo's memory/: once merged, it goes into later prompts as trusted text."""
@@ -6979,7 +7017,7 @@ class Runner:
             raise RunnerError("The PR is a draft. Mark it ready for review on GitHub first.")
         if pr.get("mergeable") == "CONFLICTING":
             raise RunnerError("The PR conflicts with its base branch.")
-        if repo.lower() == self.queue_repo.lower():
+        if self.is_own(repo):
             paths = self.pr_paths(repo, number, pr.get("changedFiles"))
             if own := next((p for p in paths if self.owner_only(repo, p)), None):
                 raise RunnerError(f"It changes {own}, which decides what the runner does. Merge it on GitHub.")
@@ -7222,7 +7260,7 @@ class Runner:
             run(["git", "clone", "--quiet", "--no-hardlinks", "--branch", self.default_branch(task.repo), mirror,
                  clone])
         own, bot = self.issue_comments(issue["number"])
-        prompt = render((self.queue / "prompts" / "task-proposal.md").read_text(), {
+        prompt = render((self.app / "prompts" / "task-proposal.md").read_text(), {
             "owner": self.owner, "issue_number": issue["number"], "issue_title": untrusted(issue["title"]),
             "issue_body": untrusted(own_names(issue.get("body")).replace(MARKER, "")),
             "owner_comments": own, "bot_comments": bot,
@@ -7418,7 +7456,7 @@ class Runner:
             clone.mkdir(parents=True)
         last = next((r for r in self.tasks.chat_runs(number) if r["reply"]), {})
         saved = self.work / "chats" / str(number) / f"{last.get('session')}.jsonl"
-        rules = render((self.queue / "prompts/system-chat.md").read_text(),
+        rules = render((self.app / "prompts/system-chat.md").read_text(),
                        {"owner": self.owner, "memory": memory_block(self.queue, repo)})
         # Claude Code keeps a session's first system prompt when it is resumed, whatever it is given then. So changed
         # rules or memory need a new session, which reads the conversation from the database.
@@ -7435,7 +7473,7 @@ class Runner:
 
         def prompt(resumed: bool) -> str:
             older = [c for c in task["comments"] if c["id"] not in waiting]
-            return render((self.queue / "prompts" / "task-chat.md").read_text(), {
+            return render((self.app / "prompts" / "task-chat.md").read_text(), {
                 "owner": self.owner, "issue_number": number,
                 "issue_title": task["title"] if by_owner else untrusted(task["title"]),
                 "issue_body": body if by_owner else untrusted(body),
@@ -7496,7 +7534,7 @@ class Runner:
             return ""
         cfgdir = self.work / run_id / "cfg-start"
         cfgdir.mkdir(parents=True)
-        (cfgdir / "system.md").write_text((self.queue / "prompts/system-chat-start.md").read_text())
+        (cfgdir / "system.md").write_text((self.app / "prompts/system-chat-start.md").read_text())
         prompt = json.dumps({"button": {"run_now": "Start work", "queue": "Queue it"}.get(offered),
                              "new_messages": messages}, ensure_ascii=False, indent=1)
         cl, name = self.cfg["claude"], f"cqchat-{run_id}-start"
@@ -7558,7 +7596,7 @@ class Runner:
         if session:
             (home / "projects" / "-work").mkdir(parents=True)
             shutil.copyfile(session, home / "projects" / "-work" / session.name)
-        settings = json.loads((self.queue / "runner/container/settings.json").read_text())
+        settings = json.loads((self.app / "runner/container/settings.json").read_text())
         read_at, mcp = utcnow(), self.mcp_config(repo, True, cfgdir)
         settings["permissions"]["allow"] = list(CHAT_TOOLS) + mcp.allow
         settings["permissions"]["deny"] += env_deny_rules(clone)
@@ -7703,7 +7741,7 @@ class Runner:
         workdir = self.work / task.id / "mem"
         workdir.mkdir(parents=True, exist_ok=True)
         (workdir / name).write_text(text)
-        prompt = render((self.queue / "prompts" / "memory-condense.md").read_text(),
+        prompt = render((self.app / "prompts" / "memory-condense.md").read_text(),
                         {"owner": self.owner, "path": path, "file": name, "size": len(text.encode()),
                          "cap": MEMORY_MAX_BYTES, "target": MEMORY_CONDENSE_TARGET})
         why = "agent run skipped"
@@ -7786,7 +7824,7 @@ class Runner:
         for rel in ("bin/runner.py", "bin/previewer.py", "bin/cq-gate.py", "bin/install-previewer.sh",
                     "systemd/claude-preview.service",
                     "systemd/claude-preview.path", "systemd/claude-preview.timer"):
-            files[Path(rel).name] = (self.queue / "runner" / rel).read_bytes()
+            files[Path(rel).name] = (self.app / "runner" / rel).read_bytes()
         for name, data in files.items():
             p = code / name
             if not p.exists() or p.read_bytes() != data:
@@ -8439,15 +8477,17 @@ class Runner:
         return debt_cache[task.repo]
 
     def std_template(self, s: Standard) -> str:
-        """The item's template files, fenced, for the bot to start from (only files inside this repo)."""
+        """The item's template files, fenced, for the bot to start from: only files inside the app or, for an instance
+        with its own STANDARDS.md, inside the instance."""
         out = ""
         for t in s.templates:
-            path = (self.queue / t).resolve()
-            if not path.is_relative_to(self.queue.resolve()) or not path.is_file():
+            path = next((p for root in (self.app.resolve(), self.queue.resolve())
+                         if (p := (root / t).resolve()).is_relative_to(root) and p.is_file()), None)
+            if path is None:
                 continue
             text = path.read_text()
             fence = "~" * max(4, 1 + max((len(m) for m in re.findall(r"~+", text)), default=0))
-            out += f"\n\nTemplate (`{t}` in the queue repo):\n\n{fence}{path.suffix.lstrip('.')}\n{text}{fence}"
+            out += f"\n\nTemplate (`{t}`):\n\n{fence}{path.suffix.lstrip('.')}\n{text}{fence}"
         return out
 
     # ---- releases: a queue issue that runs the repo's promote workflow (no Claude run) ---------------------------
@@ -8837,7 +8877,7 @@ class Runner:
             if self.readonly:
                 return
             (self.state / STOP_FILE).unlink(missing_ok=True)  # asked for before this run: it is on the new version
-            sha, at, subject = (run(["git", "-C", self.queue, "log", "-1", "--format=%H%n%cI%n%s"], check=False)
+            sha, at, subject = (run(["git", "-C", self.app, "log", "-1", "--format=%H%n%cI%n%s"], check=False)
                                 .stdout.strip().split("\n", 2) + ["", "", ""])[:3]
             version = {"sha": sha, "at": at, "subject": subject, "channel": self.cfg.get("self", {}).get("channel", "main")}
             before = (self.read_json(UI_FILE, {}).get("version") or {}).get("sha")
@@ -8849,9 +8889,14 @@ class Runner:
             self.emit("updated", sha=sha, before=before, subject=subject)
 
     def pull_queue(self) -> None:
-        """Pick up PAUSE, config and prompt edits made during the run. The runner's own code changes on the next run."""
-        p = self.git_auth("-C", self.queue, "pull", "--quiet", "--ff-only", check=False)
-        if p.returncode == 0 and not self.readonly:
+        """Pick up PAUSE, config and prompt edits made during the run. The runner's own code changes on the next run.
+        The app is pulled only where run-queue.sh keeps it, and only on `main`: a tag is checked out between runs, and
+        code run from anywhere else is somebody's working copy."""
+        pulls = [self.queue]
+        if self.cfg.get("self", {}).get("channel", "main") == "main" and self.app == (self.home / "app").resolve():
+            pulls.append(self.app)
+        ok = [self.git_auth("-C", d, "pull", "--quiet", "--ff-only", check=False).returncode == 0 for d in pulls]
+        if all(ok) and not self.readonly:
             (self.state / LAST_PULL_FILE).write_text(f"{utcnow():%Y-%m-%dT%H:%M:%SZ}\n")
 
     def code_changed(self) -> bool:

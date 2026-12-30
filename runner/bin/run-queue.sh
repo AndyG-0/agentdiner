@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
-# Entry point for systemd (and for manual runs). Refreshes the queue repo checkout (config, prompts,
-# PAUSE file and this runner) from main or from the `[self] channel` tag, then runs runner.py. Every argument is passed through, e.g. --dry-run.
+# Entry point for systemd (and for manual runs). Updates both checkouts, <home>/queue (your settings and PAUSE file, from
+# its branch) and <home>/app (this code, from main or the `[self] channel` tag), then runs runner.py. Every argument is
+# passed through, e.g. --dry-run.
 # Wrapped in main() so that a `git pull` that changes this file can't corrupt the running bash.
 main() {
   set -euo pipefail
@@ -13,32 +14,38 @@ main() {
   fi
   local token channel pulled=1
   token="$(sed -n 's/^GH_TOKEN=//p' "$home/secrets/gh-bot.env")"
-  qgit() {
-    GH_TOKEN="$token" GIT_TERMINAL_PROMPT=0 git -C "$home/queue" \
+  bgit() {  # git with the bot's token, which only github.com gets
+    GH_TOKEN="$token" GIT_TERMINAL_PROMPT=0 git \
       -c credential.helper= \
-      -c credential.helper='!f() { test "$1" = get && echo username=x-access-token && echo "password=$GH_TOKEN"; }; f' \
+      -c credential.https://github.com.helper='!f() { test "$1" = get && echo username=x-access-token && echo "password=$GH_TOKEN"; }; f' \
       "$@"
   }
-  # The release channel this server runs: [self] channel in local.toml. main (the default) follows the branch;
+  follow_main() {
+    { git -C "$1" symbolic-ref -q HEAD >/dev/null || bgit -C "$1" checkout --quiet main; } \
+      && bgit -C "$1" pull --quiet --ff-only
+  }
+  follow_tag() {
+    bgit -C "$1" fetch --quiet --tags --force origin && bgit -C "$1" checkout --quiet --detach "refs/tags/$2"
+  }
+  # Your settings: always the branch.
+  follow_main "$home/queue" \
+    || { pulled=0; echo "warning: updating $home/queue failed; using the settings as they are" >&2; }
+  # The code: the release channel this server runs, [self] channel in local.toml. main (the default) follows the branch;
   # edge or stable check out that moving git tag, so the server only changes when the channel is promoted.
   channel="$(python3 -c 'import sys, tomllib; print((tomllib.load(open(sys.argv[1], "rb")).get("self") or {}).get("channel", "main"))' \
     "$home/local.toml" 2>/dev/null || echo main)"
   case "$channel" in
-    edge|stable)
-      { qgit fetch --quiet --tags --force origin && qgit checkout --quiet --detach "refs/tags/$channel"; } \
-        || { pulled=0; echo "warning: queue repo update to tag $channel failed; using the existing checkout" >&2; } ;;
-    *)
-      { { git -C "$home/queue" symbolic-ref -q HEAD >/dev/null || qgit checkout --quiet main; } \
-        && qgit pull --quiet --ff-only; } || { pulled=0; echo "warning: queue repo pull failed; using the existing checkout" >&2; } ;;
-  esac
+    edge|stable) follow_tag "$home/app" "$channel" ;;
+    *) follow_main "$home/app" ;;
+  esac || { pulled=0; echo "warning: updating $home/app ($channel) failed; using the code as it is" >&2; }
   if [ "$pulled" = 1 ]; then  # shown on the dashboard
     date -u +%Y-%m-%dT%H:%M:%SZ > "$home/state/last-pull" || true
   fi
   unset token
   # Rebuild the agent image if a merged change touched runner/container/ or the Claude Code version.
   # A failed build is not fatal: the run continues with the previous image.
-  CLAUDE_RUNNER_HOME="$home" "$home/queue/runner/bin/build-image.sh" --if-changed >&2 \
+  CLAUDE_RUNNER_HOME="$home" "$home/app/runner/bin/build-image.sh" --if-changed >&2 \
     || echo "warning: image rebuild failed; using the existing image" >&2
-  exec python3 "$home/queue/runner/bin/runner.py" --home "$home" "$@"
+  exec python3 "$home/app/runner/bin/runner.py" --home "$home" "$@"
 }
 main "$@"; exit

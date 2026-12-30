@@ -1,9 +1,15 @@
 #!/usr/bin/env bash
 # One-time setup, run AS the claude-runner user (see docs/manual.md, "Server setup"). Safe to re-run.
-# Usage: install.sh owner/claude-queue [--enable-timer]
+# Needs this repo checked out in <home>/app. Clones your instance (the private repo with your settings) to <home>/queue.
+# Usage: install.sh owner/my-queue [--enable-timer]
 set -euo pipefail
-queue_repo="${1:?usage: $0 owner/claude-queue [--enable-timer]}"
+queue_repo="${1:?usage: $0 owner/my-queue [--enable-timer]}"
 home="${CLAUDE_RUNNER_HOME:-/srv/claude-runner}"
+
+here="$(cd "$(dirname "$(readlink -f "$0")")/../.." && pwd)"
+if [[ "$here" != "$(readlink -f "$home/app")" ]]; then
+  echo "this checkout has to be $home/app (it is $here): the systemd units and updates use that path" >&2; exit 1
+fi
 
 mkdir -p "$home"/{secrets,mirrors,work,logs,state}
 chmod 700 "$home/secrets"
@@ -20,15 +26,15 @@ fi
 if [[ ! -d "$home/queue/.git" ]]; then
   GH_TOKEN="$(sed -n 's/^GH_TOKEN=//p' "$home/secrets/gh-bot.env")" GIT_TERMINAL_PROMPT=0 git \
     -c credential.helper= \
-    -c credential.helper='!f() { test "$1" = get && echo username=x-access-token && echo "password=$GH_TOKEN"; }; f' \
+    -c credential.https://github.com.helper='!f() { test "$1" = get && echo username=x-access-token && echo "password=$GH_TOKEN"; }; f' \
     clone --quiet "https://github.com/$queue_repo.git" "$home/queue"
 fi
 
-CLAUDE_RUNNER_HOME="$home" "$home/queue/runner/bin/build-image.sh"
+CLAUDE_RUNNER_HOME="$home" "$home/app/runner/bin/build-image.sh"
 
 mkdir -p ~/.config/systemd/user
-sed "s#/srv/claude-runner#$home#g" "$home/queue/runner/systemd/claude-queue.service" > ~/.config/systemd/user/claude-queue.service
-cp "$home/queue/runner/systemd/claude-queue.timer" ~/.config/systemd/user/
+sed "s#/srv/claude-runner#$home#g" "$home/app/runner/systemd/claude-queue.service" > ~/.config/systemd/user/claude-queue.service
+cp "$home/app/runner/systemd/claude-queue.timer" ~/.config/systemd/user/
 systemctl --user daemon-reload
 systemd-analyze --user verify ~/.config/systemd/user/claude-queue.service ~/.config/systemd/user/claude-queue.timer || true
 
@@ -36,6 +42,6 @@ if [[ "${2:-}" == "--enable-timer" ]]; then
   systemctl --user enable --now claude-queue.timer
   systemctl --user list-timers claude-queue.timer
 else
-  echo "Installed. Try: $home/queue/runner/bin/run-queue.sh --dry-run"
+  echo "Installed. Try: $home/app/runner/bin/run-queue.sh --dry-run"
   echo "Enable when ready: systemctl --user enable --now claude-queue.timer"
 fi

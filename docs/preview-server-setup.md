@@ -213,7 +213,7 @@ The next runner fire writes the address into the previewer's config:
 As `claude-runner`:
 
 ```sh
-/srv/claude-runner/queue/runner/bin/run-queue.sh --preview octo-owner/media-app#140
+/srv/claude-runner/app/runner/bin/run-queue.sh --preview octo-owner/media-app#140
 ```
 
 That requests a preview of the PR that added media-app's contract, and posts a "Preview: queued" comment on it.

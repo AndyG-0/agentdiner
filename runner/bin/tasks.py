@@ -57,7 +57,7 @@ def store_problem(cfg: dict, state: Path) -> str | None:
         return None
     return (
         f"config.toml asks for the {want!r} task store, but tasks are still in {have!r}. To move them, run on the "
-        f"server: queue/runner/bin/migrate-to-{want}.sh"
+        f"server: app/runner/bin/migrate-to-{want}.sh"
     )
 
 

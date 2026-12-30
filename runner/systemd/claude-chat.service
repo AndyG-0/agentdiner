@@ -10,7 +10,7 @@ Wants=network-online.target
 Type=oneshot
 Environment=CLAUDE_RUNNER_HOME=/srv/claude-runner
 UnsetEnvironment=ANTHROPIC_API_KEY
-ExecStart=/usr/bin/python3 /srv/claude-runner/queue/runner/bin/runner.py --home /srv/claude-runner --chat
+ExecStart=/usr/bin/python3 /srv/claude-runner/app/runner/bin/runner.py --home /srv/claude-runner --chat
 ExecStopPost=-/bin/sh -c 'podman ps -q --filter name=^cqchat- | xargs -r podman rm -f'
 TimeoutStartSec=2h
 TimeoutStopSec=60

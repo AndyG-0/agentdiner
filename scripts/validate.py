@@ -27,6 +27,12 @@ def err(where: str, msg: str) -> None:
     errors.append(f"{where}: {msg}")
 
 
+def own_or_default(name: str) -> Path:
+    """The instance's own MAINTENANCE.md or STANDARDS.md, if it has one, otherwise the default (as the runner does)."""
+    own = INSTANCE / name
+    return own if own.is_file() else ROOT / name
+
+
 def load_runner():
     spec = importlib.util.spec_from_file_location("runner", ROOT / "runner" / "bin" / "runner.py")
     mod = importlib.util.module_from_spec(spec)
@@ -88,6 +94,11 @@ def check_config() -> dict:
     gh = cfg.get("github", {})
     if gh.get("queue_repo") and not re.fullmatch(runner.REPO_PATTERN, gh["queue_repo"]):
         err("config.toml", f"queue_repo {gh['queue_repo']!r} is not owner/name")
+    for key, val in cfg.get("self", {}).items():
+        if key != "repo":
+            err("config.toml", f"[self] unknown key {key!r}" + (" (it goes in local.toml)" if key == "channel" else ""))
+        elif not isinstance(val, str) or not re.fullmatch(runner.REPO_PATTERN, val):
+            err("config.toml", f"[self] repo {val!r} is not owner/name")
     if gh.get("owner") and gh.get("bot") and gh["owner"].lower() == gh["bot"].lower():
         err("config.toml", "owner and bot must be different accounts")
     if gh.get("data_branch"):
@@ -265,7 +276,7 @@ def check_repos(cfg: dict) -> None:
     extra = set(repos) - {"repo"}
     if extra:
         err("repos.toml", f"unexpected top-level keys {sorted(extra)} (entries go under [repo.\"owner/name\"])")
-    items = runner.parse_maintenance((ROOT / "MAINTENANCE.md").read_text())
+    items = runner.parse_maintenance(own_or_default("MAINTENANCE.md").read_text())
     item_ids = {i.id for i in items}
     for name in sorted(item_ids & set(runner.AUTO_MERGE_CATEGORIES)):
         err("MAINTENANCE.md", f"item id {name!r} is reserved for the auto-merge levels")
@@ -368,7 +379,7 @@ STANDARDS_KEYS = {"enabled": bool, "audit_hours": (int, float), "proposals": boo
 
 def check_standards() -> list:
     """STANDARDS.md parses, with unique ids, a known fix kind and `after` pointing at an earlier item."""
-    path = ROOT / "STANDARDS.md"
+    path = own_or_default("STANDARDS.md")
     if not path.exists():
         return []
     text = path.read_text()
@@ -388,10 +399,11 @@ def check_standards() -> list:
         if not s.text:
             err("STANDARDS.md", f"item {s.id!r} has no description")
         for t in s.templates:
-            if not (ROOT / t).is_file():
-                err("STANDARDS.md", f"item {s.id!r}: template {t!r} is not a file in this repo")
+            template = next((p for p in (ROOT / t, INSTANCE / t) if p.is_file()), None)
+            if template is None:
+                err("STANDARDS.md", f"item {s.id!r}: template {t!r} is not a file in this repo or the instance")
             elif t.endswith((".yml", ".yaml")) and "workflow" in s.text:
-                for problem in runner.lint_workflow((ROOT / t).read_text()):
+                for problem in runner.lint_workflow(template.read_text()):
                     err(t, f"fails the workflow checks: {problem}")
         seen.add(s.id)
     return items

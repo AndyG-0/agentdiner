@@ -34,7 +34,7 @@ chmod 600 "$env_file"
 mkdir -p "$units"
 # The dashboard starts claude-actions and claude-chat when it needs them.
 for unit in claude-dashboard.service claude-actions.service claude-chat.service; do
-  sed "s#/srv/claude-runner#$home#g" "$home/queue/runner/systemd/$unit" > "$units/$unit"
+  sed "s#/srv/claude-runner#$home#g" "$home/app/runner/systemd/$unit" > "$units/$unit"
 done
 systemctl --user daemon-reload
 systemctl --user enable claude-dashboard.service

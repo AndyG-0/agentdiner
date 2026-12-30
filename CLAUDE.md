@@ -70,7 +70,10 @@ Running it for real needs the server (`/srv/claude-runner`, secrets, podman). Th
 
 ## Gotchas
 
-- **Merging deploys.** The server pulls `main` (or the `[self] channel` tag) before every run; a change to
+- **Two checkouts.** `self.app` is this repo (code, prompts, defaults), `self.queue` the owner's private instance
+  (settings, memory). Never run code or read prompts from `self.queue`. A rule that protects the runner's own files uses
+  `is_own(repo)`, not a comparison with `queue_repo`.
+- **Merging deploys.** Servers pull `main` (or the `[self] channel` tag) into `<home>/app` before every run; a change to
   `runner/container/` rebuilds the image; `runner/systemd/` needs `install.sh` again.
 - **Agent image user.** The image runs as `node` (uid 1000) and `podman_base()` passes
   `--userns=keep-id:uid=1000,gid=1000`. Change `USER` in the Containerfile and `AGENT_UID` in `runner.py` together.

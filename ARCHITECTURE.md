@@ -14,13 +14,13 @@ does and how to operate it; this file says where things live, how they talk, and
 | Agent | `runner/container/` | one rootless Podman container per task, as the image's `node` user | `claude -p` with no GitHub credential. Sees only `/work` (the clone), `/out` (result), `/cfg` (read-only settings and prompt), a kept session home at `/claude` when the task has one, and, for MCP, `/mcp-auth`. |
 | Dashboard | `runner/bin/dashboard.py`, `api.py`, `dashboard_tasks.py`; UI in `runner/dashboard-app/`, built into `runner/bin/dashboard-ui/dist/` | `claude-runner`, `claude-dashboard.service` | Web page and `/api/v1` on the LAN. Reads state and logs; its buttons write request files or start `claude-queue`, `claude-actions` (`runner.py --pr-actions`) or `claude-chat` (`runner.py --chat`). |
 | Previewer | `runner/bin/previewer.py`, `cq-gate.py` | `claude-preview`, a separate user with no GitHub token | Builds and runs per-PR preview stacks and edge copies with `podman compose`. |
-| Config | From the instance (example: `examples/instance/`): `config.toml`, `repos.toml`, `memory/`. From this repo: `MAINTENANCE.md`, `STANDARDS.md`, `prompts/` | read from the checkout on `main` (or the `[self] channel` tag) | What the runner may do, for which repos, with which prompts. |
+| Config | The instance, a private repo (example: `examples/instance/`): `config.toml`, `repos.toml`, `memory/`, and its own `MAINTENANCE.md` or `STANDARDS.md` if it has one. This repo: the defaults of those two, and `prompts/` | read from `<home>/queue` (the instance, on `main`) and `<home>/app` (this repo, on `main` or the `[self] channel` tag) | What the runner may do, for which repos, with which prompts. |
 | Checks | `scripts/validate.py`, `runner/tests/` | CI and the clean test re-run | Config, sandbox and prompt checks; unit tests for the runner. |
 
 ### How they talk
 
 ```
-systemd timer ─► run-queue.sh ─► git pull/checkout ─► build-image.sh --if-changed ─► runner.py
+systemd timer ─► run-queue.sh ─► update queue/ and app/ ─► build-image.sh --if-changed ─► runner.py
 runner.py ─► gh / git (bot token) ─────────────────────────────────────────► GitHub
 runner.py ─► podman run (agent image) ─► /out/result.json + commits in /work ─► runner.py
 runner.py ─► bare mirror (fetch the agent's branch via neutralised upload-pack) ─► checks ─► push claude/*
@@ -39,6 +39,8 @@ dashboard.py ─► state/*.json, state/*.db, logs/ (read) ; request files, syst
 
 | Where | What |
 |---|---|
+| `/srv/claude-runner/app/` | This repo's checkout: the code that runs, and the prompts. `runner.py` finds it from its own path (`APP_DIR`). |
+| `/srv/claude-runner/queue/` | The instance's checkout: settings, allowlist, memory, `PAUSE`. Nothing in it is ever executed. |
 | `/srv/claude-runner/state/` | Runner state: `tasks.db` (local task store), `metrics.db`, `ui.json` and `events.jsonl` (what the dashboard shows), `followups.json`, `gates.json`, `confidence.json`, `cooldown.json`, `lock`, `image.hash`, and the other JSON records the manual names. |
 | `/srv/claude-runner/work/<task>/` | The task's clone (mounted as `/work`), its `/out`, the clean test re-run checkouts, kept session homes. |
 | `/srv/claude-runner/logs/` | Per-run logs: the rendered prompt, `podman-cmd.txt`, `stream.jsonl`, `claude.json`, `verify.log`. |
@@ -73,6 +75,9 @@ dashboard.py ─► state/*.json, state/*.db, logs/ (read) ; request files, syst
   keep-id mapping mean what the agent writes is still owned by `claude-runner`, so the runner can read and delete it.
 - **Files as the interface between users.** `claude-runner` and `claude-preview` are separate Unix users so a preview
   (third-party code) can't reach the bot token; the spool directory is the only channel.
+- **Code and settings are two repos.** The code is public and the same for everyone; accounts, repo names and memory
+  stay in a private repo. A PR to either can change what the runner does, so `Runner.is_own()` covers both: the owner
+  merges those files by hand. The app's repo is read from its checkout's `origin`, so a setting can't unprotect it.
 - **Releases are git tags.** This repo ships no image: `edge.yml` moves the `edge` tag on every push to `main`,
   `promote.yml` (`scripts/release.sh`) makes a `vX.Y.Z` release and moves `stable`, and `run-queue.sh` checks out
   the tag named by `[self] channel`.

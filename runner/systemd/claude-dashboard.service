@@ -7,7 +7,7 @@ StartLimitIntervalSec=0
 
 [Service]
 Environment=CLAUDE_RUNNER_HOME=/srv/claude-runner
-ExecStart=/usr/bin/python3 /srv/claude-runner/queue/runner/bin/dashboard.py
+ExecStart=/usr/bin/python3 /srv/claude-runner/app/runner/bin/dashboard.py
 # It exits when its code or settings change, so a merged update takes effect by itself.
 Restart=always
 RestartSec=5

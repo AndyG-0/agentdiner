@@ -9,7 +9,7 @@ Wants=network-online.target
 Type=oneshot
 Environment=CLAUDE_RUNNER_HOME=/srv/claude-runner
 UnsetEnvironment=ANTHROPIC_API_KEY
-ExecStart=/usr/bin/python3 /srv/claude-runner/queue/runner/bin/runner.py --home /srv/claude-runner --pr-actions
+ExecStart=/usr/bin/python3 /srv/claude-runner/app/runner/bin/runner.py --home /srv/claude-runner --pr-actions
 TimeoutStartSec=10min
 NoNewPrivileges=true
 Nice=10

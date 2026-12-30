@@ -370,10 +370,10 @@ class Dashboard:
         return read_feed(path, offset, seen) if path else None
 
     def checkout(self) -> dict:
-        """The commit in the queue checkout (local git only)."""
+        """The commit in the app's checkout (local git only)."""
         now = time.monotonic()
         if not self._head[1] or now - self._head[0] > 10:
-            p = R.run(["git", "-C", self.queue, "log", "-1", "--format=%H%n%cI%n%s"], check=False)
+            p = R.run(["git", "-C", R.APP_DIR, "log", "-1", "--format=%H%n%cI%n%s"], check=False)
             sha, at, subject = (p.stdout.strip().split("\n", 2) + ["", "", ""])[:3]
             self._head = (now, {"sha": sha, "at": at, "subject": subject})
         return self._head[1]

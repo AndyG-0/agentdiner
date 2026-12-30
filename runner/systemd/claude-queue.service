@@ -6,7 +6,7 @@ Wants=network-online.target
 [Service]
 Type=oneshot
 Environment=CLAUDE_RUNNER_HOME=/srv/claude-runner
-ExecStart=/srv/claude-runner/queue/runner/bin/run-queue.sh
+ExecStart=/srv/claude-runner/app/runner/bin/run-queue.sh
 # A stop (systemctl --user stop claude-queue) must also kill the agent container, which runs in its own scope.
 ExecStopPost=/bin/sh -c 'podman ps -q --filter name=^cq- | xargs -r podman rm -f'
 TimeoutStartSec=12h
