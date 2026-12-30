@@ -14,9 +14,6 @@ fi
 mkdir -p "$home"/{secrets,mirrors,work,logs,state}
 chmod 700 "$home/secrets"
 [[ -f "$home/secrets/gh-bot.env" ]] || { echo "missing $home/secrets/gh-bot.env (see docs/manual.md)" >&2; exit 1; }
-if [[ ! -f "$home/secrets/claude.env" && ! -f "$home/secrets/claude-api.env" ]]; then
-  echo "missing $home/secrets/claude.env, or claude-api.env with an API key (see docs/manual.md)" >&2; exit 1
-fi
 for f in gh-bot.env claude.env claude-api.env; do
   if [[ -f "$home/secrets/$f" ]]; then chmod 600 "$home/secrets/$f"; fi
 done
@@ -34,6 +31,21 @@ if [[ ! -d "$home/queue/.git" ]]; then
     -c credential.https://github.com.helper='!f() { test "$1" = get && echo username=x-access-token && echo "password=$GH_TOKEN"; }; f' \
     clone --quiet "https://github.com/$queue_repo.git" "$home/queue"
 fi
+
+# At least one of the CLIs that config.toml turns on needs a login.
+python3 - "$home" <<'PY'
+import sys, tomllib
+from pathlib import Path
+home = Path(sys.argv[1])
+sys.path.insert(0, str(home / "app/runner/bin"))
+import clis
+cfg = tomllib.loads((home / "queue/config.toml").read_text())
+on = {n: s.auth == clis.routing.API_KEY for n, s in clis.routing.setups(cfg).items() if s.enabled and n in clis.CLIS}
+wrong = {n: p for n, key in on.items() if (p := clis.CLIS[n].login_problem(home / "secrets", key))}
+for name, problem in wrong.items():
+    print(f"{clis.CLIS[name].label} has no login: {problem} (see docs/manual.md)", file=sys.stderr)
+sys.exit(len(wrong) == len(on))
+PY
 
 CLAUDE_RUNNER_HOME="$home" "$home/app/runner/bin/build-image.sh" --if-changed
 

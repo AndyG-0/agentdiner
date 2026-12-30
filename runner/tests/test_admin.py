@@ -3,6 +3,7 @@ systemd and podman."""
 
 import contextlib
 import io
+import json
 import os
 import shutil
 import sqlite3
@@ -445,6 +446,43 @@ class DoctorTests(test_instance.Folders):
             self.assertEqual(self.levels(A.login_checks(self.s, {})), [level], text)
         cfg = {"cli": {"claude": {"auth": "api_key"}, "nope": {}}}
         self.assertEqual(self.levels(A.login_checks(self.s, cfg)), ["fail", "fail"])
+
+    def test_log_in_to_another_cli(self) -> None:
+        cfg = {"cli": {"claude": {}, "codex": {"version": "1.0", "model": "m"}}, "container": {"image": "img"}}
+        login = {"tokens": {"access_token": "a", "refresh_token": "r"}}
+        wait = self.s.state / "cooldown-codex.json"
+        ran: list[list[str]] = []
+
+        def podman(cmd: list[str], **_: Any) -> Any:
+            ran.append(cmd)
+            home = Path(next(a for a in cmd if a.endswith(":Z")).split(":")[0])
+            if saves:
+                (home / "auth.json").write_text(json.dumps(login))
+            return subprocess.CompletedProcess(cmd, code)
+
+        out = io.StringIO()
+        with (
+            mock.patch.object(A.Server, "config", lambda _: cfg),
+            mock.patch.object(A.Server, "script", return_value=0),
+            mock.patch.object(A.subprocess, "run", podman),
+            contextlib.redirect_stdout(out),
+        ):
+            for name, why in (("nope", "isn't supported"), ("claude", "claude setup-token"), ("agy", "turn")):
+                with self.assertRaisesRegex(A.Stop, why):
+                    A.login(self.s, name)
+            self.assertEqual(ran, [])
+            for saves, code, why in ((False, 1, "ended with an error"), (False, 0, "saved no login")):
+                with self.assertRaisesRegex(A.Stop, why):
+                    A.login(self.s, "codex")
+            saves, code = True, 0
+            for reason, stays in (("session usage limit", True), (A.clis.routing.LOGIN_ENDED, False)):
+                wait.write_text(json.dumps({"until": "2030-01-01T00:00:00+00:00", "reason": reason}))
+                self.assertEqual(A.login(self.s, "codex"), 0)
+                self.assertIs(wait.exists(), stays)
+        self.assertEqual(ran[-1][-4:], ["img", "codex", "login", "--device-auth"])
+        folder = self.s.secrets / "codex"
+        self.assertEqual([p.name for p in folder.iterdir()], ["login.json"])
+        self.assertEqual(json.loads((folder / "login.json").read_text()), login)
 
     def test_secrets_others_can_read(self) -> None:
         self.assertEqual(self.levels(A.secret_checks(self.s)), ["ok"])

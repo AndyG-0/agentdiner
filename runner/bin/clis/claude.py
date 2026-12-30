@@ -56,18 +56,6 @@ class Claude(Cli):
     def session_file(self, session: str) -> Path:
         return Path("projects", "-work", f"{session}.jsonl")
 
-    def settings_files(
-        self, cfgdir: Path, defaults: Path, allow: list[str], deny: list[str], only: bool = False
-    ) -> None:
-        settings = json.loads(defaults.read_text())
-        rules = settings["permissions"]
-        rules["allow"] = [*([] if only else rules["allow"]), *allow]
-        rules["deny"] = [*rules["deny"], *deny]
-        (cfgdir / "settings.json").write_text(json.dumps(settings, indent=2))
-
-    def mcp_files(self, cfgdir: Path, servers: dict) -> None:
-        (cfgdir / "mcp.json").write_text(json.dumps({"mcpServers": servers}, indent=2))
-
     def command(self, run: Launch) -> list[str]:
         return [
             *("claude", "-p"),

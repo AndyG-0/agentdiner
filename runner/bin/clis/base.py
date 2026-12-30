@@ -23,12 +23,18 @@ Whether a task succeeded is not the CLI's to say: that is /out/result.json, whic
 
 from __future__ import annotations
 
+import contextlib
 import dataclasses
 import json
+import re
 from collections.abc import Iterator
 from pathlib import Path
 
 OVER_BUDGET = "error_max_budget_usd"  # a result's subtype: it stopped at Launch.budget
+
+
+class LoginError(RuntimeError):
+    """The CLI's login can't be used for a run now. The text says why."""
 
 
 @dataclasses.dataclass(frozen=True)
@@ -61,6 +67,8 @@ class Cli:
         str, ...
     ] = ()  # environment variables with its login: never passed on, see SECRET_ENV in runner.py
     can: frozenset[str] = frozenset()  # resume, mcp, no_tools, turn_cap, limit_report, permission_rules, cost
+    login_over: re.Pattern[str] | None = None  # what its errors say when the login has ended
+    watched = False  # whether stuck() has to see what it writes to stderr, while it runs
 
     # ---- a launch ------------------------------------------------------------------------------------
     def login_file(self, secrets: Path, api_key: bool = False) -> Path:
@@ -83,6 +91,11 @@ class Cli:
         """podman's options for the environment of every run."""
         return []
 
+    @contextlib.contextmanager
+    def ready(self, secrets: Path, cfgdir: Path) -> Iterator[None]:
+        """Around the run: what login_args() mounts has to exist meanwhile. LoginError if it can't."""
+        yield
+
     def home_args(self, home: Path, at: str) -> list[str]:
         """podman's options to keep the CLI's own files, with its sessions, in the folder `home`, seen as `at`."""
         raise NotImplementedError
@@ -95,12 +108,24 @@ class Cli:
         self, cfgdir: Path, defaults: Path, allow: list[str], deny: list[str], only: bool = False
     ) -> None:
         """Write the permission rules into /cfg: the ones in `defaults` (runner/container/settings.json) and these. With
-        `only`, nothing but `allow` is allowed."""
-        raise NotImplementedError
+        `only`, nothing but `allow` is allowed. The rules are in Claude Code's form."""
+        settings = json.loads(defaults.read_text())
+        rules = settings["permissions"]
+        rules["allow"] = [*([] if only else rules["allow"]), *allow]
+        rules["deny"] = [*rules["deny"], *deny]
+        (cfgdir / "settings.json").write_text(json.dumps(settings, indent=2))
+
+    def mcp_usable(self, server: dict) -> bool:
+        """Whether this CLI can use an MCP server (one of mcp_files()'s `servers`)."""
+        return "mcp" in self.can
 
     def mcp_files(self, cfgdir: Path, servers: dict) -> None:
-        """Write the settings of the MCP servers into /cfg."""
-        raise NotImplementedError
+        """Write the settings of the MCP servers into /cfg, in Claude Code's form."""
+        (cfgdir / "mcp.json").write_text(json.dumps({"mcpServers": servers}, indent=2))
+
+    def stdin(self, system: str, prompt: str, cfgdir: Path) -> str:
+        """What a run gets on stdin. `system`: the text of /cfg/system.md, for a CLI that can't be pointed to it."""
+        return prompt
 
     def command(self, run: Launch) -> list[str]:
         raise NotImplementedError
@@ -118,6 +143,11 @@ class Cli:
         """'session', 'weekly' or None: which usage limit an error text is about."""
         raise NotImplementedError
 
+    def stuck(self, line: str) -> bool:
+        """Whether this line on stderr says that the CLI now waits for a usage limit to end, which can take days. The
+        runner stops it then. Only if `watched`."""
+        return False
+
     def read(self, stream: Path, words: tuple[str, ...] = ()) -> Iterator[dict]:
         """The messages of a whole transcript. None if there is no such file."""
         try:
@@ -131,8 +161,9 @@ class Cli:
         """Whether the model answered at all in this run."""
         return any(m.get("type") == "assistant" for m in self.read(stream))
 
-    def last_result(self, stream: Path) -> tuple[str, dict]:
-        """From a transcript: (the last `result` message as JSON, the last rate_limit_event's info). The last result
+    def last_result(self, stream: Path, model: str = "") -> tuple[str, dict]:
+        """From a transcript: (the last `result` message as JSON, the last rate_limit_event's info). `model`: the one the
+        run was started with, for a CLI that doesn't say which one it used. The last result
         counts, as a background task's notification can start another turn after one. Without a result, only lines that
         aren't JSON are returned (an error the CLI printed before it could start), never the messages themselves: they
         hold the agent's text, and a mention of a usage limit there must not look like a real one to classify()."""
@@ -158,7 +189,9 @@ class Cli:
         self, exit_code: int | None, timed_out: bool, out: str, err: str, result: dict | None
     ) -> tuple[str, str | None]:
         """How a run ended: (outcome, detail), from last_result()'s text, stderr and the agent's result.json. Outcomes:
-        usage_limit, timeout, failed, needs_input, done."""
+        usage_limit, timeout, failed, needs_input, done. The detail of a usage_limit is which one: session, weekly, cap
+        (what an API key may spend) or login. That one is no limit, but it is the same for the queue: this CLI can't
+        work for now, and the task isn't to blame."""
         final: dict = {}
         try:
             final = json.loads(out) if out.strip() else {}
@@ -166,7 +199,10 @@ class Cli:
             pass
         if final.get("is_error") or exit_code not in (0, None) or not final:
             said = [str(final.get("result") or ""), " ".join(final.get("errors") or []), err[-4000:]]
-            kind = self.usage_limit(" ".join([*said, "" if final else out[-4000:]]))
+            text = " ".join([*said, "" if final else out[-4000:]])
+            if self.login_over and (final.get("api_error_status") == 401 or self.login_over.search(text)):
+                return "usage_limit", "login"
+            kind = self.usage_limit(text)
             if final.get("api_error_status") == 429:
                 return "usage_limit", kind or "session"
             if kind:

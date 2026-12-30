@@ -61,6 +61,8 @@ class EveryCli(unittest.TestCase):
 
     def test_the_session_file_stays_in_the_home(self) -> None:
         for cli in self.each():
+            if "resume" not in cli.can:
+                continue
             path = cli.session_file("abc")
             self.assertFalse(path.is_absolute())
             self.assertNotIn("..", path.parts)

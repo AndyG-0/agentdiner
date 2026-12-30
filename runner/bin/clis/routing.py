@@ -33,6 +33,7 @@ SECTION_KEYS = {"enabled", "auth", "version", "model", "models", "window", "dail
 WINDOW_KEYS = {"reset", "hours", "reserve_pct", "session_limit_cooldown_min"}
 SETTINGS = {"order", "kinds"}  # the keys of [cli] that aren't a CLI
 CLAUDE = "claude"
+LOGIN_ENDED = "its login has ended"  # the reason of a cooldown that isn't about a limit
 IMAGE = "localhost/agent-queue-agent:latest"  # built on this machine (build-image.sh)
 EXTRAS = ("browser", "blender")  # the parts of the image that can be left out: see EXTRAS in the Containerfile
 
@@ -107,6 +108,11 @@ def extras(cfg: dict) -> list[str]:
     """The optional parts that the agent's image has. A config from before they were optional has them all."""
     wanted = _table(cfg.get("container")).get("extras")
     return list(EXTRAS) if wanted is None else [e for e in EXTRAS if e in _names(wanted)]
+
+
+def installs(cfg: dict, clis: Mapping[str, Cli]) -> dict[str, str]:
+    """The versions of the CLIs that the agent's image gets, but for Claude Code, which it always has."""
+    return {n: s.version for n, s in setups(cfg).items() if s.enabled and s.version and n in clis and n != CLAUDE}
 
 
 def order(cfg: dict) -> list[str]:

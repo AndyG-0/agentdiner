@@ -23,7 +23,7 @@ release is still to come.
 | CLI | State |
 |---|---|
 | Claude Code | Works today |
-| Antigravity CLI (agy), Codex, OpenCode | Planned |
+| Antigravity CLI (agy), Codex, OpenCode | Experimental: tried against a pretend model server only, not yet with a real plan. Off until you turn it on |
 
 You log in to each CLI yourself, with your own account. Check that the terms of your plan allow unattended use.
 

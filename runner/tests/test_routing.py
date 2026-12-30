@@ -32,7 +32,7 @@ class Third(Other):
         return secrets / "third.env"
 
 
-CLIS = {**clis.CLIS, "other": Other(), "third": Third()}
+CLIS = {"claude": clis.CLIS["claude"], "other": Other(), "third": Third()}
 WINDOW = {"reset": "Friday 00:00 UTC", "hours": 24}
 
 
@@ -172,7 +172,7 @@ class Several(test_burn.Burn):
 
     def setUp(self) -> None:
         super().setUp()
-        for patch in (mock.patch.dict(clis.CLIS, CLIS), mock.patch.dict(self.r.repos["o/app"], {})):
+        for patch in (mock.patch.dict(clis.CLIS, CLIS, clear=True), mock.patch.dict(self.r.repos["o/app"], {})):
             patch.start()
             self.addCleanup(patch.stop)
         self.r.cfg.update(config(cli={"order": ["claude", "third"]}))
@@ -231,6 +231,26 @@ class Several(test_burn.Burn):
         self.assertTrue((self.r.state / "cooldown.json").exists())
         self.assertFalse((self.r.state / "cooldown-third.json").exists())
         self.assertIn("half", self.git("-C", self.calls[1]["mounts"]["/work"], "log", "--format=%s", "--all"))
+
+    def test_a_login_that_has_ended(self) -> None:
+        def ready(cli: Any, *_: Any) -> Any:
+            raise clis.LoginError("it is gone")
+
+        n = self.add()
+        with (
+            mock.patch.object(clis.CLIS["claude"].__class__, "ready", ready),
+            mock.patch.object(self.r, "ntfy") as ntfy,
+        ):
+            self.r.run_loop()
+            told = [c.args[0]["kind"] for c in ntfy.call_args_list]
+            self.assertEqual(told.count("needs_you"), 2)
+            self.r.set_cooldown("login", self.now + dt.timedelta(hours=2), "third")  # still so: nothing new to say
+            self.assertEqual(ntfy.call_count, len(told))
+        self.assertEqual(self.calls, [])
+        for name in ("cooldown.json", "cooldown-third.json"):
+            self.assertEqual(json.loads((self.r.state / name).read_text())["reason"], routing.LOGIN_ENDED)
+        self.assertIsNone(self.r.blocked("claude", self.now + dt.timedelta(hours=2)))
+        self.assertIn("Claude needs a new login", json.dumps(self.bot.view(n, "comments")))
 
     def test_limits_of_all_stop_the_run(self) -> None:
         self.does = lambda mounts: LIMIT

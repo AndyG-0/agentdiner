@@ -25,6 +25,9 @@ terms apply to you.
 | Software | Terms |
 |---|---|
 | Claude Code | [Anthropic's commercial terms](https://www.anthropic.com/legal/commercial-terms) or consumer terms, depending on your account |
+| Codex CLI, if you turn it on | Apache-2.0; [OpenAI's terms](https://openai.com/policies/) for the service |
+| OpenCode, if you turn it on | MIT; the terms of the provider you log in to |
+| Antigravity CLI (agy), if you turn it on | Google's terms for Antigravity |
 | Semgrep | LGPL-2.1 |
 | Semgrep rules | Semgrep Rules License: internal use only, don't pass on an image that contains them |
 | Bandit, Playwright, Playwright MCP | Apache-2.0 |

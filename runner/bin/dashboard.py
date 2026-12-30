@@ -531,6 +531,8 @@ class Dashboard:
             held = self.holding(now) or {"cli": "CLI", "until": cooling}
             if not held["until"]:
                 return f"{what} waits until you resume {held['cli']} in Settings."
+            if held.get("reason") == clis.routing.LOGIN_ENDED:
+                return f"{what} waits until you log in to {held['cli']} again on the server."
             return f"{what} waits for a {held['cli']} usage limit: {cooling}."
         reserve = self.probe.reserve_reason(now)  # work on open PRs doesn't wait for the burn window
         if reserve and not (burning or todo.get("urgent")):
@@ -725,6 +727,8 @@ class Dashboard:
         held = self.holding(now)
         if held and not held["until"]:
             return f"when you resume {held['cli']}"
+        if held and held["reason"] == clis.routing.LOGIN_ENDED:
+            return f"when you log in to {held['cli']} again on the server"
         return f"when the {held['cli'] if held else 'CLI'} usage limit ends"
 
     def cli_held(self, name: str, now: dt.datetime) -> tuple[str, str, str] | None:

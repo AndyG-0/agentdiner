@@ -26,6 +26,7 @@ import socket
 import sqlite3
 import subprocess
 import sys
+import tempfile
 import tomllib
 from collections.abc import Callable, Iterator
 from functools import partial
@@ -857,6 +858,8 @@ class Setup:
         for name, setup in clis.routing.setups(self.s.config()).items():
             if setup.enabled and name in clis.CLIS:
                 cli, key = clis.CLIS[name], setup.auth == clis.routing.API_KEY
+                if isinstance(cli, clis.HomeCli) and not key and cli.login_problem(self.s.secrets):
+                    login(self.s, name)
                 wait_for(
                     partial(cli.login_problem, self.s.secrets, key),
                     f"{cli.label}: {cli.login_help(self.s.secrets, key)}",
@@ -902,6 +905,48 @@ class Setup:
         )
 
 
+def login(s: Server, name: str) -> int:
+    """Run a CLI's own login in the agent's image, with an empty home, and keep what it saved."""
+    cli, cfg = clis.CLIS.get(name), clis.routing.fill_old(s.config())
+    if cli is None:
+        raise Stop(f"{name!r} isn't supported: use one of {', '.join(clis.CLIS)}")
+    if not isinstance(cli, clis.HomeCli):
+        raise Stop(f"{cli.label} has no login here. {cli.login_help(s.secrets)}")
+    if name not in clis.routing.installs(cfg, clis.CLIS):
+        raise Stop(f"turn {cli.label} on in config.toml first: [cli.{name}] with enabled = true and a version")
+    step(f"{cli.label}'s login")
+    if s.script("build-image.sh", "--if-changed"):
+        raise Stop("the agent's image can't be built: see above")
+    folder = s.secrets / name
+    folder.mkdir(mode=0o700, parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory(dir=folder, prefix="login-") as home:
+        user = f"--userns=keep-id:uid={R.AGENT_UID},gid={R.AGENT_UID}"
+        run = [
+            "podman",
+            "run",
+            "--rm",
+            "-it",
+            user,
+            "-v",
+            f"{home}:{cli.at}:Z",
+            *cli.env_args(),
+            cfg["claude"]["image"],
+        ]
+        code = subprocess.run([*run, *cli.login_command], env=R.clean_env(**s.env)).returncode
+        if code:
+            raise Stop(f"{cli.label}'s login ended with an error. The login from before, if any, is still there")
+        try:
+            cli.save_login(s.secrets, Path(home))
+        except clis.LoginError as e:
+            raise Stop(str(e)) from None
+    waits = s.state / f"cooldown-{name}.json"
+    with contextlib.suppress(OSError, ValueError, AttributeError):
+        if json.loads(waits.read_text()).get("reason") == clis.routing.LOGIN_ENDED:
+            waits.unlink()
+    print(f"{cli.label} has a login.")
+    return 0
+
+
 def write_secret(path: Path, text: str) -> None:
     path.unlink(missing_ok=True)
     with os.fdopen(os.open(path, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600), "w") as f:
@@ -918,6 +963,8 @@ def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(prog="agent-queue", description="Set up and look after an agent-queue server.")
     sub = ap.add_subparsers(dest="command", required=True)
     sub.add_parser("setup", help="install everything; safe to run again")
+    p = sub.add_parser("login", help="log in to an agent CLI that isn't Claude Code")
+    p.add_argument("cli", help="its name in config.toml, like codex")
     p = sub.add_parser("doctor", help="check the installation")
     p.add_argument("--public", action="store_true", help="hide names and addresses, for a bug report")
     p = sub.add_parser("update", help="get the newest version now")
@@ -934,6 +981,8 @@ def main(argv: list[str] | None = None) -> int:
             return doctor(s, args.public)
         if not s.state.is_dir():
             raise Stop(f"agent-queue is not set up in {s.home}")
+        if args.command == "login":
+            return login(s, args.cli)
         if args.command == "update":
             return update(s, args.then_hold)
         return old_install(s) if args.old_install else rollback(s, args.ref)

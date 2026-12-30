@@ -35,6 +35,7 @@ import shutil
 import statistics
 import subprocess
 import sys
+import threading
 import time
 import tomllib
 import traceback
@@ -95,7 +96,9 @@ COMMENT_MAX = 60_000
 BRANCH_PREFIXES = N.BRANCH_PREFIXES
 SAFE_BRANCH = re.compile(rf"^{N.BRANCH_START}[a-z0-9][a-z0-9._-]*(/[a-z0-9][a-z0-9._-]*)*$")
 REPO_PATTERN = r"[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+"
-SECRET_ENV = ("GH_TOKEN", "GITHUB_TOKEN", "ANTHROPIC_API_KEY", "CLAUDE_CODE_OAUTH_TOKEN")
+SECRET_ENV = ("GH_TOKEN", "GITHUB_TOKEN", "ANTHROPIC_API_KEY", "CLAUDE_CODE_OAUTH_TOKEN",
+              "CODEX_ACCESS_TOKEN", "CODEX_API_KEY", "OPENAI_API_KEY", "OPENCODE_API_KEY", "OPENCODE_AUTH_CONTENT",
+              "GEMINI_API_KEY", "GOOGLE_API_KEY")  # with secret_env of each CLI (clis/)
 # Git credential helper: reads the token from the environment, so it never appears on a command line.
 CRED_HELPER = '!f() { test "$1" = get && echo username=x-access-token && echo "password=$GH_TOKEN"; }; f'
 # Used when fetching from the agent-written checkout: neutralise repo-level config that could run code.
@@ -411,7 +414,8 @@ def startup_note(files: list[str]) -> str:
 # ---- env files: real ones are never read or committed; templates (.env.example) are documentation ---------------
 ENV_TEMPLATE_SUFFIXES = (".example", ".sample", ".template", ".dist")
 SECRET_TEXT = re.compile(r"(gh[pousr]_[A-Za-z0-9]{36,}|github_pat_[A-Za-z0-9_]{40,}|sk-ant-[A-Za-z0-9_-]{20,}"
-                         r"|sk-[A-Za-z0-9]{32,}|xox[abpr]-[A-Za-z0-9-]{10,}|AKIA[0-9A-Z]{16}|AIza[0-9A-Za-z_-]{35}"
+                         r"|sk-[A-Za-z0-9]{32,}|sk-(?:proj|svcacct)-[A-Za-z0-9_-]{20,}"
+                         r"|ya29\.[A-Za-z0-9_-]{30,}|1//0[A-Za-z0-9_-]{30,}|xox[abpr]-[A-Za-z0-9-]{10,}|AKIA[0-9A-Z]{16}|AIza[0-9A-Za-z_-]{35}"
                          r"|-----BEGIN [A-Z ]*PRIVATE KEY-----)")
 ENV_SKIP_DIRS = {".git", "node_modules", ".venv", "venv", "__pycache__", ".tox", "dist", "build"}
 
@@ -3992,17 +3996,32 @@ class Runner:
         return None
 
     def set_cooldown(self, kind: str, now: dt.datetime, cli: str = "") -> None:
-        """No run on this CLI until its limit resets. kind: session, weekly, or cap (the daily spend cap)."""
+        """No run on this CLI until its limit resets. kind: session, weekly, cap (the daily spend cap), or login: that has
+        ended, and is tried again every hour (`agent-queue login` ends the wait)."""
         if kind == "weekly":
             until = self.reset_at(now, cli)[0]
         elif kind == "cap":
             until = dt.datetime.combine(now.date() + dt.timedelta(days=1), dt.time(), dt.UTC)
+        elif kind == "login":
+            until = now + dt.timedelta(hours=1)
+            self.login_ended(cli)
         else:
             until = self.session_reset(now, used_up=True, cli=cli) or \
                 now + dt.timedelta(minutes=self.setup(cli).window.get("session_limit_cooldown_min", 60))
-        reason = "daily spend cap" if kind == "cap" else f"{kind} usage limit"
+        reason = {"cap": "daily spend cap", "login": load_clis().routing.LOGIN_ENDED}.get(kind, f"{kind} usage limit")
         log.warning("%susage limit (%s): cooling down until %s", f"{cli}: " if cli else "", kind, until.isoformat())
         self.write_json(self.state_file("cooldown.json", cli), {"until": until.isoformat(), "reason": reason})
+
+    def login_ended(self, cli: str) -> None:
+        """Tell the owner, once: `agent-queue login` deletes the file that says it was so already."""
+        adapter = load_clis().get(cli)
+        log.warning("%s needs a new login. %s", adapter.label, adapter.login_help(self.secrets))
+        if self.read_json(self.state_file("cooldown.json", cli), {}).get("reason") == load_clis().routing.LOGIN_ENDED:
+            return
+        try:
+            self.ntfy({"kind": "needs_you"})
+        except Exception as e:  # noqa: BLE001
+            log.warning("notifier failed on an ended login: %s", str(e)[-300:])
 
     def limit_reached(self, task: Task, kind: str | None) -> None:
         """A task's run ended at a usage limit: only the CLI it ran on cools down."""
@@ -5475,10 +5494,12 @@ class Runner:
             err = e.stderr.decode() if isinstance(e.stderr, bytes) else (e.stderr or "")
             return None, out, err, True
 
-    def stream_container(self, cmd: list[str], name: str, timeout_s: float, stdin: str, stream: Path):
+    def stream_container(self, cmd: list[str], name: str, timeout_s: float, stdin: str, stream: Path, stuck=None):
         """run_container for the agent: its output goes to `stream` as it is written, so the dashboard can follow it.
-        Returns (exit code, stderr, timed out)."""
+        Returns (exit code, stderr, timed out). `stuck`: gets each line of stderr, and says whether to stop there."""
         stream.unlink(missing_ok=True)  # a new file, so a reader that is part-way through the old one starts over
+        if stuck:
+            return self.watch_container(cmd, name, timeout_s, stdin, stream, stuck)
         with open(stream, "wb") as out:
             try:
                 p = subprocess.run(cmd, input=stdin.encode(), stdout=out, stderr=subprocess.PIPE, timeout=timeout_s,
@@ -5487,6 +5508,45 @@ class Runner:
             except subprocess.TimeoutExpired as e:
                 subprocess.run(["podman", "rm", "-f", name], capture_output=True, env=clean_env())
                 return None, (e.stderr or b"").decode(errors="replace"), True
+
+    @staticmethod
+    def watch_container(cmd: list[str], name: str, timeout_s: float, stdin: str, stream: Path, stuck):
+        """stream_container for a CLI that only says on stderr that it can't go on, and then waits."""
+        lines: list[str] = []
+
+        def remove() -> None:
+            subprocess.run(["podman", "rm", "-f", name], capture_output=True, env=clean_env())
+
+        def feed() -> None:
+            with contextlib.suppress(OSError), p.stdin:
+                p.stdin.write(stdin.encode())
+
+        def watch() -> None:
+            stopped = False
+            for raw in p.stderr:
+                lines.append(raw.decode(errors="replace"))
+                if not stopped and stuck(lines[-1]):
+                    stopped = True
+                    log.info("%s waits for a usage limit: stopped", name)
+                    remove()
+
+        with open(stream, "wb") as out, \
+                subprocess.Popen(cmd, stdin=subprocess.PIPE, stdout=out, stderr=subprocess.PIPE, env=clean_env()) as p:
+            threads = [threading.Thread(target=t, name=f"agent-{t.__name__}", daemon=True) for t in (feed, watch)]
+            for t in threads:
+                t.start()
+            timed_out = False
+            try:
+                p.wait(timeout_s)
+            except BaseException as e:
+                remove()
+                p.kill()
+                if not isinstance(e, subprocess.TimeoutExpired):
+                    raise
+                timed_out = True
+            for t in threads:
+                t.join()
+        return None if timed_out else p.returncode, "".join(lines), timed_out
 
     def mcp_config(self, repo: str | None, chat: bool, cfgdir: Path, cli: str = ""):
         """The owner's MCP servers for this run, in /cfg/mcp.json. Without any, or when the settings or secrets can't be
@@ -5502,8 +5562,12 @@ class Runner:
         for name, news in conf.ended.items():
             if news:
                 self.mcp_ended(name)
+        adapter = load_clis().get(cli)
+        if out := [name for name, server in conf.servers.items() if not adapter.mcp_usable(server)]:
+            log.info("%s can't use these MCP servers, so they are left out: %s", adapter.label, ", ".join(out))
+            conf = conf.without(out)
         if conf.servers:
-            load_clis().get(cli).mcp_files(cfgdir, conf.servers)
+            adapter.mcp_files(cfgdir, conf.servers)
         return conf
 
     def mcp_for_chat(self, repo: str | None) -> str:
@@ -5709,14 +5773,19 @@ class Runner:
         try:
             if flag and flag.parent.is_dir():
                 flag.touch()  # the previewer defers image builds while the agent runs (one heavy job at a time)
-            code, err, timed_out = self.stream_with_mcp(mcp, task.id, cmd, name,
-                                                        self.cfg["limits"]["task_timeout_min"] * 60, prompt,
-                                                        logdir / STREAM_FILE)
+            with cli.ready(self.secrets, cfgdir):
+                code, err, timed_out = self.stream_with_mcp(mcp, task.id, cmd, name,
+                                                            self.cfg["limits"]["task_timeout_min"] * 60,
+                                                            cli.stdin(system, prompt, cfgdir), logdir / STREAM_FILE,
+                                                            *([cli.stuck] if cli.watched else []))
+        except load_clis().LoginError as e:
+            log.warning("%s can't work: %s", cli.label, e)
+            return "usage_limit", "login", {}
         finally:
             if flag:
                 flag.unlink(missing_ok=True)
         self.note_mcp(mcp, logdir / STREAM_FILE, read_at)
-        out, limits = cli.last_result(logdir / STREAM_FILE)
+        out, limits = cli.last_result(logdir / STREAM_FILE, task.model)
         if limits and cli.name == load_clis().DEFAULT:
             self.ui(limits={**limits, "at": utcnow().isoformat()})
             self.pin_burn(logdir / STREAM_FILE)
@@ -5958,7 +6027,10 @@ class Runner:
         if outcome == "usage_limit" and issue and task.kind == "followup":
             self.set_state(issue, "ready" if len(others) < len(task.asked) else "review")  # a later run retries it, on the same PR
         elif outcome == "usage_limit" and issue:
-            self.comment(issue["number"], f"Interrupted by a {load_clis().get(task.cli).label} usage limit. " + (
+            label, held = load_clis().get(task.cli).label, self.cooldown(task.cli, utcnow()) or {}
+            why = f"Interrupted: {label} needs a new login. " if held.get("reason") == load_clis().routing.LOGIN_ENDED \
+                else f"Interrupted by a {label} usage limit. "
+            self.comment(issue["number"], why + (
                 "I'll go on where I stopped when it resets." if goes_on
                 else "Back in the queue; a later run continues from the commits made so far."))
             self.set_state(issue, "ready")

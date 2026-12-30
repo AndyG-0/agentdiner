@@ -452,6 +452,18 @@ class RunConfig:
     ended: dict[str, bool] = field(default_factory=dict)  # left out: the service ended the login. True: news
     limits: dict[str, re.Pattern[str]] = field(default_factory=dict)  # what their failed calls say at the usage limit
 
+    def without(self, names: Collection[str]) -> RunConfig:
+        """The same, but for some servers, of which nothing is left: no secret either."""
+        rules = tuple(f"mcp__{name}__" for name in names)
+        return RunConfig(
+            servers={k: v for k, v in self.servers.items() if k not in names},
+            allow=[rule for rule in self.allow if not f"{rule}__".startswith(rules)],
+            files={k: v for k, v in self.files.items() if k.rsplit(".", 1)[0] not in names},
+            signed_in={k: v for k, v in self.signed_in.items() if k not in names},
+            ended=self.ended,
+            limits={k: v for k, v in self.limits.items() if k not in names},
+        )
+
 
 def _gets(rec: dict, repo: str | None, chat: bool) -> bool:
     """Whether an agent of this kind gets the server when it works on this repo."""

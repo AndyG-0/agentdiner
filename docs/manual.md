@@ -50,7 +50,7 @@ Contents: [How it works](#how-it-works) · [Safety model](#safety-model) · [Usi
 | Runner | `runner/bin/runner.py` | Stdlib only. It makes every decision and every GitHub write. |
 | Task store | `runner/bin/tasks.py` | Every read and change of a task, in one place: GitHub issues, or a database on the server (see [Where tasks live](#where-tasks-live)). The runner loads it. |
 | Metrics | `runner/bin/metrics.py`, `dashboard_metrics.py` | What every run used and got done (see [Metrics](#metrics)). The runner loads the first; the second works out what the dashboard's page shows. |
-| CLI adapters | `runner/bin/clis/` | How the runner starts an agent CLI and reads its output. Claude Code is the only one now. |
+| CLI adapters | `runner/bin/clis/` | How the runner starts an agent CLI and reads its output. Claude Code, and experimental ones for agy, Codex and OpenCode. |
 | Agent | `runner/container/` | A Podman image with a pinned Claude Code version. Disposable, one container per task. |
 | Schedule | `runner/systemd/` | A user timer every 15 min, all week. Each fire exits within seconds unless there is work. |
 
@@ -1027,8 +1027,8 @@ tasks, so an edit takes effect within one task.
 
 ### Several agent CLIs
 
-The queue can spread its work over several agent CLIs, each with its own plan. **So far there is an adapter only for
-Claude Code.** The settings are ready for more, and each new one is off until you add its section.
+The queue can spread its work over several agent CLIs, each with its own plan. Claude Code is the one that is tested.
+[Codex, OpenCode and agy](#codex-opencode-and-agy) are experimental, and off until you add their section.
 
 ```toml
 [cli]
@@ -1080,6 +1080,46 @@ Claude `secrets/claude-api.env` with `ANTHROPIC_API_KEY=…`. The burn window do
 day (UTC) has cost that much, and a run stops when it would go over. The amounts come from what the CLI reports. **A run
 that is cut off, for example by the time limit, reports nothing and isn't counted**, so set a spend limit at the provider
 too. The queue never changes from the subscription to a key by itself.
+
+### Codex, OpenCode and agy
+
+**These three are experimental.** They were tried with the real programs (Codex 0.180.0, OpenCode 1.19.6, agy 1.6.6), but
+against a server that only pretends to be a model. Nobody has used them here with a real plan yet. Start with one
+unimportant public repo, and check your provider's terms for unattended use first.
+
+To turn one on:
+
+1. Add its section to `config.toml`, with a `version` and a `model`. The example config has all three.
+2. On the server, as the runner's user, run `agent-queue login codex` (or `opencode`, `agy`). That adds the CLI to the
+   agent image and starts its own login. It shows an address that you can open in any browser. agent-queue only keeps the
+   file that the CLI saves, in `secrets/<name>/login.json`.
+3. Add its name to `[cli] order`, or to `cli` of one repo.
+
+**The login.** These CLIs renew their login while they work, so each does one task at a time and the renewed file is taken
+back after a run. Don't copy the login from another computer: once one of the two renews it, the other may stop working.
+When a login has ended, you get one "needs you" [notification](#notifications), the dashboard says so, and the work moves to
+the next CLI. The queue tries again every hour, and at once after `agent-queue login <name>`.
+
+**What the agent can reach.** As with Claude Code, the agent can read the login of the CLI it runs on, but not those of
+the others. Here it can also be used to get new logins for a long time, so it is worth more to a thief than Claude's token.
+If you suspect a leak, end all sessions in your account at the provider.
+
+| | Claude Code | Codex | OpenCode | agy |
+|---|---|---|---|---|
+| Commands you forbid (`deny`) | yes | yes | yes | yes |
+| Files the agent mustn't read (`deny`) | yes | **no** | yes | yes |
+| Other tools | only the allowed ones | all | all | all |
+| [MCP servers](#mcp-servers) | yes | without a key or login | without a key or login | none |
+| Goes on in the same session after a limit | yes | from the commits | from the commits | from the commits |
+| Limit on the number of turns | yes | time only | time only | time only |
+| Shows how much of the plan is used | yes | no | no | no |
+| API key with a spend cap | yes | no | no | no |
+
+For every CLI, the container is the real boundary: it has no GitHub token, and only the runner pushes. The limit of a
+plan is known only once a run hits it. The CLI then waits an hour before it is tried again.
+
+The chat and the check whether a comment asks to start work always use Claude Code. So its `version` has to be set and it
+is always in the image, also if another CLI does all the tasks.
 
 ### Which model runs what
 
@@ -1395,6 +1435,8 @@ command to `~/.local/bin/agent-queue`.
 **3. More secrets** (optional, in `<home>/secrets/`, dir mode 700, files mode 600). Setup writes `gh-bot.env`
 (`GH_TOKEN=<bot PAT>`), and you write `claude.env` (`CLAUDE_CODE_OAUTH_TOKEN=<token>`, never with an `ANTHROPIC_API_KEY`).
 - `claude-api.env`: to pay by API key instead, see [Several agent CLIs](#several-agent-clis).
+- `codex/`, `opencode/`, `agy/`: written by `agent-queue login <name>`, see
+  [Codex, OpenCode and agy](#codex-opencode-and-agy).
 - `ntfy.env`: see [Notifications](#notifications).
 - `mcp.cred` and `mcp-oauth.cred`: written by the dashboard and the runner, encrypted, with the keys and logins of the
   [MCP servers](#mcp-servers).

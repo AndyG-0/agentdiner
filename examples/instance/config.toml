@@ -59,6 +59,20 @@ stale-branches = "sonnet"
 proposal = "sonnet"              # answers to your comments on a proposal
 memory = "sonnet"                # condensing a memory file that got too long
 
+# Other CLIs, experimental so far (manual, "Codex, OpenCode and agy"). To use one: take the # away, run
+# `agent-queue login <name>` on the server, and add the name to `order` above. The versions are the ones it was tried with.
+# [cli.codex]
+# version = "0.180.0"
+# model = ""                     # a model name as Codex shows it under /model
+#
+# [cli.opencode]
+# version = "1.19.6"
+# model = ""                     # "<provider>/<model>", as `opencode models` lists them
+#
+# [cli.agy]
+# version = "1.6.6"
+# model = ""                     # like "Gemini 3.1 Pro (High)", as agy shows it under /model
+
 [container]
 image = "localhost/agent-queue-agent:latest"  # built on this machine
 extras = []                      # optional parts, which make the image larger: "browser" (Playwright with Chromium, for

@@ -9,12 +9,16 @@ from __future__ import annotations
 from pathlib import Path
 
 from . import routing
-from .base import Ask, Cli, Launch
+from .agy import Agy
+from .base import Ask, Cli, Launch, LoginError
 from .claude import Claude
+from .codex import Codex
+from .home import HomeCli
+from .opencode import OpenCode
 
-__all__ = ["CLIS", "DEFAULT", "RUN_FILE", "Ask", "Cli", "Launch", "get", "of_run", "routing"]
+__all__ = ["CLIS", "DEFAULT", "RUN_FILE", "Ask", "Cli", "HomeCli", "Launch", "LoginError", "get", "of_run", "routing"]
 
-CLIS: dict[str, Cli] = {c.name: c for c in (Claude(),)}
+CLIS: dict[str, Cli] = {c.name: c for c in (Claude(), Agy(), Codex(), OpenCode())}
 DEFAULT = Claude.name
 RUN_FILE = "cli"
 
