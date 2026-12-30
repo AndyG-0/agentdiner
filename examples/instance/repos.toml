@@ -16,6 +16,10 @@
 #   test_cmd        shell command that must pass before a PR is opened. Leave it empty to skip the test gate
 #                   (a PR from a repo without a test_cmd is marked "untested").
 #   allowed_tools   extra Claude Code permission rules for this repo, e.g. ["Bash(npm test *)", "Bash(npm ci)"]
+#   cli             the agent CLIs that may work on this repo, first choice first, e.g. ["claude"], instead of [cli] order.
+#                   A private repo gets a CLI whose support is still experimental only if it is named here.
+#   cli_kinds       the same for one kind of work or maintenance item, e.g. { research = ["claude"] }
+#   review          who reviews its PRs, instead of [review], e.g. { cli = "claude", model = "opus" }
 #   maintenance     maintenance item ids from MAINTENANCE.md to rotate through (default: all)
 #   enabled         false = keep the entry but skip the repo
 #   auto_merge      leave it out to use the levels in config.toml [automerge.levels]. A table overrides only the kinds

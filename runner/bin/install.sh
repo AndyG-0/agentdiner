@@ -13,14 +13,19 @@ fi
 
 mkdir -p "$home"/{secrets,mirrors,work,logs,state}
 chmod 700 "$home/secrets"
-for f in gh-bot.env claude.env; do
-  [[ -f "$home/secrets/$f" ]] || { echo "missing $home/secrets/$f (see docs/manual.md)" >&2; exit 1; }
-  chmod 600 "$home/secrets/$f"
+[[ -f "$home/secrets/gh-bot.env" ]] || { echo "missing $home/secrets/gh-bot.env (see docs/manual.md)" >&2; exit 1; }
+if [[ ! -f "$home/secrets/claude.env" && ! -f "$home/secrets/claude-api.env" ]]; then
+  echo "missing $home/secrets/claude.env, or claude-api.env with an API key (see docs/manual.md)" >&2; exit 1
+fi
+for f in gh-bot.env claude.env claude-api.env; do
+  if [[ -f "$home/secrets/$f" ]]; then chmod 600 "$home/secrets/$f"; fi
 done
 grep -q '^GH_TOKEN=' "$home/secrets/gh-bot.env" || { echo "gh-bot.env needs GH_TOKEN=..." >&2; exit 1; }
-grep -q '^CLAUDE_CODE_OAUTH_TOKEN=' "$home/secrets/claude.env" || { echo "claude.env needs CLAUDE_CODE_OAUTH_TOKEN=..." >&2; exit 1; }
-if grep -q 'ANTHROPIC_API_KEY' "$home/secrets/claude.env"; then
-  echo "claude.env must not contain ANTHROPIC_API_KEY (it would override the subscription)" >&2; exit 1
+if [[ -f "$home/secrets/claude.env" ]]; then
+  grep -q '^CLAUDE_CODE_OAUTH_TOKEN=' "$home/secrets/claude.env" || { echo "claude.env needs CLAUDE_CODE_OAUTH_TOKEN=..." >&2; exit 1; }
+  if grep -q 'ANTHROPIC_API_KEY' "$home/secrets/claude.env"; then
+    echo "claude.env must not contain ANTHROPIC_API_KEY (it would override the subscription)" >&2; exit 1
+  fi
 fi
 
 if [[ ! -d "$home/queue/.git" ]]; then

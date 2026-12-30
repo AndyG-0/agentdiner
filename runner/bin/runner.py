@@ -20,6 +20,7 @@ from __future__ import annotations
 
 import argparse
 import base64
+import contextlib
 import dataclasses
 import datetime as dt
 import fcntl
@@ -3371,6 +3372,7 @@ class Task:
     digest: str = ""           # with burn: task_digest() from before it ran
     session: str = ""          # with burn: the Claude session kept in its work dir when the usage limit stopped it
     resume: dict | None = None  # the record of the interrupted run to go on with (a session burn's `resume`)
+    cli: str = ""              # the agent CLI that runs it: set by Runner.routed()
     model: str = ""            # the model its agent run was started with
     used: dict = dataclasses.field(default_factory=dict)  # model_usage() of that run
     cause: str = ""            # for the metrics: which check refused what it made (reject()), or `clone`
@@ -3404,6 +3406,11 @@ UI_FILE = "ui.json"                  # the snapshot the dashboard shows
 ALREADY_MERGED = "The PR is already merged."  # what a PR request gets then; the dashboard hides the PR on it
 PRS_FILE = "prs.json"                # the open PRs in detail, for the dashboard's PR pages (local tasks only)
 STOP_FILE = "stop-after-task"        # the dashboard's "Update now" during a run: stop after the current task
+SPEND_FILE = "spend.json"            # with an API key: {cli: {UTC day: US dollars}}
+CLI_PAUSE = "pause-"                 # state/pause-<cli> exists: that CLI gets no work
+MIN_BUDGET = 0.01                    # US dollars: with less than this left of a daily spend cap, nothing starts
+CHAT_NEEDS = ("resume", "no_tools")   # what a CLI must be able to do to answer messages
+NO_AGENT = ("blocked-setup", "workflow-push", "followup-stop")  # the kinds of task that run no agent
 BURN_FILE = "session-burn.json"      # the dashboard's "Burn this session", while it is on: see burn_in_force()
 USAGE_CHECK_FILE = "usage-check.json"  # the dashboard's "Refresh" for the Claude usage: see usage_check()
 LAST_PULL_FILE = "last-pull"         # when the checkouts were last updated (also written by run-queue.sh)
@@ -3691,6 +3698,7 @@ class Runner:
         local = self.home / "local.toml"
         for problem in merge_local_config(self.cfg, local.read_text() if local.exists() else None):
             log.error("%s (%s)", problem, local)
+        load_clis().routing.fill_old(self.cfg)
         gh = self.cfg["github"]
         self.owner, self.bot, self.queue_repo = gh["owner"], gh["bot"], gh["queue_repo"]
         self.app_repos = self.find_app_repos()
@@ -3736,13 +3744,158 @@ class Runner:
         tmp.write_text(json.dumps(data, indent=2, default=str))
         tmp.replace(p)
 
+    # ---- the agent CLIs ----------------------------------------------------------------------------
+    # clis/routing.py says which ones a task may run on; here is which ones are free. What is known about each is in files
+    # of its own. Claude's have the names they always had: cooldown.json, usage.json, and `limits` in the UI file.
+    def setup(self, cli: str = ""):
+        """A CLI's settings (routing.Setup): Claude's by default."""
+        name, routing = cli or load_clis().DEFAULT, load_clis().routing
+        return routing.setups(self.cfg).get(name) or routing.Setup(name, enabled=False)
+
+    def usable(self, now: dt.datetime) -> list[str]:
+        """The CLIs that could run a task if they were free: enabled and logged in, by priority. The ones that aren't in
+        `[cli] order` come last. If none is logged in they all count, so that a task runs and fails with the reason. A
+        session burn is about Claude's session, so nothing else runs during one."""
+        clis = load_clis()
+        on = [n for n, s in clis.routing.setups(self.cfg).items() if s.enabled and n in clis.CLIS]
+        if len(on) > 1:
+            first = clis.routing.order(self.cfg)
+            on.sort(key=lambda n: first.index(n) if n in first else len(first))
+            on = [n for n in on if self.logged_in(n)] or on
+            if clis.DEFAULT in on and self.burn(now):
+                return [clis.DEFAULT]
+        return on or [clis.DEFAULT]
+
+    def logged_in(self, cli: str) -> bool:
+        clis = load_clis()
+        return clis.get(cli).login_file(self.home / "secrets", self.setup(cli).auth == clis.routing.API_KEY).exists()
+
+    def state_file(self, name: str, cli: str) -> str:
+        """The file in state/ with this about a CLI: `cooldown.json` for Claude, `cooldown-<cli>.json` for another."""
+        return name if cli in ("", load_clis().DEFAULT) else name.replace(".", f"-{cli}.", 1)
+
+    def limits_of(self, cli: str = "") -> dict | None:
+        """The usage limits as a CLI last reported them."""
+        if cli in ("", load_clis().DEFAULT):
+            return self.read_json(UI_FILE, {}).get("limits")
+        return self.read_json(self.state_file("limits.json", cli), None)
+
+    def blocked(self, cli: str, now: dt.datetime) -> str | None:
+        """Why nothing at all can run on this CLI, or None: it is paused, cooling down, or at its daily spend cap."""
+        pause = self.state / f"{CLI_PAUSE}{cli}"
+        label = load_clis().get(cli).label
+        if pause.exists():
+            return f"{label} is paused"
+        cooldown = self.read_json(self.state_file("cooldown.json", cli), {})
+        until = dt.datetime.fromisoformat(cooldown["until"]) if cooldown.get("until") else None
+        if until and until > now:
+            return f"cooldown until {until.astimezone(dt.UTC):%a %b %d %H:%M} UTC ({cooldown.get('reason')})"
+        if (left := self.budget(cli, now)) is not None and left < MIN_BUDGET:
+            return f"{label}'s daily spend cap of ${self.setup(cli).cap:g} is reached"
+        return None
+
+    def budget(self, cli: str, now: dt.datetime) -> float | None:
+        """What is left of a CLI's daily spend cap (UTC days), or None without an API key."""
+        setup = self.setup(cli)
+        if setup.auth != load_clis().routing.API_KEY:
+            return None
+        return max(0.0, setup.cap - float((self.read_json(SPEND_FILE, {}).get(cli) or {}).get(f"{now:%Y-%m-%d}", 0)))
+
+    def spent(self, cli: str, usd: float, now: dt.datetime) -> None:
+        """Count what a run with an API key cost. Under a lock: chat replies run next to the tasks."""
+        if self.budget(cli, now) is None or not usd > 0:
+            return
+        with open(self.state / "spend.lock", "w") as lock:
+            fcntl.flock(lock, fcntl.LOCK_EX)
+            spend = self.read_json(SPEND_FILE, {})
+            days, day = spend.get(cli) or {}, f"{now:%Y-%m-%d}"
+            days[day] = round(days.get(day, 0) + usd, 6)
+            spend[cli] = dict(sorted(days.items())[-31:])
+            self.write_json(SPEND_FILE, spend)
+
+    def for_all(self, reason: Callable[[str], str | None], now: dt.datetime) -> str | None:
+        """What holds every CLI that could run something now, or None if one has no such reason. The reason given is that
+        of the first. A CLI that can't run at all has no say, unless none can."""
+        usable = self.usable(now)
+        if len(usable) == 1:
+            return reason(usable[0])
+        reasons = [reason(c) for c in [c for c in usable if not self.blocked(c, now)] or usable]
+        return None if None in reasons else reasons[0]
+
+    def cli_level(self, cli: str, now: dt.datetime) -> int:
+        """What a CLI is free for: 0 nothing, 1 only what the owner asked for (the usage reserve is reached), 2 also open
+        PRs (outside its burn window), 3 everything. A session burn lifts the last two."""
+        if self.blocked(cli, now):
+            return 0
+        if self.burn(now) and cli == load_clis().DEFAULT:
+            return 3
+        return 1 if self.reserve_of(cli, now) else 2 if self.closed(cli, now) else 3
+
+    def free_clis(self, now: dt.datetime, but: str = "") -> list[str]:
+        return [c for c in self.usable(now) if c != but and not self.blocked(c, now)]
+
+    def cli_label(self, task: Task) -> str:
+        """The CLI the owner chose for a task's issue, with a `cli:<name>` label or a `model:*` one, which is about Claude;
+        or "". As with the model, never for a review."""
+        clis, issue = load_clis(), task.issue or task.origin
+        if not issue or task.kind == "review":
+            return ""
+        prefix = clis.routing.LABEL
+        names = [lb["name"] for lb in issue.get("labels") or [] if lb["name"].startswith(prefix)]
+        if len(names) > 1:
+            log.warning("#%s has more than one CLI label: using the configured order", issue["number"])
+        elif names and names[0].removeprefix(prefix) not in self.usable(self.now()):
+            log.warning("#%s: ignoring `%s`: that CLI isn't set up", issue["number"], names[0])
+        elif names:
+            try:
+                if self.labelled_by_owner(issue, names[0]):
+                    return names[0].removeprefix(prefix)
+                log.warning("#%s: ignoring `%s`, which %s didn't add", issue["number"], names[0], self.owner)
+            except Exception as e:  # noqa: BLE001  (the run is worth more than the choice)
+                log.warning("#%s: `%s` could not be checked: %s", issue["number"], names[0], str(e)[-300:])
+        return clis.DEFAULT if self.model_label(task) else ""
+
+    def author_cli(self, task: Task) -> str:
+        """The CLI that last pushed to a task's PR, as record_gate() noted it. Without a note it is Claude."""
+        gate = self.read_json(GATES_FILE, {}).get(f"{task.repo}#{task.pr['number']}") or {}
+        return gate.get("cli") or load_clis().DEFAULT
+
+    def cli_choices(self, task: Task, needs: tuple[str, ...] = ()) -> list[str]:
+        """The CLIs that may do a task, the preferred one first. A session goes on in the CLI it was started in."""
+        clis = load_clis()
+        if task.resume:
+            return [task.resume.get("cli") or clis.DEFAULT]
+        several = len(clis.routing.setups(self.cfg)) > 1
+        return clis.routing.choices(
+            self.cfg, clis.CLIS, kind=task.kind, item=task.item.id if task.item and task.kind == "maintenance" else "",
+            repo=(self.repo_cfg(task.repo) or {}) if task.repo else None, label=self.cli_label(task) if several else "",
+            author=self.author_cli(task) if several and task.kind == "review" else "",
+            public=lambda: bool(task.repo) and self.repo_is_public(task.repo), needs=needs)
+
+    def routed(self, task: Task, now: dt.datetime) -> bool:
+        """Choose the CLI for a task: the first one it may run on that is free for it. False if there is none, so it
+        waits. With one CLI there is nothing to choose, and the caller has looked at its limits."""
+        if task.kind in NO_AGENT:
+            return True
+        usable, need = self.usable(now), 1 if task.urgent else 2 if task.pr else 3
+        choices = self.cli_choices(task)
+        task.cli = next((c for c in choices if c in usable and (len(usable) == 1 or self.cli_level(c, now) >= need)), "")
+        if not task.cli:
+            log.info("skip %s: %s", task.label(), f"waits for {', '.join(choices)}" if choices else
+                     "no CLI may work on it (docs/manual.md, \"Several agent CLIs\")")
+        return bool(task.cli)
+
     # ---- gate --------------------------------------------------------------------------------------
-    def reset_at(self, now: dt.datetime) -> tuple[dt.datetime, str]:
-        usage = self.read_json("usage.json", {})
+    def reset_at(self, now: dt.datetime, cli: str = "") -> tuple[dt.datetime, str]:
+        """(when a CLI's weekly limit resets, who says so)."""
+        name = cli or load_clis().DEFAULT
+        usage = self.read_json("usage.json", {}) if name == load_clis().DEFAULT else {}
         ts = ((usage.get("rate_limits") or {}).get("seven_day") or {}).get("resets_at")
         if ts and ts > now.timestamp():
-            return dt.datetime.fromtimestamp(ts, dt.UTC), "claude"
-        return next_reset(self.cfg["window"]["reset"], now), "config"
+            return dt.datetime.fromtimestamp(ts, dt.UTC), name
+        if reset := self.setup(cli).window.get("reset"):
+            return next_reset(reset, now), "config"
+        return now + dt.timedelta(days=1), "nothing known"  # looked at again then
 
     def gate(self, now: dt.datetime) -> str | None:
         """Return the reason not to start another Claude task (a PAUSE file or a usage-limit cooldown), or None to go
@@ -3778,59 +3931,74 @@ class Runner:
         return at is not None and all(at > began for _, began, _ in self.pauses(now))
 
     def cooling_down(self, now: dt.datetime) -> str | None:
-        """The usage-limit cooldown in force, or None. It stops every task that runs Claude."""
-        cooldown = self.read_json("cooldown.json", {})
-        until = dt.datetime.fromisoformat(cooldown["until"]) if cooldown.get("until") else None
-        if until and until > now:
-            return f"cooldown until {until.astimezone(dt.UTC):%a %b %d %H:%M} UTC ({cooldown.get('reason')})"
-        return None
+        """Why no CLI can run anything now, or None: usually a usage-limit cooldown. It stops every task that runs one."""
+        return self.for_all(lambda c: self.blocked(c, now), now)
 
     def window_reason(self, now: dt.datetime) -> str | None:
         """Why the usage reserve is reached or the burn window is closed, or None. Issues labelled `run-now` by the
         owner and approved workflow pushes bypass this check. PAUSE files still apply to both (but see
-        overrides_pause), and cooldowns to the first. Work on open PRs waits only for the reserve (pick_open_pr)."""
-        if reserve := self.reserve_reason(now):
-            return reserve
-        if not self.args.ignore_window:
-            burn_now = self.queue / "BURN_NOW"
-            forced = burn_now.exists() and pause_reason(burn_now.read_text(), now.date())
-            reset, source = self.reset_at(now)
-            if not forced and not in_window(now, reset, self.cfg["window"]["hours"]):
-                return f"outside burn window (reset {reset.isoformat()} from {source})"
-        return None
+        overrides_pause), and cooldowns to the first. Work on open PRs waits only for the reserve (pick_open_pr). With
+        several CLIs, only if it is so for each."""
+        return self.reserve_reason(now) or self.for_all(lambda c: self.reserve_of(c, now) or self.closed(c, now), now)
+
+    def closed(self, cli: str, now: dt.datetime) -> str | None:
+        """Why a CLI's burn window is closed, or None. One without a window is always open."""
+        window = self.setup(cli).window
+        if not window.get("reset") or self.args.ignore_window:
+            return None
+        burn_now = self.queue / "BURN_NOW"
+        forced = burn_now.exists() and pause_reason(burn_now.read_text(), now.date())
+        reset, source = self.reset_at(now, cli)
+        if forced or in_window(now, reset, window["hours"]):
+            return None
+        return f"outside burn window (reset {reset.isoformat()} from {source})"
 
     def reserve_reason(self, now: dt.datetime | None = None) -> str | None:
         """Why the weekly usage reserve (`reserve_pct`) is reached, or None."""
         now = now or self.now()
-        reserve = self.cfg.get("window", {}).get("reserve_pct", 0)
+        return self.for_all(lambda c: self.reserve_of(c, now), now)
+
+    def reserve_of(self, cli: str, now: dt.datetime) -> str | None:
+        reserve = self.setup(cli).window.get("reserve_pct", 0)
         if not reserve:
             return None
-        usage = self.read_json("usage.json", {})
+        usage = self.read_json("usage.json", {}) if cli == load_clis().DEFAULT else {}
         used = ((usage.get("rate_limits") or {}).get("seven_day") or {}).get("used_percentage")
         if used is None or now.timestamp() - usage.get("captured_at", 0) >= 6 * 3600:
-            used = weekly_used(self.read_json(UI_FILE, {}).get("limits"), now)
+            used = weekly_used(self.limits_of(cli), now)
         return f"weekly usage {used:g}% >= reserve_pct {reserve}%" if used is not None and used >= reserve else None
 
-    def session_reset(self, now: dt.datetime, used_up: bool = False) -> dt.datetime | None:
-        """When the current Claude session (the 5-hour limit) resets, as Claude Code last reported it, or None if it
-        isn't known. With `used_up`, only if it was reported as nearly used up: a refusal has other causes too."""
-        reset, used = five_hour_reset(self.read_json(UI_FILE, {}).get("limits"), now)
+    def session_reset(self, now: dt.datetime, used_up: bool = False, cli: str = "") -> dt.datetime | None:
+        """When a CLI's current session (Claude's 5-hour limit) resets, as it last reported it, or None if it isn't
+        known. With `used_up`, only if it was reported as nearly used up: a refusal has other causes too."""
+        reset, used = five_hour_reset(self.limits_of(cli), now)
         if reset and not (used_up and used is not None and used < 0.9):
             return reset
+        if cli not in ("", load_clis().DEFAULT):
+            return None
         five = ((self.read_json("usage.json", {}).get("rate_limits") or {}).get("five_hour") or {})
         ts = five.get("resets_at")
         if ts and 0 < ts - now.timestamp() <= (SESSION_HOURS + 1) * 3600:
             return dt.datetime.fromtimestamp(ts, dt.UTC)
         return None
 
-    def set_cooldown(self, kind: str, now: dt.datetime) -> None:
+    def set_cooldown(self, kind: str, now: dt.datetime, cli: str = "") -> None:
+        """No run on this CLI until its limit resets. kind: session, weekly, or cap (the daily spend cap)."""
         if kind == "weekly":
-            until = self.reset_at(now)[0]
+            until = self.reset_at(now, cli)[0]
+        elif kind == "cap":
+            until = dt.datetime.combine(now.date() + dt.timedelta(days=1), dt.time(), dt.UTC)
         else:
-            until = self.session_reset(now, used_up=True) or \
-                now + dt.timedelta(minutes=self.cfg["window"].get("session_limit_cooldown_min", 60))
-        log.warning("usage limit (%s): cooling down until %s", kind, until.isoformat())
-        self.write_json("cooldown.json", {"until": until.isoformat(), "reason": f"{kind} usage limit"})
+            until = self.session_reset(now, used_up=True, cli=cli) or \
+                now + dt.timedelta(minutes=self.setup(cli).window.get("session_limit_cooldown_min", 60))
+        reason = "daily spend cap" if kind == "cap" else f"{kind} usage limit"
+        log.warning("%susage limit (%s): cooling down until %s", f"{cli}: " if cli else "", kind, until.isoformat())
+        self.write_json(self.state_file("cooldown.json", cli), {"until": until.isoformat(), "reason": reason})
+
+    def limit_reached(self, task: Task, kind: str | None) -> None:
+        """A task's run ended at a usage limit: only the CLI it ran on cools down."""
+        other = [task.cli] if task.cli not in ("", load_clis().DEFAULT) else []
+        self.set_cooldown(kind or "session", utcnow(), *other)
 
     # ---- session burn ------------------------------------------------------------------------------
     def burn(self, now: dt.datetime) -> dict | None:
@@ -3857,7 +4025,7 @@ class Runner:
         rec = burn_in_force(self.read_json(BURN_FILE, None), self.now())
         if self.readonly or not rec or rec.get("resets_at"):
             return
-        reset = first_session_reset(self.cli.read(stream, ('"rate_limit_event"',)), parse_time(rec["asked_at"]))
+        reset = first_session_reset(load_clis().get().read(stream, ('"rate_limit_event"',)), parse_time(rec["asked_at"]))
         if reset and self.change_burn(rec["id"], resets_at=reset.isoformat()):
             log.info("session burn: this session ends %s", reset.isoformat())
 
@@ -3942,7 +4110,7 @@ class Runner:
             if json.loads((logdir / "claude.json").read_text()).get("num_turns"):
                 return False
         except (OSError, ValueError, AttributeError):  # no result line: the container died. Did it do any work?
-            if self.cli.worked(logdir / STREAM_FILE):
+            if load_clis().get(task.cli).worked(logdir / STREAM_FILE):
                 return False
         log.info("%s can't go on in its session: starting over", task.id)
         old, new = self.work / task.resume["task"], self.work / task.id
@@ -4375,13 +4543,14 @@ class Runner:
 
     def model_for(self, task: Task) -> str:
         """The model for a task's agent run: the one it started with if it goes on in the same session, the owner's
-        label, then config.toml: [claude.models] by maintenance item or kind, else [claude] model. A follow-up on a
-        maintenance PR counts as `followup`, so a cheaper model's PR that fails is fixed by the usual one."""
-        cl = self.cfg["claude"]
-        models = cl.get("models", {})
-        item = task.item.id if task.item and task.kind == "maintenance" else ""
-        return (task.resume or {}).get("model") or self.model_label(task) or models.get(item) \
-            or models.get(task.kind) or cl["model"]
+        label, for a review the review settings, then those of its CLI: `models` by maintenance item or kind, else
+        `model`. A follow-up on a maintenance PR counts as `followup`, so a cheaper model's PR that fails is fixed by the
+        usual one."""
+        clis = load_clis()
+        name, item = task.cli or clis.DEFAULT, task.item.id if task.item and task.kind == "maintenance" else ""
+        review = clis.routing.review_model(self.cfg, self.repo_cfg(task.repo), name) if task.kind == "review" else ""
+        return (task.resume or {}).get("model") or (self.model_label(task) if name == clis.DEFAULT else "") or review \
+            or clis.routing.model(self.setup(name), task.kind, item)
 
     def continue_requested(self, issue: dict) -> dt.datetime | None:
         """When the owner asked for more work on an issue in `review` or `blocked`, by adding `ready` after that label;
@@ -4532,7 +4701,8 @@ class Runner:
         if not task or task.kind != "code" or task.urgent or not task.issue or not task.repo:
             return False
         labels = {lb["name"] for lb in task.issue.get("labels") or []}
-        if "proposed" not in labels or labels & {ALLOW_WORKFLOWS, APPROVE_WORKFLOWS, "review", "blocked", *MODEL_LABELS}:
+        if "proposed" not in labels or labels & {ALLOW_WORKFLOWS, APPROVE_WORKFLOWS, "review", "blocked", *MODEL_LABELS} \
+                    or any(x.startswith(load_clis().routing.LABEL) for x in labels):
             return False
         if str(task.issue["number"]) in self.read_json(NO_BUNDLE_FILE, {}):
             return False
@@ -4641,7 +4811,9 @@ class Runner:
                 # so it is due again as soon as the backlog drops below the cap.
                 log.info("skip %s %s: %d open proposals (cap %d)", repo, item.id, backlog, pcap)
                 continue
-            return Task("maintenance", f"m-{item.id}-{slugify(repo, 30)}-{now:%Y%m%d%H%M}", repo, item=item)
+            task = Task("maintenance", f"m-{item.id}-{slugify(repo, 30)}-{now:%Y%m%d%H%M}", repo, item=item)
+            if self.routed(task, now):
+                return task
         return None
 
     def pick_uplift(self, now: dt.datetime, only: str | None = None) -> Task | None:
@@ -4667,11 +4839,12 @@ class Runner:
             lasts = [fixes.get(f"{repo}::{s.id}", {}).get("last") for s in self.standards]
             if any(last and now - dt.datetime.fromisoformat(last) < retry for last in lasts):
                 continue
-            debt = [s for s in self.refresh_debt(repo, now) if s.fix == "pr"]
-            if not debt:
+            task = Task("maintenance", f"m-{UPLIFT}-{slugify(repo, 30)}-{now:%Y%m%d%H%M}", repo, item=item)
+            if not self.routed(task, now):
                 continue
-            return Task("maintenance", f"m-{UPLIFT}-{slugify(repo, 30)}-{now:%Y%m%d%H%M}", repo, item=item,
-                        standards=debt)
+            task.standards = [s for s in self.refresh_debt(repo, now) if s.fix == "pr"]
+            if task.standards:
+                return task
         return None
 
     def pick_fixed_issues(self, now: dt.datetime, only: str | None = None) -> Task | None:
@@ -4687,6 +4860,9 @@ class Runner:
             return None
         issues = self.tasks.find("number,title,body,author,labels,comments,createdAt,stateReason", best_effort=True)
         for repo, item in due:
+            task = Task("maintenance", f"m-{item.id}-{slugify(repo, 30)}-{now:%Y%m%d%H%M}", repo, item=item)
+            if not self.routed(task, now):
+                continue
             self._fixed_checked.add(repo)
             mine = [i for i in issues if may_close_as_fixed(i, repo, self.owner, self.bot)]
             if not mine:
@@ -4701,8 +4877,8 @@ class Runner:
                    and any(may_have_fixed(i, p, self.owner) for i in mine)]
             mine = [i for i in mine if any(may_have_fixed(i, p, self.owner) for p in prs)]
             if prs:
-                return Task("maintenance", f"m-{item.id}-{slugify(repo, 30)}-{now:%Y%m%d%H%M}", repo, item=item,
-                            fixed=(mine, prs))
+                task.fixed = (mine, prs)
+                return task
         return None
 
     def close_fixed_issues(self, task: Task, raw) -> None:
@@ -4772,7 +4948,7 @@ class Runner:
             if task and task.kind == "workflow-push":
                 return task
         for issue, task, why in cands:
-            if task and task.urgent:
+            if task and task.urgent and self.routed(task, now):
                 followup = self.pick_followup(now, urgent_only)
                 if followup and followup.urgent and followup.kind in ("followup", "followup-stop"):
                     return followup
@@ -4788,12 +4964,12 @@ class Runner:
             return check
         if not self.args.task and not urgent_only and (uplift := self.pick_uplift(now)):
             # Standards first. Uplift issues sort before all others, so only the first runnable issue can be one.
-            first = next((t for _, t, _ in cands if t), None)
+            first = next((t for _, t, _ in cands if t and self.routed(t, now)), None)
             if not first or not is_uplift(first.issue, self.bot) \
                     or self.priority(uplift.repo) < self.priority(first.repo):
                 return uplift
         for issue, task, why in cands:
-            if task and not urgent_only:
+            if task and not urgent_only and self.routed(task, now):
                 return self.with_bundle(task, cands)
         if self.args.task or urgent_only:
             return None
@@ -4804,12 +4980,14 @@ class Runner:
         if self.args.pr:
             return None
         for _, task, _ in self.candidate_issues():
-            if task and task.kind != "workflow-push" and task.issue and self.overrides_pause(task.issue, now):
+            if task and task.kind != "workflow-push" and task.issue and self.overrides_pause(task.issue, now) \
+                    and self.routed(task, now):
                 return task
         for task in self.followup_candidates(now, urgent_only=True):
             if task.pr and any(self.overrides_pause(i, now) for i in task.asked):
                 self.attach_origin(task)
-                return task
+                if self.routed(task, now):
+                    return task
         return None
 
     def pick_open_pr(self, now: dt.datetime) -> Task | None:
@@ -5025,7 +5203,8 @@ class Runner:
                 self.attach_origin(task)
             if task.kind == "review":  # a review never moves the queue issue's labels
                 task.issue = None
-            return task
+            if self.routed(task, now):
+                return task
         return None
 
     def attach_origin(self, task: Task) -> None:
@@ -5055,7 +5234,8 @@ class Runner:
         return not last or now - dt.datetime.fromisoformat(last) >= dt.timedelta(days=cfg.get("cadence_days", 7))
 
     def pick_dream(self, now: dt.datetime) -> Task | None:
-        return Task("dream", f"dream-{now:%Y%m%d%H%M}", None) if self.dream_due(now) else None
+        task = Task("dream", f"dream-{now:%Y%m%d%H%M}", None)
+        return task if self.dream_due(now) and self.routed(task, now) else None
 
     def dream_context(self, task: Task) -> Path:
         """Collect the last weeks' history into a read-only folder for the dream task."""
@@ -5251,10 +5431,18 @@ class Runner:
                       env=self.workflow_env() if workflow_token else None)
 
     # ---- container ---------------------------------------------------------------------------------
-    @property
-    def cli(self):
-        """The agent CLI that runs the tasks (clis/)."""
-        return load_clis().get()
+    @staticmethod
+    def is_tested(cli: str) -> bool:
+        found = load_clis().CLIS.get(cli)
+        return bool(found and found.tested)
+
+    def adapter(self, cli: str) -> tuple:
+        """What a launch of this CLI needs: its adapter (clis/), podman's options for its login and environment, and with
+        an API key what it may spend."""
+        adapter = load_clis().get(cli)
+        left = self.budget(adapter.name, utcnow())
+        login = adapter.login_args(self.secrets, left is not None)
+        return adapter, [*login, *adapter.env_args()], 0 if left is None else max(left, MIN_BUDGET)
 
     def podman_base(self, name: str, cpus: float | None = None, memory: str = "") -> list[str]:
         """Every agent-image container. The image runs as `node` (uid 1000, not root): keep-id maps this user to it,
@@ -5289,7 +5477,7 @@ class Runner:
                 subprocess.run(["podman", "rm", "-f", name], capture_output=True, env=clean_env())
                 return None, (e.stderr or b"").decode(errors="replace"), True
 
-    def mcp_config(self, repo: str | None, chat: bool, cfgdir: Path):
+    def mcp_config(self, repo: str | None, chat: bool, cfgdir: Path, cli: str = ""):
         """The owner's MCP servers for this run, in /cfg/mcp.json. Without any, or when the settings or secrets can't be
         read, the run goes on without them."""
         mcp = load_mcp()
@@ -5304,7 +5492,7 @@ class Runner:
             if news:
                 self.mcp_ended(name)
         if conf.servers:
-            self.cli.mcp_files(cfgdir, conf.servers)
+            load_clis().get(cli).mcp_files(cfgdir, conf.servers)
         return conf
 
     def mcp_for_chat(self, repo: str | None) -> str:
@@ -5367,15 +5555,20 @@ class Runner:
                                **{name: {"status": status, "at": at.isoformat()} for name, status in got.items()}})
 
     def note_call(self, logdir: Path, kind: str, repo: str | None, model: str, started: dt.datetime, outcome: str,
-                  out: str, **more) -> None:
-        """Keep what one start of Claude used, for the Metrics page. Best effort: it never stops the queue."""
+                  out: str, cli: str = "", **more) -> None:
+        """Keep what one start of an agent CLI used, for the Metrics page. Best effort: it never stops the queue."""
         if self.readonly:
             return
+        other = {"cli": cli} if cli not in ("", load_clis().DEFAULT) else {}
         try:
+            with contextlib.suppress(ValueError, AttributeError, TypeError):
+                self.spent(cli or load_clis().DEFAULT, float(json.loads(out).get("total_cost_usd") or 0), utcnow())
+            if other:
+                (logdir / load_clis().RUN_FILE).write_text(cli)
             load_metrics().Metrics(self.state).add_call(
                 f"{logdir.parent.name}/{logdir.name}", kind=kind, repo=repo, model=model, started=started,
-                ended=utcnow(), outcome=outcome, out=out, session_reset=self.session_reset(started),
-                week_reset=self.reset_at(started)[0], **more)
+                ended=utcnow(), outcome=outcome, out=out, session_reset=self.session_reset(started, **other),
+                week_reset=self.reset_at(started, **other)[0], **other, **more)
         except Exception as e:  # noqa: BLE001
             log.warning("metrics: run not recorded: %s", str(e)[-300:])
 
@@ -5388,7 +5581,7 @@ class Runner:
             if not metrics.imported():
                 self.import_old_metrics(metrics)
             if not metrics.ends_read():  # apart from the import: that may have been done before ends were kept
-                n = metrics.read_ends(self.logs, lambda out, err, result: self.cli.classify(0, False, out, err, result)[0])
+                n = metrics.read_ends(self.logs, lambda out, err, result: load_clis().get().classify(0, False, out, err, result)[0])
                 log.info("metrics: read from the logs how %d runs of Claude ended", n)
         except Exception as e:  # noqa: BLE001  (the next run tries again)
             log.warning("metrics: old runs not read: %s", str(e)[-300:])
@@ -5402,7 +5595,7 @@ class Runner:
             except ValueError:
                 continue
         calls, tasks = metrics.import_old(self.logs, self.data, [e for e in events if isinstance(e, dict)],
-                                          lambda t: next_reset(self.cfg["window"]["reset"], t))
+                                          lambda t: self.reset_at(t)[0])
         log.info("metrics: read %d runs of Claude and %d tasks from the logs", calls, tasks)
 
     def safe_sync_metrics(self) -> None:
@@ -5455,10 +5648,15 @@ class Runner:
         if workdir is None:
             workdir = self.work / task.id / "empty"
             workdir.mkdir(exist_ok=True)
-        cli = self.cli
+        if not task.cli and not self.routed(task, utcnow()):  # made by the runner itself, for this very run
+            choices = self.cli_choices(task)
+            if not choices:
+                raise RunnerError("no CLI may work on this")
+            task.cli = choices[0]  # it says itself what is wrong
+        cli, login, budget = self.adapter(task.cli)
         extra = (self.repo_cfg(task.repo) or {}).get("allowed_tools", [])
         read_at = utcnow()
-        mcp = self.mcp_config(task.repo, False, cfgdir) if task.kind in MCP_KINDS else load_mcp().RunConfig()
+        mcp = self.mcp_config(task.repo, False, cfgdir, cli.name) if task.kind in MCP_KINDS else load_mcp().RunConfig()
         cli.settings_files(cfgdir, self.app / SETTINGS_DEFAULTS, [*extra, *mcp.allow], env_deny_rules(workdir))
         system = render((self.app / "prompts/system.md").read_text(),
                         {"owner": self.owner, "queue_repo": self.queue_repo,
@@ -5479,17 +5677,21 @@ class Runner:
             if task.resume:
                 shutil.copyfile(self.work / task.id / "session" / kept.name, kept)
         cmd = self.podman_base(name) + [
-            *cli.login_args(self.secrets), *self.mcp_run_args(mcp, task.id), *cli.env_args(),
+            *login, *self.mcp_run_args(mcp, task.id),
             "-v", f"{workdir}:/work:{'ro,' if workdir_ro else ''}Z", "-v", f"{outdir}:/out:Z",
             "-v", f"{cfgdir}:/cfg:ro,Z",
             *(cli.home_args(home, "/claude") if session else []), "--workdir", "/work", self.cfg["claude"]["image"],
             *cli.command(load_clis().Launch(model=task.model, max_turns=max_turns or self.cfg["limits"]["max_turns"],
-                                            session=session, resume=bool(task.resume), mcp=bool(mcp.servers)))]
+                                            session=session, resume=bool(task.resume), mcp=bool(mcp.servers),
+                                            budget=budget))]
         (logdir / "podman-cmd.txt").write_text(" ".join(cmd) + "\n")
+        if cli.name != load_clis().DEFAULT:
+            (logdir / load_clis().RUN_FILE).write_text(cli.name)  # first, as the dashboard follows the run
         if self.args.dry_run:
             log.info("[dry-run] would run: %s", " ".join(cmd))
             return None
-        log.info("agent start %s (%s, timeout %s min)", task.id, task.model, self.cfg["limits"]["task_timeout_min"])
+        log.info("agent start %s (%s%s, timeout %s min)", task.id,
+                 f"{cli.label}, " if cli.name != load_clis().DEFAULT else "", task.model, self.cfg["limits"]["task_timeout_min"])
         t0, started = time.monotonic(), utcnow()
         flag = self.preview_spool() / "requests" / ".agent-running" if self.preview_cfg().get("enabled") else None
         try:
@@ -5503,17 +5705,20 @@ class Runner:
                 flag.unlink(missing_ok=True)
         self.note_mcp(mcp, logdir / STREAM_FILE, read_at)
         out, limits = cli.last_result(logdir / STREAM_FILE)
-        if limits:
+        if limits and cli.name == load_clis().DEFAULT:
             self.ui(limits={**limits, "at": utcnow().isoformat()})
             self.pin_burn(logdir / STREAM_FILE)
+        elif limits:
+            self.write_json(self.state_file("limits.json", cli.name), {**limits, "at": utcnow().isoformat()})
         task.used = model_usage(out)
         (logdir / "claude.json").write_text(out)
         (logdir / "claude.stderr").write_text(err)
         result = self.read_result(outdir, logdir)
-        self.capture_usage(outdir)
+        if cli.name == load_clis().DEFAULT:
+            self.capture_usage(outdir)
         outcome, detail = cli.classify(code, timed_out, out, err, result)
         self.note_call(logdir, task.kind, task.repo, task.model, started, outcome, out, stream=logdir / STREAM_FILE,
-                       resumed=bool(task.resume), burn=task.burn or "")
+                       resumed=bool(task.resume), burn=task.burn or "", cli=cli.name)
         if session:
             if outcome == "usage_limit" and task.burn and not self.readonly \
                     and self.keep_session(self.work / task.id / "session", session, home, BURN_SESSION_MAX):
@@ -5741,7 +5946,7 @@ class Runner:
         if outcome == "usage_limit" and issue and task.kind == "followup":
             self.set_state(issue, "ready" if len(others) < len(task.asked) else "review")  # a later run retries it, on the same PR
         elif outcome == "usage_limit" and issue:
-            self.comment(issue["number"], "Interrupted by a Claude usage limit. " + (
+            self.comment(issue["number"], f"Interrupted by a {load_clis().get(task.cli).label} usage limit. " + (
                 "I'll go on where I stopped when it resets." if goes_on
                 else "Back in the queue; a later run continues from the commits made so far."))
             self.set_state(issue, "ready")
@@ -5875,7 +6080,7 @@ class Runner:
         if self.start_over(task, logdir, outcome):
             return self._execute(task, logdir)
         if outcome == "usage_limit":
-            self.set_cooldown(detail or "session", utcnow())
+            self.limit_reached(task, detail)
             return "usage_limit", ""
         self.file_proposed(task, result.get("proposed_issues"))
         self.propose_lessons(task, result.get("lessons"))
@@ -6041,6 +6246,7 @@ class Runner:
         held = self.read_json(PENDING_FILE, {})
         held[str(n)] = {"repo": task.repo, "sha": sha, "branch": branch, "title": title, "pr_body": pr_body,
                         "summary": summary, "files": files, "held_at": utcnow().isoformat(), "tests_ok": tests_ok,
+                        "cli": task.cli,
                         "coverage": {"coverage": task.coverage, "base_coverage": task.base_coverage,
                                      "base_sha": task.base_sha}}
         if old:
@@ -6111,7 +6317,8 @@ class Runner:
         self.push(repo, mirror, rec["sha"], rec["branch"], default, workflow_token=True)
         if pr:
             url = pr["url"]
-            self.record_gate(repo, url, rec["sha"], rec.get("tests_ok"), coverage=rec.get("coverage"))
+            self.record_gate(repo, url, rec["sha"], rec.get("tests_ok"), coverage=rec.get("coverage"),
+                             cli=rec.get("cli") or "")
             self.request_preview(repo, url, mirror, rec["sha"])
             self.pr_comment(repo, pr["number"], pr["note"])
             self.request_review(repo, url)
@@ -6119,7 +6326,8 @@ class Runner:
             self.set_state(issue, "review")
         else:
             _, url = self.open_pr(task, rec["branch"], default, rec["title"], rec["pr_body"], rec["summary"])
-            self.record_gate(repo, url, rec["sha"], rec.get("tests_ok"), coverage=rec.get("coverage"))
+            self.record_gate(repo, url, rec["sha"], rec.get("tests_ok"), coverage=rec.get("coverage"),
+                             cli=rec.get("cli") or "")
         self.drop_held(n, repo)
         return "review (workflow token)", url
 
@@ -6133,7 +6341,7 @@ class Runner:
             return "dry-run", ""
         outcome, detail, result = res
         if outcome == "usage_limit":
-            self.set_cooldown(detail or "session", utcnow())
+            self.limit_reached(task, detail)
             return "usage_limit", ""
         if not self.readonly:
             self.write_json("dream.json", {"last": utcnow().isoformat(), "outcome": outcome})
@@ -6345,7 +6553,7 @@ class Runner:
             self.write_json("followups.json", states)
             if again:
                 return self._followup(task, logdir)
-            self.set_cooldown(detail or "session", utcnow())
+            self.limit_reached(task, detail)
             return "usage_limit", ""
         self.file_proposed(task, result.get("proposed_issues"))
         if not branch.startswith(MEMORY_BRANCHES):  # that would commit to this same branch, and refuse the push below
@@ -6502,7 +6710,7 @@ class Runner:
         return cache[repo]
 
     def record_gate(self, repo: str, url: str, sha: str, tests_ok: bool | None, task: Task | None = None,
-                    coverage: dict | None = None, kind: str = "") -> None:
+                    coverage: dict | None = None, kind: str = "", cli: str = "") -> None:
         """Remember that the runner pushed `sha` to this PR after the clean test re-run and the diff policy passed
         (kind MEMORY_GATE: lessons, which have neither). The Confidence comment shows it, and only such commits get an
         independent review. `since`, for lessons: when the first one that nobody reviewed was added."""
@@ -6513,7 +6721,8 @@ class Runner:
         cov = coverage or ({"coverage": task.coverage, "base_coverage": task.base_coverage, "base_sha": task.base_sha}
                            if task else {})
         key, at = f"{repo}#{m.group(1)}", utcnow().isoformat()
-        extra = {"kind": kind} if kind else {}
+        cli = cli or (task.cli if task else "")
+        extra = {**({"kind": kind} if kind else {}), **({"cli": cli} if cli else {})}
         if kind == MEMORY_GATE:
             was = gates.get(key) or {}
             review = (self.read_json("followups.json", {}).get(key) or {}).get("review") or {}
@@ -6604,7 +6813,7 @@ class Runner:
             return "dry-run", ""
         outcome, detail, result = res
         if outcome == "usage_limit":
-            self.set_cooldown(detail or "session", utcnow())
+            self.limit_reached(task, detail)
             return "usage_limit", ""
         if outcome != "done":  # recorded, so a broken review doesn't repeat on every run; the comment shows it
             log.warning("review %s: %s (%s)", key, outcome, detail or "-")
@@ -6623,7 +6832,8 @@ class Runner:
         said = str(result.get("risk") or "").lower()
         review.update(risk=said if said in RISK_LEVELS else None, risk_sha=head,
                       risk_reason=clean_brief_text(result.get("risk_reason"), 200),
-                      brief={**normalize_brief(result.get("brief")), "sha": head})
+                      brief={**normalize_brief(result.get("brief")), "sha": head},
+                      cli=task.cli or load_clis().DEFAULT)
         review["scan"] = {"status": scan_status, "low": scan_low,
                           "findings": [f for f in scan if f["id"] not in {d["id"] for d in dismissed}] + dismissed}
         self.save_review(key, review)
@@ -7025,6 +7235,8 @@ class Runner:
             block = "it changes more than the lessons in `memory/`, so you merge it"
         elif not block and not memory and any(self.is_memory(repo, p) for p in paths):
             block = "it changes `memory/`, which goes into later prompts, so you merge it"
+        elif not block and review.get("cli") and not self.is_tested(review["cli"]):
+            block = f"the review is from {review['cli']}, whose support is still experimental"
         if block:
             automerge.pop(key, None)
             return "", (f"🤖 Not merged automatically: {block}." if mode in AUTO_MERGE_MODES or setting else "")
@@ -7121,7 +7333,7 @@ class Runner:
         if rec.get("digest") != digest:
             self.tasks.edit(number, body=body, desc=f"update digest #{number}", check=False)
             rec["digest"] = digest
-        local = now.astimezone(ZoneInfo(self.cfg["window"]["reset"].split()[-1]))
+        local = now.astimezone(ZoneInfo((self.cfg["window"].get("reset") or "UTC").split()[-1]))
         if (local.hour >= int(dc.get("hour", 8)) and rec.get("day") != local.date().isoformat()
                 and rec.get("posted") != listed):
             need = sum(1 for p in prs.values() if p.get("state") in (PR_BLOCKED, PR_E2E_STUCK) or p.get("draft"))
@@ -7193,7 +7405,7 @@ class Runner:
             states = self.read_json("followups.json", {})
             states.pop(f"issue#{issue['number']}", None)
             self.write_json("followups.json", states)
-            self.set_cooldown(detail or "session", utcnow())
+            self.limit_reached(task, detail)
             return "usage_limit", ""
         if outcome == "done":
             self.propose_lessons(task, result.get("lessons"))
@@ -7218,16 +7430,37 @@ class Runner:
         """Why messages aren't answered right now, as a sentence for the owner, or None."""
         if why := self.paused(now):
             return f"Answers are paused: {why}."
-        if self.cooling_down(now):
-            return "The Claude usage limit is reached. The answer comes when it ends."
-        if self.reserve_reason(now):
+        several = len(self.usable(now)) > 1  # then only the one that answers counts
+        todo = tasks.next_chat() if several else None
+        cli = self.chat_cli(parse_issue_repo(tasks.view(todo["number"], "body")["body"] or "")) if todo else ""
+        if todo and not cli:
+            return "No CLI that may work on this repo can answer messages."
+        if why := self.blocked(cli, now) if cli else self.cooling_down(now):
+            label = load_clis().get(cli or self.usable(now)[0]).label
+            if why == f"{label} is paused":
+                return f"{why}. The answer comes when you resume it."
+            return f"The {label} usage limit is reached. The answer comes when it ends."
+        if self.reserve_of(cli, now) if cli else self.reserve_reason(now):
             return "The part of the weekly usage that is kept free is reached. The answer comes after the reset."
         cap = int(self.chat_cfg()["off_window_per_day"])
-        if self.window_reason(now):
+        if self.closed(cli, now) if cli else self.window_reason(now):
             used = sum(r["status"] != "limit" for r in tasks.chat_runs(since=f"{now:%Y-%m-%d}"))
             if used >= cap:
                 return f"Today's limit of {cap} replies is reached. The answer comes tomorrow or in the burn window."
         return None
+
+    def chat_cli(self, repo: str | None) -> str:
+        """The CLI that answers messages about a repo: the first one that may and can. There is no failover, as it
+        remembers the conversation. An untested one only if the config names it."""
+        clis, repo_cfg = load_clis(), (self.repo_cfg(repo) or {}) if repo else None
+        choices = clis.routing.choices(self.cfg, clis.CLIS, kind="chat", repo=repo_cfg, needs=CHAT_NEEDS)
+        usable = self.usable(utcnow())
+        return next((c for c in choices if c in usable), "")
+
+    def chat_model(self, cli: str) -> str:
+        """`[chat] model` is a model of Claude's; another CLI's is in its own `models`, as `chat`."""
+        clis = load_clis()
+        return (self.chat_cfg()["model"] if cli == clis.DEFAULT else "") or clis.routing.model(self.setup(cli), "chat")
 
     def chat(self, catch_up: bool = False) -> int:
         """`--chat`: answer the owner's messages on task pages, until none waits. It has its own lock, so an answer
@@ -7297,10 +7530,12 @@ class Runner:
         run_id = f"usage-{started:%Y%m%d%H%M%S}"
         logdir = self.logs / f"{started:%Y-%m-%d}" / run_id
         logdir.mkdir(parents=True, exist_ok=True)
-        cli, name, stream = self.cli, f"cqchat-{run_id}", logdir / STREAM_FILE
+        if not self.setup().enabled:
+            return "Claude is off in config.toml."
+        (cli, login, budget), name, stream = self.adapter(""), f"cqchat-{run_id}", logdir / STREAM_FILE
         cmd = self.podman_base(name, CHAT_CPUS, CHAT_MEMORY) + [
-            *cli.login_args(self.secrets), *cli.env_args(), "--workdir", "/tmp", self.cfg["claude"]["image"],
-            *cli.ask_command(load_clis().Ask(USAGE_CHECK_MODEL, system="Reply with OK.", stream=True))]
+            *login, "--workdir", "/tmp", self.cfg["claude"]["image"],
+            *cli.ask_command(load_clis().Ask(USAGE_CHECK_MODEL, system="Reply with OK.", stream=True, budget=budget))]
         code, err, timed_out = self.stream_container(cmd, name, USAGE_CHECK_TIMEOUT_S, "Reply with OK.", stream)
         out, _ = cli.last_result(stream)
         (logdir / "claude.stderr").write_text(err)
@@ -7364,6 +7599,10 @@ class Runner:
         task = self.tasks.view(number, "number,title,body,author,labels,state,comments")
         repo = parse_issue_repo(task["body"] or "")
         repo = repo if repo and self.repo_cfg(repo) is not None else None
+        cli = self.chat_cli(repo)
+        if not cli:
+            raise RunnerError("no CLI that may work on this repo can answer messages")
+        other = [cli] if cli != load_clis().DEFAULT else []
         clone = self.work / run_id / "repo"
         if repo:
             mirror = self.mirror(repo)
@@ -7376,7 +7615,7 @@ class Runner:
                        {"owner": self.owner, "memory": memory_block(self.queue, repo)})
         # Claude Code keeps a session's first system prompt when it is resumed, whatever it is given then. So changed
         # rules or memory need a new session, which reads the conversation from the database.
-        digest, noted = hashlib.sha256(rules.encode()).hexdigest(), saved.with_name(CHAT_RULES_FILE)
+        digest, noted = hashlib.sha256("".join([*other, rules]).encode()).hexdigest(), saved.with_name(CHAT_RULES_FILE)
         same = noted.is_file() and noted.read_text() == digest
         resume = last["session"] if last.get("session") and saved.is_file() and same else ""
         waiting = self.tasks.chat_messages(number, waiting=True)
@@ -7401,13 +7640,13 @@ class Runner:
                 "latest": chat_conversation([c for c in task["comments"] if c["id"] in waiting], self.owner, self.bot)})
 
         outcome, detail, result, final = self.run_chat_agent(run_id, rules, prompt(bool(resume)), clone, logdir,
-                                                             saved if resume else None, repo)
+                                                             saved if resume else None, repo, cli)
         if resume and outcome == "failed" and not final.get("num_turns"):  # the session is damaged or not found
             log.info("chat on task %s: the session can't be resumed; starting a new one", number)
             outcome, detail, result, final = self.run_chat_agent(run_id, rules, prompt(False), clone, logdir, None,
-                                                                 repo)
+                                                                 repo, cli)
         if outcome == "usage_limit":
-            self.set_cooldown(detail or "session", utcnow())
+            self.set_cooldown(detail or "session", utcnow(), *other)
             return "limit", "", "", "", None, False
         said = "" if final.get("is_error") else str(final.get("result") or "")
         reply = str(result.get("comment") or result.get("question") or "").strip() or said.strip()
@@ -7419,7 +7658,7 @@ class Runner:
         if want in load_tasks().CHAT_STARTS and not pending and self.can_start(task, want):
             mine = [c for c in task["comments"]
                     if c["id"] in waiting and c["author"]["login"].lower() == self.owner.lower()]
-            kind = self.confirm_start(run_id, [c["body"] for c in mine], offered, logdir)
+            kind = self.confirm_start(run_id, [c["body"] for c in mine], offered, logdir, cli)
             if kind:
                 # The later of the two, if the agent and the check differ.
                 start, offer = ("now" if kind == want == "now" else "queue", issue_digest(task), mine[-1]["id"]), ""
@@ -7428,7 +7667,7 @@ class Runner:
         if offer == "queue" and self.is_queued(task):
             offer = ""
         session = str(final.get("session_id") or "")
-        kept = self.keep_session(self.work / "chats" / str(number), session, self.work / run_id / "home")
+        kept = self.keep_session(self.work / "chats" / str(number), session, self.work / run_id / "home", cli=cli)
         if kept:
             noted.write_text(digest)
         return ("done", reply, offer if offer in load_tasks().CHAT_OFFERS else "", session if kept else "", start,
@@ -7442,7 +7681,7 @@ class Runner:
             and str(task["number"]) not in self.read_json(PENDING_FILE, {}) \
             and not (self.is_queued(task) and (want == "queue" or RUN_NOW in labels))
 
-    def confirm_start(self, run_id: str, messages: list[str], offered: str, logdir: Path) -> str:
+    def confirm_start(self, run_id: str, messages: list[str], offered: str, logdir: Path, name: str) -> str:
         """Whether the owner's own words ask to start work: "now", "queue" or "" (no, or unclear). The agent that
         answers has read the task, the repo and maybe the web, and any of it can carry planted instructions. So a second
         Claude decides, without tools, that sees none of it: only the new messages and which button was on offer."""
@@ -7453,14 +7692,14 @@ class Runner:
         (cfgdir / "system.md").write_text((self.app / "prompts/system-chat-start.md").read_text())
         prompt = json.dumps({"button": {"run_now": "Start work", "queue": "Queue it"}.get(offered),
                              "new_messages": messages}, ensure_ascii=False, indent=1)
-        cl, cli, name = self.cfg["claude"], self.cli, f"cqchat-{run_id}-start"
-        model, started = self.chat_cfg()["model"] or cl["model"], utcnow()
-        cmd = self.podman_base(name, CHAT_CPUS, CHAT_MEMORY) + [
-            *cli.login_args(self.secrets), *cli.env_args(), "-v", f"{cfgdir}:/cfg:ro,Z",
-            "--workdir", "/tmp", cl["image"], *cli.ask_command(load_clis().Ask(model))]
-        code, out, err, timed_out = self.run_container(cmd, name, START_TIMEOUT_S, prompt)
+        (cli, login, budget), container = self.adapter(name), f"cqchat-{run_id}-start"
+        model, started = self.chat_model(name), utcnow()
+        cmd = self.podman_base(container, CHAT_CPUS, CHAT_MEMORY) + [
+            *login, "-v", f"{cfgdir}:/cfg:ro,Z", "--workdir", "/tmp", self.cfg["claude"]["image"],
+            *cli.ask_command(load_clis().Ask(model, budget=budget))]
+        code, out, err, timed_out = self.run_container(cmd, container, START_TIMEOUT_S, prompt)
         self.note_call(logdir, "chat-start", None, model, started, "failed" if code or timed_out else "done",
-                       out)
+                       out, cli=name)
         try:
             got = json.loads(out)
             said = "" if code or got.get("is_error") else str(got.get("result") or "")
@@ -7485,13 +7724,14 @@ class Runner:
         except Exception as e:  # noqa: BLE001  (it stays on the page, with its buttons)
             log.warning("work asked for in a message not started: %s", str(e)[-300:])
 
-    def keep_session(self, folder: Path, session: str, home: Path, max_bytes: int = CHAT_SESSION_MAX) -> bool:
+    def keep_session(self, folder: Path, session: str, home: Path, max_bytes: int = CHAT_SESSION_MAX,
+                     cli: str = "") -> bool:
         """Copy a session's transcript out of the container's home into `folder`, and nothing else from there: the agent
         can write in it. A link in its place is not followed."""
         shutil.rmtree(folder, ignore_errors=True)  # only the newest one is used
         if not SESSION_ID.fullmatch(session):
             return False
-        src = home / self.cli.session_file(session)
+        src = home / load_clis().get(cli).session_file(session)
         if src.resolve() != home.resolve() / src.relative_to(home) \
                 or not src.is_file() or src.stat().st_size > max_bytes:
             return False
@@ -7500,10 +7740,10 @@ class Runner:
         return True
 
     def run_chat_agent(self, run_id: str, rules: str, prompt: str, clone: Path, logdir: Path,
-                       session: Path | None, repo: str | None) -> tuple[str, str | None, dict, dict]:
+                       session: Path | None, repo: str | None, name: str) -> tuple[str, str | None, dict, dict]:
         """run_agent for one reply: read-only, smaller and shorter, with the session's transcript in its own home.
         Returns (outcome, detail, /out/result.json, Claude's own result message)."""
-        cfg, cli, work = self.chat_cfg(), self.cli, self.work / run_id
+        (cli, login, budget), cfg, work = self.adapter(name), self.chat_cfg(), self.work / run_id
         cfgdir, outdir, home = work / "cfg", work / "out", work / "home"
         for d in (cfgdir, outdir, home):
             shutil.rmtree(d, ignore_errors=True)
@@ -7512,33 +7752,33 @@ class Runner:
             kept = home / cli.session_file(session.stem)
             kept.parent.mkdir(parents=True)
             shutil.copyfile(session, kept)
-        read_at, mcp = utcnow(), self.mcp_config(repo, True, cfgdir)
+        read_at, mcp = utcnow(), self.mcp_config(repo, True, cfgdir, name)
         cli.settings_files(cfgdir, self.app / SETTINGS_DEFAULTS, [*CHAT_TOOLS, *mcp.allow], env_deny_rules(clone),
                            only=True)
         (cfgdir / "system.md").write_text(rules)
         (logdir / "prompt.md").write_text(rules + "\n\n---\n\n" + prompt)
         # Not cq-…: agent-queue.service removes those when a run of its own ends.
-        name = f"cqchat-{run_id}"
-        cl = self.cfg["claude"]
-        cmd = self.podman_base(name, CHAT_CPUS, CHAT_MEMORY) + [
-            *cli.login_args(self.secrets), *self.mcp_run_args(mcp, run_id), *cli.env_args(),
+        container, model = f"cqchat-{run_id}", self.chat_model(name)
+        cmd = self.podman_base(container, CHAT_CPUS, CHAT_MEMORY) + [
+            *login, *self.mcp_run_args(mcp, run_id),
             "-v", f"{clone}:/work:ro,Z", "-v", f"{outdir}:/out:Z", *cli.home_args(home, "/chat"),
-            "-v", f"{cfgdir}:/cfg:ro,Z", "--workdir", "/work", cl["image"],
-            *cli.command(load_clis().Launch(model=cfg["model"] or cl["model"], max_turns=cfg["max_turns"],
+            "-v", f"{cfgdir}:/cfg:ro,Z", "--workdir", "/work", self.cfg["claude"]["image"],
+            *cli.command(load_clis().Launch(model=model, max_turns=cfg["max_turns"],
                                             session=session.stem if session else "", resume=bool(session),
-                                            mcp=bool(mcp.servers)))]
+                                            mcp=bool(mcp.servers), budget=budget))]
         (logdir / "podman-cmd.txt").write_text(" ".join(cmd) + "\n")
         started = utcnow()
-        code, err, timed_out = self.stream_with_mcp(mcp, run_id, cmd, name, float(cfg["timeout_min"]) * 60, prompt,
+        code, err, timed_out = self.stream_with_mcp(mcp, run_id, cmd, container, float(cfg["timeout_min"]) * 60, prompt,
                                                     logdir / STREAM_FILE)
         self.note_mcp(mcp, logdir / STREAM_FILE, read_at)
         out, _ = cli.last_result(logdir / STREAM_FILE)
         (logdir / "claude.json").write_text(out)
         (logdir / "claude.stderr").write_text(err)
         result = self.read_result(outdir, logdir)
-        self.capture_usage(outdir)
+        if cli.name == load_clis().DEFAULT:
+            self.capture_usage(outdir)
         outcome, detail = cli.classify(code, timed_out, out, err, result)
-        self.note_call(logdir, "chat", repo, cfg["model"] or cl["model"], started, outcome, out,
+        self.note_call(logdir, "chat", repo, model, started, outcome, out, cli=name,
                        stream=logdir / STREAM_FILE, resumed=bool(session))
         try:
             final = json.loads(out)
@@ -7585,11 +7825,11 @@ class Runner:
                 log.info("[no-publish] would propose memory for %s:\n%s", path, "\n".join(lines))
             return
         try:
-            self._propose_lessons(by_file, src)
+            self._propose_lessons(by_file, src, task.cli)
         except Exception as e:  # noqa: BLE001  (memory is a convenience; never fail the task over it)
             log.warning("could not propose lessons: %s", str(e)[-300:])
 
-    def _propose_lessons(self, by_file: dict[str, list[str]], src: str) -> None:
+    def _propose_lessons(self, by_file: dict[str, list[str]], src: str, cli: str = "") -> None:
         q = self.queue_repo
         default = self.default_branch(q)
         prs = self.gh_json("pr", "list", "-R", q, "--state", "open", "--author", self.bot,
@@ -7627,7 +7867,7 @@ class Runner:
         note = ("\n\n" + "\n".join(condensed)) if condensed else ""
         if open_pr:
             if head:
-                self.record_gate(q, open_pr["url"], head, None, kind=MEMORY_GATE)
+                self.record_gate(q, open_pr["url"], head, None, kind=MEMORY_GATE, cli=cli)
             self.pr_comment(q, open_pr["number"], f"Added lessons from {src}.{note}")
             return
         body = (f"{MARKER}\nLessons the bot proposes to remember, from {src}. More lessons are added to this PR "
@@ -7639,7 +7879,7 @@ class Runner:
                             "--label", "memory", "--body-file", "-", input=body).strip()
         if url:
             if head:
-                self.record_gate(q, url, head, None, kind=MEMORY_GATE)
+                self.record_gate(q, url, head, None, kind=MEMORY_GATE, cli=cli)
             self.request_review(q, url)
 
     def condense_memory(self, path: str, text: str) -> tuple[str, str]:
@@ -7663,7 +7903,7 @@ class Runner:
                 outcome, detail, _ = res
                 why = f"agent {outcome}"
                 if outcome == "usage_limit":
-                    self.set_cooldown(detail or "session", utcnow())
+                    self.limit_reached(task, detail)
                 elif outcome == "done":
                     after = defang_mentions((workdir / name).read_text(), self.owner)
                     if valid_condensed(text, after):
@@ -7826,6 +8066,14 @@ class Runner:
         if repo not in cache:
             info = self.gh_json("api", f"repos/{repo}", check_ok=True)
             cache[repo] = bool(info and info.get("private"))  # unknown counts as public
+        return cache[repo]
+
+    def repo_is_public(self, repo: str) -> bool:
+        """For what must not leak: unknown counts as private here."""
+        cache = self.__dict__.setdefault("_public_cache", {})
+        if repo not in cache:
+            info = self.gh_json("api", f"repos/{repo}", check_ok=True)
+            cache[repo] = bool(info and info.get("private") is False)
         return cache[repo]
 
     def post_preview_comment(self, pid: str, entry: dict, res: dict | None) -> None:
@@ -8669,9 +8917,12 @@ class Runner:
             now = self.now()
             snap = self.read_json(UI_FILE, {})
             was, stopped = snap.get("stopped"), self.gate(now)
-            reset, _ = self.reset_at(now)
+            timed = [c for c in self.usable(now) if self.setup(c).window.get("reset")]  # the first is what `closed` is about
+            shown = next((c for c in timed if not self.blocked(c, now)), timed[0] if timed else "")
+            reset, _ = self.reset_at(now, shown)
             snap.update(fields, at=now.isoformat(), stopped=stopped, window={
-                "closed": self.window_reason(now), "hours": self.cfg["window"]["hours"], "reset": reset.isoformat()})
+                "closed": self.window_reason(now), "hours": self.setup(shown).window.get("hours", 0),
+                "reset": reset.isoformat()})
             self.write_json(UI_FILE, snap)
             if bool(was) != bool(stopped):
                 self.emit("paused" if stopped else "resumed", reason=stopped or was)
@@ -8982,6 +9233,7 @@ class Runner:
         self.prune_work()
         self.sync_all(standards=True)
         done = synced = 0  # tasks run, and how many of them the last sync has seen
+        ran: set[str] = set()
         max_tasks = self.cfg["limits"].get("max_tasks_per_run", 0)
         run_timeout = self.cfg["limits"].get("run_timeout_min", 0)
         recovered = False
@@ -9057,10 +9309,15 @@ class Runner:
             if burn and not finishing:
                 task.burn = burn["id"]
                 task.digest = self.task_digest(task) if task.kind in BURN_RESUMABLE else ""
+            first, again = task.id, 1
+            while not task.resume and task.id in ran:  # another CLI goes on within the same minute
+                again += 1
+                task.id = f"{first}-{again}"
+            ran.add(task.id)
             outcome = self.execute(task)
             done += 1
-            if outcome == "usage_limit":
-                break
+            if outcome == "usage_limit" and not self.free_clis(self.now(), but=task.cli):
+                break  # otherwise another CLI goes on, also with this task: from the commits made so far
             if self.args.once or self.args.task or self.args.pr or self.args.no_publish or (max_tasks and done >= max_tasks):
                 log.info("stop: task limit reached (%d)", done)
                 break

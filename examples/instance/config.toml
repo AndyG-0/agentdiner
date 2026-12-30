@@ -11,14 +11,6 @@ data_branch = "runner-data"      # RUN_LOG.md and research/ live here, never on 
 # that isn't a clone of the GitHub repo you merge changes in. PRs there that change the runner wait for you to merge them.
 # repo = "octo-owner/agent-queue"
 
-[window]
-# Weekly reset, used when the actual reset time can't be read from Claude Code (see the manual, "Reset detection").
-# Format: "<Mon|Tue|Wed|Thu|Fri|Sat|Sun> HH:MM <IANA timezone>"
-reset = "Tue 23:00 UTC"          # when your weekly usage resets, as `/usage` in Claude Code shows it
-hours = 48                       # burn window = the last N hours before the reset
-reserve_pct = 0                  # stop when weekly usage >= this percent (0 = off). Only applies if usage can be read.
-session_limit_cooldown_min = 60  # how long to wait after a 5-hour session limit when its reset time is unknown
-
 [limits]
 max_turns = 150                  # passed to claude --max-turns, per task
 task_timeout_min = 90            # wall-clock limit per task (no CLI flag for this, so the runner enforces it)
@@ -33,14 +25,31 @@ max_open_proposals_per_repo = 10 # no new proposal for a repo while it has this 
                                  # findings are exempt. 0 = no cap. A proposal whose title repeats an open issue's is
                                  # never filed.
 
-[claude]
-model = "opus"                   # passed to --model
-claude_code_version = "2.1.348"  # pinned in the container image; set it to the server's `claude --version`
-image = "localhost/agent-queue-agent:latest"
+[cli]
+# The agent CLIs that do the work, first choice first. If one is at its usage limit, the next one goes on (manual, "Several
+# agent CLIs"). A repo can have its own list in repos.toml, and a `cli:<name>` label on an issue chooses one for it.
+order = ["claude"]
+# kinds = { research = ["claude"] }  # another list for one kind of work or maintenance item
 
-[claude.models]
+[cli.claude]
+enabled = true
+auth = "subscription"            # secrets/claude.env. Or "api_key" (secrets/claude-api.env), which needs daily_usd_cap
+# daily_usd_cap = 10             # with an API key: no new run once a day (UTC) has cost this much, in US dollars
+version = "2.1.348"              # pinned in the container image; set it to the server's `claude --version`
+model = "opus"                   # passed to --model
+
+[cli.claude.window]
+# Weekly reset, used when the actual reset time can't be read from Claude Code (see the manual, "Reset detection").
+# Format: "<Mon|Tue|Wed|Thu|Fri|Sat|Sun> HH:MM <IANA timezone>"
+reset = "Tue 23:00 UTC"          # when your weekly usage resets, as `/usage` in Claude Code shows it
+hours = 48                       # burn window = the last N hours before the reset
+reserve_pct = 0                  # stop when weekly usage >= this percent (0 = off). Only applies if usage can be read.
+session_limit_cooldown_min = 60  # how long to wait after a 5-hour session limit when its reset time is unknown
+
+[cli.claude.models]
 # The model for one kind of run, instead of the one above (manual, "Which model runs what"). A key is a maintenance item
-# id from MAINTENANCE.md, or: code, research, new-repo, maintenance, followup, review, proposal, dream, memory.
+# id from MAINTENANCE.md, or: code, research, new-repo, maintenance, followup, review, proposal, dream, memory,
+# chat ([chat] model goes first).
 deps-dependabot = "sonnet"
 deps-audit = "sonnet"
 lint-fix = "sonnet"
@@ -51,6 +60,7 @@ proposal = "sonnet"              # answers to your comments on a proposal
 memory = "sonnet"                # condensing a memory file that got too long
 
 [container]
+image = "localhost/agent-queue-agent:latest"  # built on this machine
 cpus = "2"
 memory = "4g"
 pids_limit = 1024
@@ -78,6 +88,8 @@ max_total_attempts = 10          # automatic fixes for a whole PR, whatever they
 # fix, a new low finding is only listed. A high finding that is left then makes the PR a draft for you to
 # decide; medium and low ones stay listed in the review. Like all work on open PRs, this doesn't wait for the burn window.
 enabled = true
+cli = "same"                     # the CLI that wrote the commit; "different" = another one if it is free; or a CLI's name
+model = ""                       # empty: that CLI's own setting. With several CLIs: { claude = "opus" }
 max_turns = 40                   # lower than a task: it reads and checks, it doesn't build
 skip_docs_only = true            # no review for diffs that only touch docs and images
 scan = true                      # Semgrep and Bandit on the changed lines first (no network); the reviewer confirms
@@ -169,7 +181,7 @@ store = "local"
 # With store = "local": the agent answers your messages on a task's page right away, next to a running task and outside
 # the burn window (manual, "Talking about a task"). Work starts when you press a button or clearly tell it to.
 enabled = true                   # false: a message is a comment, picked up like one on a queue issue ([followup])
-model = ""                       # empty: the model from [claude]
+model = ""                       # empty: the model from [cli.claude]
 max_turns = 30
 timeout_min = 10
 off_window_per_day = 30          # replies per day outside the burn window. More wait for the next day or the window.

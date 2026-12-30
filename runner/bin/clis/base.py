@@ -28,6 +28,8 @@ import json
 from collections.abc import Iterator
 from pathlib import Path
 
+OVER_BUDGET = "error_max_budget_usd"  # a result's subtype: it stopped at Launch.budget
+
 
 @dataclasses.dataclass(frozen=True)
 class Launch:
@@ -38,6 +40,7 @@ class Launch:
     session: str = ""  # a session's id: to give it one, or with `resume` to go on in it
     resume: bool = False
     mcp: bool = False  # it has MCP servers, set up by mcp_files()
+    budget: float = 0  # with an API key: stop at this many US dollars
 
 
 @dataclasses.dataclass(frozen=True)
@@ -47,6 +50,7 @@ class Ask:
     model: str
     system: str = ""  # its rules; "": they are in /cfg/system.md
     stream: bool = False  # print messages, for limits() to read, not only the answer
+    budget: float = 0
 
 
 class Cli:
@@ -56,10 +60,14 @@ class Cli:
     secret_env: tuple[
         str, ...
     ] = ()  # environment variables with its login: never passed on, see SECRET_ENV in runner.py
-    can: frozenset[str] = frozenset()  # resume, mcp, no_tools, turn_cap, limit_report, permission_rules
+    can: frozenset[str] = frozenset()  # resume, mcp, no_tools, turn_cap, limit_report, permission_rules, cost
 
     # ---- a launch ------------------------------------------------------------------------------------
-    def login_args(self, secrets: Path) -> list[str]:
+    def login_file(self, secrets: Path, api_key: bool = False) -> Path:
+        """The file or folder in `secrets` with this CLI's login: of its subscription, or its API key."""
+        raise NotImplementedError
+
+    def login_args(self, secrets: Path, api_key: bool = False) -> list[str]:
         """podman's options that give the container this CLI's login, and no other secret."""
         raise NotImplementedError
 
@@ -155,6 +163,8 @@ class Cli:
                 return "usage_limit", kind or "session"
             if kind:
                 return "usage_limit", kind
+        if final.get("subtype") == OVER_BUDGET:
+            return "usage_limit", "cap"
         if timed_out:
             return "timeout", None
         if result is None:

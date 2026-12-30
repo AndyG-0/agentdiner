@@ -46,6 +46,66 @@ class SecretTests(unittest.TestCase):
         self.assertNotRegex("GH_TOKEN=$GH_TOKEN", validate.SECRET_TEXT)
 
 
+class ConfigTests(unittest.TestCase):
+    NEW = (validate.INSTANCE / "config.toml").read_text()
+    OLD = """[github]
+owner = "octo-owner"
+bot = "octo-bot"
+queue_repo = "octo-owner/my-queue"
+data_branch = "runner-data"
+[window]
+reset = "Tue 23:00 UTC"
+hours = 48
+[limits]
+max_turns = 150
+task_timeout_min = 90
+[claude]
+model = "opus"
+claude_code_version = "2.1.348"
+image = "localhost/agent:latest"
+[claude.models]
+lint-fix = "sonnet"
+[container]
+cpus = "2"
+memory = "4g"
+pids_limit = 1024
+"""
+
+    def problems(self, toml, repos=""):
+        with tempfile.TemporaryDirectory() as d:
+            (Path(d) / "config.toml").write_text(toml)
+            (Path(d) / "repos.toml").write_text(repos)
+            validate.errors.clear()
+            with mock.patch.object(validate, "INSTANCE", Path(d)):
+                validate.check_repos(validate.check_config())
+        return list(validate.errors)
+
+    def test_both_forms_pass(self):
+        self.assertEqual(self.problems(self.OLD), [])
+        self.assertEqual(self.problems(self.NEW), [])
+
+    def test_mistakes(self):
+        for toml, old, new, says in (
+                (self.OLD, 'reset = "Tue 23:00 UTC"\n', "", "[window] reset is missing"),
+                (self.OLD, "hours = 48", "hours = 200", "[window] hours must be between"),
+                (self.OLD, "2.1.348", "latest", "[claude] claude_code_version must be pinned"),
+                (self.OLD, 'lint-fix = "sonnet"', 'cooking = "sonnet"', "[claude.models]: unknown key"),
+                (self.NEW, 'version = "2.1.348"', 'version = "latest"', "[cli.claude] version must be pinned"),
+                (self.NEW, "Tue 23:00 UTC", "Someday", "[cli.claude] window: reset"),
+                (self.NEW, "hours = 48", "hours = 200", "[cli.claude] window: hours must be between"),
+                (self.NEW, 'lint-fix = "sonnet"', 'cooking = "sonnet"', "[cli.claude] models: unknown key"),
+                (self.NEW, 'order = ["claude"]', 'order = ["nope"]', "nope has no [cli.nope]")):
+            with self.subTest(says):
+                self.assertIn(old, toml)
+                found = self.problems(toml.replace(old, new, 1))
+                self.assertTrue(any(says in p for p in found), found)
+
+    def test_a_repo(self):
+        entry = '[repo."o/x"]\ncli = ["claude"]\nreview = { cli = "claude", model = "opus" }\n'
+        self.assertEqual(self.problems(self.NEW, entry), [])
+        self.assertEqual(len(self.problems(self.NEW, entry.replace("claude", "nope", 1))), 1)
+
+
 class PriorityTests(unittest.TestCase):
     def problems(self, value):
         toml = (validate.INSTANCE / "repos.toml").read_text() + f'\n[repo."o/x"]\npriority = {value}\n'

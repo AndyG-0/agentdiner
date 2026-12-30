@@ -43,10 +43,10 @@ dashboard.py ─► state/*.json, state/*.db, logs/ (read) ; request files, syst
 |---|---|
 | `/srv/claude-runner/app/` | This repo's checkout: the code that runs, and the prompts. `runner.py` finds it from its own path (`APP_DIR`). |
 | `/srv/claude-runner/queue/` | The instance's checkout: settings, allowlist, memory, `PAUSE`. Nothing in it is ever executed. |
-| `/srv/claude-runner/state/` | Runner state: `tasks.db` (local task store), `metrics.db`, `ui.json` and `events.jsonl` (what the dashboard shows), `followups.json`, `gates.json`, `confidence.json`, `cooldown.json`, `lock`, `image.hash`, and the other JSON records the manual names. |
+| `/srv/claude-runner/state/` | Runner state: `tasks.db` (local task store), `metrics.db`, `ui.json` and `events.jsonl` (what the dashboard shows), `followups.json`, `gates.json`, `confidence.json`, `cooldown.json`, `spend.json`, `pause-<cli>`, `cooldown-<cli>.json` and `limits-<cli>.json` (a CLI other than Claude), `lock`, `image.hash`, and the other JSON records the manual names. |
 | `/srv/claude-runner/work/<task>/` | The task's clone (mounted as `/work`), its `/out`, the clean test re-run checkouts, kept session homes. |
 | `/srv/claude-runner/logs/` | Per-run logs: the rendered prompt, `podman-cmd.txt`, `stream.jsonl`, `claude.json`, `verify.log`. |
-| `/srv/claude-runner/secrets/` | Tokens (`gh-bot.env`, `gh-bot-workflow.env`, `claude.env`) and encrypted MCP secrets. Never mounted into a container. |
+| `/srv/claude-runner/secrets/` | Tokens (`gh-bot.env`, `gh-bot-workflow.env`, `claude.env` or `claude-api.env`) and encrypted MCP secrets. Never mounted into a container. |
 | `/srv/claude-runner/local.toml` | Server-only settings kept out of git (`[preview] host`, `[self] channel`). |
 | `runner-data` branch | `RUN_LOG.md`, research write-ups, dream journals, the standards scorecard, `tasks.jsonl` backups. |
 

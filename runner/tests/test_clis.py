@@ -14,7 +14,7 @@ R = D.R
 clis = R.load_clis()
 BIN = Path(__file__).resolve().parents[1] / "bin"
 DEFAULTS = Path(__file__).resolve().parents[2] / R.SETTINGS_DEFAULTS
-CAN = {"resume", "mcp", "no_tools", "turn_cap", "limit_report", "permission_rules"}
+CAN = {"resume", "mcp", "no_tools", "turn_cap", "limit_report", "permission_rules", "cost"}
 
 
 class EveryCli(unittest.TestCase):

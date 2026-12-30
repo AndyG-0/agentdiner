@@ -42,6 +42,8 @@ def load_runner():
 
 
 runner = load_runner()
+sys.path.insert(0, str(ROOT / "runner" / "bin"))
+from clis import CLIS, routing  # noqa: E402
 
 # ---- permission rules ----------------------------------------------------------------------------------------
 # Rules a repos.toml entry (or [new_repos]) may never allow: they would hand the agent a way to push, reach GitHub,
@@ -84,6 +86,9 @@ def check_config() -> dict:
         "claude": {"model": str, "claude_code_version": str, "image": str},
         "container": {"cpus": str, "memory": str, "pids_limit": int},
     }
+    several = any(isinstance(s, dict) for n, s in cfg.get("cli", {}).items() if n not in routing.SETTINGS)
+    if several:  # each CLI has its own section, which routing.check() looks at
+        del required["window"], required["claude"]
     for section, keys in required.items():
         for key, typ in keys.items():
             val = cfg.get(section, {}).get(key)
@@ -104,16 +109,27 @@ def check_config() -> dict:
     if gh.get("data_branch"):
         if gh["data_branch"] in ("main", "master") or gh["data_branch"].startswith(runner.BRANCH_PREFIXES):
             err("config.toml", "data_branch must not be a default branch or a agent/* or claude/* branch")
-    if isinstance(cfg.get("window", {}).get("reset"), str):
-        try:
-            runner.next_reset(cfg["window"]["reset"], runner.utcnow())
-        except Exception as e:  # noqa: BLE001
-            err("config.toml", f"[window] reset: {e}")
-    hours = cfg.get("window", {}).get("hours")
-    if isinstance(hours, (int, float)) and not 0 < hours <= 168:
-        err("config.toml", "[window] hours must be between 0 and 168")
-    if not re.fullmatch(r"\d+\.\d+\.\d+", str(cfg.get("claude", {}).get("claude_code_version", ""))):
-        err("config.toml", "[claude] claude_code_version must be pinned to an exact x.y.z version")
+    image = cfg.get("container", {}).get("image", "")
+    if not isinstance(image, str):
+        err("config.toml", "[container] image must be a string")
+    for name, setup in routing.setups(cfg).items():
+        old = name == "claude" and not several
+        window = "[window]" if old or (name == "claude" and "window" in cfg) else f"[cli.{name}] window:"
+        if isinstance(setup.window.get("reset"), str):
+            try:
+                runner.next_reset(setup.window["reset"], runner.utcnow())
+            except Exception as e:  # noqa: BLE001
+                err("config.toml", f"{window} reset: {e}")
+        elif "reset" in setup.window and not old:
+            err("config.toml", f"{window} reset must be a string")
+        hours = setup.window.get("hours")
+        if isinstance(hours, (int, float)) and not 0 < hours <= 168:
+            err("config.toml", f"{window} hours must be between 0 and 168")
+        elif hours is not None and not isinstance(hours, (int, float)) and not old:
+            err("config.toml", f"{window} hours must be a number")
+        if not re.fullmatch(r"\d+\.\d+\.\d+", setup.version):
+            err("config.toml", ("[claude] claude_code_version" if old else f"[cli.{name}] version")
+                + " must be pinned to an exact x.y.z version")
     nr = cfg.get("new_repos", {})
     if nr.get("visibility", "private") != "private":
         err("config.toml", "[new_repos] visibility must be private")
@@ -233,7 +249,8 @@ REPO_KEYS = {"setup_cmd": str, "test_cmd": str, "allowed_tools": list, "maintena
              "allow_workflows": bool, "workflow_secrets": list, "preview": bool,
              "preview_profile": str, "e2e_ci": str, "coverage_cmd": str, "coverage_floor": (int, float, dict),
              "coverage_max_drop": (int, float), "preview_egress": list, "standards_na": list, "standards": bool,
-             "edge_ports": dict, "edge_profile": str, "auto_merge": (str, dict), "priority": int}
+             "edge_ports": dict, "edge_profile": str, "auto_merge": (str, dict), "priority": int,
+             "cli": (str, list), "cli_kinds": dict, "review": dict}
 
 
 def is_level(value) -> bool:
@@ -254,17 +271,22 @@ def check_levels(where: str, name: str, levels, items: list) -> None:
             err(where, f"{name}: {key} must be one of {', '.join(runner.AUTO_MERGE_MODES)} or off")
 
 
-def check_models(models, items: list) -> None:
-    """config.toml [claude.models]: the model per kind of task or maintenance item."""
+def cli_kinds(items: list) -> tuple[str, ...]:
+    """What a model or a CLI can be set for: the kinds of task and the maintenance items."""
+    return (*runner.MODEL_KINDS, "chat", *(i.id for i in items))
+
+
+def check_models(models, items: list, at: str = "[claude.models]") -> None:
+    """config.toml [claude.models] or a CLI's `models`: the model per kind of task or maintenance item."""
     if not isinstance(models, dict):
-        err("config.toml", "[claude.models] must be a table")
+        err("config.toml", f"{at} must be a table")
         return
-    known = (*runner.MODEL_KINDS, *(i.id for i in items))
+    known = cli_kinds(items)
     for key, val in models.items():
         if key not in known:
-            err("config.toml", f"[claude.models]: unknown key {key!r} (known: {', '.join(known)})")
+            err("config.toml", f"{at}: unknown key {key!r} (known: {', '.join(known)})")
         if not isinstance(val, str) or not re.fullmatch(r"[a-z0-9][\w.\[\]-]*", val):
-            err("config.toml", f"[claude.models]: {key} must be a model name or alias, like \"sonnet\"")
+            err("config.toml", f"{at}: {key} must be a model name or alias, like \"sonnet\"")
 
 
 def check_repos(cfg: dict) -> None:
@@ -282,6 +304,11 @@ def check_repos(cfg: dict) -> None:
         err("MAINTENANCE.md", f"item id {name!r} is reserved for the auto-merge levels")
     check_levels("config.toml", "[automerge.levels]", cfg.get("automerge", {}).get("levels", {}), items)
     check_models(cfg.get("claude", {}).get("models", {}), items)
+    for name, section in cfg.get("cli", {}).items():
+        if name not in routing.SETTINGS and isinstance(section, dict):
+            check_models(section.get("models", {}), items, f"[cli.{name}] models")
+    for problem in routing.check(cfg, CLIS, cli_kinds(items)):
+        err(*problem.split(": ", 1))
     std_ids = {s.id for s in check_standards()}
     edge_range = port_range(cfg.get("edge", {}).get("ports", "18000-18049"))
     preview_range = port_range(cfg.get("preview", {}).get("ports", "18100-18149"))
@@ -310,6 +337,8 @@ def check_repos(cfg: dict) -> None:
             elif not isinstance(val, REPO_KEYS[key]) or isinstance(val, bool) is not (REPO_KEYS[key] is bool):
                 kinds = REPO_KEYS[key] if isinstance(REPO_KEYS[key], tuple) else (REPO_KEYS[key],)
                 err(where, f"{key} must be a {' or '.join(k.__name__ for k in kinds)}")
+        for problem in routing.check_repo(name, entry, cfg, cli_kinds(items)):
+            err(*problem.split(": ", 1))
         prio = entry.get("priority")
         if isinstance(prio, int) and not isinstance(prio, bool) and not 1 <= prio <= 99:
             err(where, "priority must be 1 (first) to 99 (last)")

@@ -314,9 +314,11 @@ class Metrics:
         session_reset: dt.datetime | None = None,
         week_reset: dt.datetime | None = None,
         imported: bool = False,
+        cli: str = "",
     ) -> None:
-        """Record one start of Claude. `out`: its `result` message. The resets are used if its transcript has none."""
-        final, limits = result(out), readings(stream, started, ended) if stream else []
+        """Record one start of an agent CLI. `out`: its `result` message. The resets are used if its transcript has none.
+        The `limits` table is about Claude's: another CLI's aren't kept."""
+        final, limits = result(out), readings(stream, started, ended) if stream and not cli else []
 
         def reset(window: str, other: dt.datetime | None) -> str:
             first = next((r.resets_at for r in limits if r.window == window), "")  # later ones: the next session

@@ -334,9 +334,9 @@ def get_metrics(call: Call) -> dict:
     if days not in map(str, dashboard_metrics.DAYS):
         raise T.Refused(f"`days` must be one of {', '.join(map(str, dashboard_metrics.DAYS))}.", 400)
     window = call.dash.cfg["window"]
-    zone = window["reset"].split()[-1]
+    zone = (window.get("reset") or "UTC").split()[-1]
     dash = call.dash
-    return dashboard_metrics.Report(dash.state, call.now, int(days), zone, window["hours"], dash.task_url).data()
+    return dashboard_metrics.Report(dash.state, call.now, int(days), zone, window.get("hours", 0), dash.task_url).data()
 
 
 def runner_action(call: Call) -> dict:

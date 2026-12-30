@@ -1,0 +1,279 @@
+"""Which agent CLI does a task: what config.toml and repos.toml say about it. No files, no network: the runner knows
+which CLIs are free (Runner.cli_level) and asks here which ones a task may run on, the preferred one first.
+
+config.toml:
+
+  [cli]
+  order = ["claude", "agy"]             # the global priority; a CLI that isn't in it only gets what names it
+  kinds = { research = ["agy"] }        # optional: by task kind or maintenance item
+
+  [cli.claude]
+  enabled = true
+  auth = "subscription"                 # or "api_key", with daily_usd_cap
+  version = "2.1.348"
+  model = "opus"
+  models = { docs-drift = "sonnet" }    # optional: by task kind or maintenance item
+  window = { reset = "Tue 23:00 UTC", hours = 48, reserve_pct = 0 }
+
+An older config has [claude] and [window] instead, which mean the same for Claude alone.
+"""
+
+from __future__ import annotations
+
+import dataclasses
+from collections.abc import Callable, Iterable, Mapping
+from typing import Any
+
+from .base import Cli
+
+LABEL = "cli:"  # `cli:<name>` on an issue: the owner chose the CLI for its runs
+SAME, DIFFERENT = "same", "different"  # [review] cli: the author's CLI, or another one if it is free
+SUBSCRIPTION, API_KEY = "subscription", "api_key"
+SECTION_KEYS = {"enabled", "auth", "version", "model", "models", "window", "daily_usd_cap"}
+WINDOW_KEYS = {"reset", "hours", "reserve_pct", "session_limit_cooldown_min"}
+SETTINGS = {"order", "kinds"}  # the keys of [cli] that aren't a CLI
+CLAUDE = "claude"
+IMAGE = "localhost/agent-queue-agent:latest"  # built on this machine (build-image.sh)
+
+
+@dataclasses.dataclass(frozen=True)
+class Setup:
+    """A CLI as config.toml sets it up."""
+
+    name: str
+    enabled: bool = True
+    auth: str = SUBSCRIPTION
+    version: str = ""
+    model: str = ""
+    models: Mapping[str, str] = dataclasses.field(default_factory=dict)
+    window: Mapping[str, Any] = dataclasses.field(default_factory=dict)  # without `reset`: always open
+    cap: float = 0  # US dollars a day, with an API key
+
+
+def _table(value: object) -> dict:
+    return value if isinstance(value, dict) else {}
+
+
+def _names(value: object) -> list[str]:
+    """A CLI's name or a list of them, as a list."""
+    values = value if isinstance(value, list) else [value]
+    return [v for v in values if isinstance(v, str)]
+
+
+def setups(cfg: dict) -> dict[str, Setup]:
+    """The CLIs in config.toml, also the ones that are off, in the order they are written."""
+    cli, old = _table(cfg.get("cli")), _table(cfg.get("claude"))
+    sections = {name: _table(s) for name, s in cli.items() if name not in SETTINGS}
+    if CLAUDE not in sections and ("claude" in cfg or not sections):
+        sections = {CLAUDE: old, **sections}
+    out = {}
+    for name, s in sections.items():
+        auth = s.get("auth") or SUBSCRIPTION
+        window = _table(s.get("window"))
+        if name == CLAUDE:
+            window = window or _table(cfg.get("window"))
+            s = {"version": s.get("claude_code_version", ""), **s}
+        out[name] = Setup(
+            name=name,
+            enabled=s.get("enabled", True) is True,
+            auth=auth,
+            version=str(s.get("version") or ""),
+            model=str(s.get("model") or ""),
+            models=_table(s.get("models")),
+            window={} if auth == API_KEY else window,
+            cap=float(s.get("daily_usd_cap") or 0),
+        )
+    return out
+
+
+def fill_old(cfg: dict) -> dict:
+    """Give a config with [cli] sections the old [claude] and [window] ones too, for the code that is only about Claude or
+    about the server's weekly rhythm. Returns the same dict."""
+    cli = _table(cfg.get("cli"))
+    found = setups(cfg)
+    if CLAUDE in _table(cli) or CLAUDE not in found:
+        section = _table(cli.get(CLAUDE)) or {"enabled": False, "model": ""}
+        cfg["claude"] = {**_table(cfg.get("claude")), **section}
+        cfg["claude"].setdefault("claude_code_version", section.get("version", ""))
+    claude = cfg.setdefault("claude", {})
+    claude["image"] = _table(cfg.get("container")).get("image") or claude.get("image") or IMAGE
+    if not cfg.get("window"):
+        cfg["window"] = dict(next((s.window for s in found.values() if s.window.get("reset")), {}))
+    return cfg
+
+
+def order(cfg: dict) -> list[str]:
+    """The enabled CLIs in their global priority."""
+    on = [n for n, s in setups(cfg).items() if s.enabled]
+    wanted = _table(cfg.get("cli")).get("order")
+    return on if wanted is None else [n for n in _names(wanted) if n in on]
+
+
+def model(setup: Setup, kind: str, item: str = "") -> str:
+    return setup.models.get(item) or setup.models.get(kind) or setup.model
+
+
+def review_setting(cfg: dict, repo: dict | None) -> tuple[str, object]:
+    """(which CLI reviews, its model or a table of them by CLI). A repo that names a CLI says the model too."""
+    ours, everywhere = _table((repo or {}).get("review")), _table(cfg.get("review"))
+    cli = ours.get("cli") or everywhere.get("cli") or SAME
+    return str(cli), ours.get("model") or ("" if ours.get("cli") else everywhere.get("model")) or ""
+
+
+def review_model(cfg: dict, repo: dict | None, name: str) -> str:
+    """The model that the review settings give this CLI, or "": then its own settings decide. A name on its own only says
+    something about one CLI."""
+    cli, chosen = review_setting(cfg, repo)
+    if isinstance(chosen, dict):
+        return str(chosen.get(name) or "")
+    return str(chosen) if cli == name or sum(s.enabled for s in setups(cfg).values()) < 2 else ""
+
+
+def choices(
+    cfg: dict,
+    clis: Mapping[str, Cli],
+    *,
+    kind: str,
+    item: str = "",
+    repo: dict | None = None,
+    label: str = "",
+    author: str = "",
+    public: Callable[[], bool] = lambda: False,
+    needs: Iterable[str] = (),
+) -> list[str]:
+    """The CLIs that may do a task, the preferred one first. Empty: none may, so it waits until the settings change.
+
+    repo: its entry in repos.toml, None for a task without one. label: the CLI the owner chose on the issue. author: for
+    a review, the CLI that wrote the commit. public: whether the repo is public. needs: what the CLI must be able to do.
+
+    An untested CLI only gets a public repo's code, or what names it: another company gets to see it then."""
+    found = setups(cfg)
+    on = [n for n, s in found.items() if s.enabled and n in clis]
+
+    def able(name: str) -> bool:
+        return set(needs) <= clis[name].can
+
+    if label in on and able(label) and kind != "review":
+        return [label]
+    entry, everywhere = repo or {}, _table(_table(cfg.get("cli")).get("kinds"))
+    by_kind = _table(entry.get("cli_kinds"))
+    named = _names(by_kind.get(item) or by_kind.get(kind)) or _names(entry.get("cli"))
+    general = _names(everywhere.get(item) or everywhere.get(kind)) or order(cfg)
+    if repo is None and (everywhere.get(item) or everywhere.get(kind)):
+        named = general  # nothing else can name a CLI for a task without a repo
+
+    def allowed(name: str, by_name: bool) -> bool:
+        return name in on and able(name) and (by_name or clis[name].tested or public())
+
+    usual = [n for n in dict.fromkeys(named or general) if allowed(n, bool(named))]
+    if kind != "review":
+        return usual
+    who, _ = review_setting(cfg, repo)
+    theirs = [author] if author in on and able(author) else []  # it has seen the code already
+    if who == SAME:
+        return theirs or usual
+    if who == DIFFERENT:
+        return [n for n in usual if n != author] + theirs
+    by_repo = bool(_table(entry.get("review")).get("cli")) or who in named
+    return [who] if allowed(who, by_repo) else theirs or usual
+
+
+# ---- checks, for scripts/validate.py ---------------------------------------------------------------------------------
+def check(cfg: dict, clis: Mapping[str, Cli], kinds: Iterable[str]) -> list[str]:
+    """What is wrong with config.toml's CLI settings. kinds: the task kinds and maintenance items there are."""
+    out, known = [], set(kinds)
+    cli = cfg.get("cli", {})
+    if not isinstance(cli, dict):
+        return ["config.toml: [cli] must be a table"]
+    if CLAUDE in cli and "claude" in cfg:
+        out.append("config.toml: has both [claude] and [cli.claude]: keep [cli.claude]")
+    for name, section in cli.items():
+        if name in SETTINGS:
+            continue
+        at = f"config.toml: [cli.{name}]"
+        if name not in clis:
+            out.append(f"{at} is not a CLI this version knows ({', '.join(clis)})")
+        elif not isinstance(section, dict):
+            out.append(f"{at} must be a table")
+        else:
+            out += _check_section(at, section, clis[name])
+    found = setups(cfg) if not out else {}
+    if found and not any(s.enabled for s in found.values()):
+        out.append("config.toml: no CLI is enabled")
+    if "order" in cli:
+        if not isinstance(cli["order"], list) or not cli["order"]:
+            out.append("config.toml: [cli] order must be a list of CLI names")
+        out += _check_names("config.toml: [cli] order", cli["order"], found)
+    if "kinds" in cli:
+        out += _check_kinds("config.toml: [cli] kinds", cli["kinds"], found, known)
+    return out + _check_review("config.toml: [review]", _table(cfg.get("review")), found)
+
+
+def check_repo(name: str, entry: dict, cfg: dict, kinds: Iterable[str]) -> list[str]:
+    """What is wrong with a repo's CLI settings in repos.toml."""
+    found, at, out = setups(cfg), f"repos.toml: {name}:", []
+    if "cli" in entry:
+        out += _check_names(f"{at} cli", entry["cli"], found)
+    if "cli_kinds" in entry:
+        out += _check_kinds(f"{at} cli_kinds", entry["cli_kinds"], found, set(kinds))
+    if "review" in entry:
+        review = entry["review"]
+        if not isinstance(review, dict) or set(review) - {"cli", "model"}:
+            return [*out, f"{at} review must be a table with cli, model or both"]
+        out += _check_review(f"{at} review", review, found)
+    return out
+
+
+def _check_section(at: str, s: dict, cli: Cli) -> list[str]:
+    out = [f"{at}: unknown key {k}" for k in s if k not in SECTION_KEYS]
+    if not isinstance(s.get("enabled", True), bool):
+        out.append(f"{at} enabled must be true or false")
+    for key in ("version", "model"):
+        if not isinstance(s.get(key), str) or not s[key]:
+            out.append(f"{at} {key} is missing")
+    if not isinstance(s.get("models", {}), dict):
+        out.append(f"{at} models must be a table")
+    window = s.get("window", {})
+    if not isinstance(window, dict):
+        out.append(f"{at} window must be a table")
+    elif window:
+        out += [f"{at} window: unknown key {k}" for k in window if k not in WINDOW_KEYS]
+        out += [f"{at} window: {k} is missing" for k in ("reset", "hours") if k not in window]
+    auth, cap = s.get("auth", SUBSCRIPTION), s.get("daily_usd_cap")
+    if auth not in (SUBSCRIPTION, API_KEY):
+        out.append(f"{at} auth must be {SUBSCRIPTION} or {API_KEY}")
+    if auth == API_KEY:
+        if isinstance(cap, bool) or not isinstance(cap, (int, float)) or cap <= 0:
+            out.append(f"{at} auth = {API_KEY} needs daily_usd_cap, in US dollars")
+        if "cost" not in cli.can:
+            out.append(f"{at}: {cli.label} doesn't report what a run costs, so an API key can't have a cap")
+    elif cap is not None:
+        out.append(f"{at} daily_usd_cap is only for auth = {API_KEY}")
+    return out
+
+
+def _check_names(at: str, value: object, found: Mapping[str, Setup]) -> list[str]:
+    if not isinstance(value, str) and not (isinstance(value, list) and all(isinstance(v, str) for v in value)):
+        return [f"{at} must be a CLI name or a list of them"]
+    return [f"{at}: {n} has no [cli.{n}] in config.toml" for n in _names(value) if n not in found]
+
+
+def _check_kinds(at: str, value: object, found: Mapping[str, Setup], known: set[str]) -> list[str]:
+    if not isinstance(value, dict):
+        return [f"{at} must be a table"]
+    out = [f"{at}: unknown kind or maintenance item {k}" for k in value if k not in known]
+    return out + [p for k, v in value.items() for p in _check_names(f"{at}.{k}", v, found)]
+
+
+def _check_review(at: str, review: dict, found: Mapping[str, Setup]) -> list[str]:
+    who, chosen = review.get("cli", SAME), review.get("model", "")
+    out = [] if who in (SAME, DIFFERENT) else _check_names(f"{at} cli", who, found)
+    if isinstance(who, list):
+        out = [f"{at} cli must be {SAME}, {DIFFERENT} or one CLI"]
+    if isinstance(chosen, dict):
+        out += [f"{at} model: {n} has no [cli.{n}] in config.toml" for n in chosen if n not in found]
+    elif not isinstance(chosen, str):
+        out.append(f"{at} model must be a name, or a table with one for each CLI")
+    elif chosen and who in (SAME, DIFFERENT) and sum(s.enabled for s in found.values()) > 1:
+        out.append(f'{at} model: with cli = "{who}" and several CLIs, name the model of each: {{ claude = "…" }}')
+    return out

@@ -14,10 +14,13 @@ class Claude(Cli):
     label = "Claude"
     tested = True
     secret_env = ("ANTHROPIC_API_KEY", "CLAUDE_CODE_OAUTH_TOKEN")
-    can = frozenset({"resume", "mcp", "no_tools", "turn_cap", "limit_report", "permission_rules"})
+    can = frozenset({"resume", "mcp", "no_tools", "turn_cap", "limit_report", "permission_rules", "cost"})
 
-    def login_args(self, secrets: Path) -> list[str]:
-        return ["--env-file", str(secrets / "claude.env")]
+    def login_file(self, secrets: Path, api_key: bool = False) -> Path:
+        return secrets / ("claude-api.env" if api_key else "claude.env")
+
+    def login_args(self, secrets: Path, api_key: bool = False) -> list[str]:
+        return ["--env-file", str(self.login_file(secrets, api_key))]
 
     def env_args(self) -> list[str]:
         """No update during a run, and at a usage limit stop at once instead of waiting for the reset."""
@@ -47,6 +50,7 @@ class Claude(Cli):
             *(["--resume" if run.resume else "--session-id", run.session] if run.session else []),
             *("--output-format", "stream-json", "--verbose", "--permission-mode", "dontAsk"),
             *("--max-turns", str(run.max_turns), "--model", run.model),
+            *(["--max-budget-usd", f"{run.budget:.2f}"] if run.budget else []),
             # Always strict: a repo's own .mcp.json never starts anything.
             *("--strict-mcp-config", *(["--mcp-config", "/cfg/mcp.json"] if run.mcp else [])),
             *("--settings", "/cfg/settings.json", "--append-system-prompt-file", "/cfg/system.md"),
@@ -58,6 +62,7 @@ class Claude(Cli):
             *(["stream-json", "--verbose"] if ask.stream else ["json"]),
             *("--tools", "", "--strict-mcp-config", "--no-session-persistence", "--max-turns", "1"),
             *("--model", ask.model),
+            *(["--max-budget-usd", f"{ask.budget:.2f}"] if ask.budget else []),
             *(["--system-prompt", ask.system] if ask.system else ["--system-prompt-file", "/cfg/system.md"]),
         ]
 

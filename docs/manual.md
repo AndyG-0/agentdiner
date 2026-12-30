@@ -169,6 +169,7 @@ back `blocked` with a question, which costs one round trip.
 | `code` / `research` / `new-repo` | Task type. Research never commits; its answer goes in a comment. New project: see [New repos](#new-project-repos). |
 | **`run-now`** | **Run it at the next timer fire (within 15 min), even outside the burn window.** Works alone or with `ready`; on a `proposed` issue it also approves it. It uses this week's capacity right away. Added during a pause, it [overrides the pause](#run-one-task-during-a-pause) for this issue; added before, it waits. Usage-limit cooldowns still apply. |
 | `allow-workflows` | Lets this issue, and follow-ups on its PR, change `.github/workflows/` (only if you add it). Not needed on repos with `allow_workflows = true`. The change is still held for `approve-workflows`. |
+| `cli:<name>` | The agent CLI for this issue's runs, such as `cli:claude` (only if you add it): see [Several agent CLIs](#several-agent-clis). |
 | `model:opus` / `model:sonnet` | The model for this issue's runs, instead of the configured one (only if you add it): see [Which model runs what](#which-model-runs-what). |
 | `workflow-review` | Set by the runner: a workflow change is held, not pushed. Review the diff in the last comment. |
 | `approve-workflows` | You add it to push exactly the held commit. Nothing else is needed. The agent does not run again, so this also works outside the burn window and during a usage-limit cooldown. During a pause, only a commit for a PR that is already open is pushed, and with `mode: stop` none. |
@@ -337,7 +338,7 @@ What happens next:
 Controls:
 - **Stop follow-ups on one PR:** convert it to a draft. Mark it ready for review again, or add `ready` to its issue, to resume.
 - **Outside the burn window:** follow-ups and reviews on open PRs run at any time, all week. Only new tasks, maintenance
-  and re-runs of issues without an open PR wait for the window. To limit what this uses, set `[window] reserve_pct`:
+  and re-runs of issues without an open PR wait for the window. To limit what this uses, set `reserve_pct` in `[cli.claude.window]`:
   above it, only `run-now` work goes on.
 - **Turn parts off:** `[followup]` in `config.toml` (`feedback`, `ci`, `conflicts`, `max_auto_attempts`,
   `max_total_attempts`, `enabled`).
@@ -449,7 +450,8 @@ pushed yourself. The goal: all green, plus the preview looks right, is enough to
 
 Under the headline are the PR's **risk** and the reviewer's **brief** (see [Reviewing fast](#reviewing-fast)).
 
-The **independent review** is a second Claude run, with a fresh context, on each commit the runner pushes. It reads
+The **independent review** is a second agent run (by the same CLI, unless
+[you choose another](#several-agent-clis)), with a fresh context, on each commit the runner pushes. It reads
 the issue, the diff, the repo's `CLAUDE.md` and `memory/`, may run the tests, and can't commit (anything it commits
 is thrown away). It skips diffs that only touch docs and images, and has a lower turn cap (`[review]` in
 `config.toml`). Its findings are posted as one PR review, and **every one gets an answer** (or only the severities in
@@ -556,7 +558,7 @@ The goal: you read closely only what's risky, and the rest takes a minute or mer
     hash of the proposal's text (`state/digest-approved.json`), like a `ready` label you added, so editing the
     proposal afterwards cancels it.
 
-  It is edited every run. Once a day after `[digest] hour` (8, in the `[window] reset` time zone), it gets a short
+  It is edited every run. Once a day after `[digest] hour` (8, in the time zone of the weekly `reset`), it gets a short
   comment if the list changed, so GitHub notifies you, by email if you have that on. Records:
   `state/automerge.json`, `state/digest.json`, `state/capped.json`.
 
@@ -1011,8 +1013,8 @@ tasks, so an edit takes effect within one task.
 
 | File | What's in it |
 |---|---|
-| `config.toml` | `[preview]` (per-PR previews); `[edge]` (edge copies); `[standards]`; `[issues]` (closing issues, status comments, queueing low-risk proposals); `[automerge]` (with the auto-merge levels per kind of work) and `[digest]` (see [Reviewing fast](#reviewing-fast)); `[tasks]` (see [Where tasks live](#where-tasks-live)); `[notify]` (see [Notifications](#notifications)); owner and bot logins; reset time (`Tue 23:00 America/Hermosillo`) and window length; limits (turns, timeout, PR cap); model, also per kind of work (see [Which model runs what](#which-model-runs-what)); pinned Claude Code version; container caps; `[followup]`; `[chat]` (see [Talking about a task](#talking-about-a-task)); `[dream]`. |
-| `repos.toml` | The allowlist. Per repo: `setup_cmd`, `test_cmd` (the clean re-run gate, mirroring CI minus e2e/docker/rust/mobile), extra `allowed_tools`, `maintenance`, `priority` (see [Repo priority](#repo-priority)), `e2e_ci` (the CI job that is the e2e gate, see [Previews](#previews)), and `auto_merge` (overrides `[automerge.levels]` in `config.toml`). |
+| `config.toml` | `[preview]` (per-PR previews); `[edge]` (edge copies); `[standards]`; `[issues]` (closing issues, status comments, queueing low-risk proposals); `[automerge]` (with the auto-merge levels per kind of work) and `[digest]` (see [Reviewing fast](#reviewing-fast)); `[tasks]` (see [Where tasks live](#where-tasks-live)); `[notify]` (see [Notifications](#notifications)); owner and bot logins; limits (turns, timeout, PR cap); `[cli]`, with the login, pinned version and burn window of each agent CLI (see [Several agent CLIs](#several-agent-clis)) and its model, also per kind of work (see [Which model runs what](#which-model-runs-what)); container caps; `[followup]`; `[chat]` (see [Talking about a task](#talking-about-a-task)); `[dream]`. |
+| `repos.toml` | The allowlist. Per repo: `setup_cmd`, `test_cmd` (the clean re-run gate, mirroring CI minus e2e/docker/rust/mobile), extra `allowed_tools`, `maintenance`, `priority` (see [Repo priority](#repo-priority)), `e2e_ci` (the CI job that is the e2e gate, see [Previews](#previews)), `cli`, `cli_kinds` and `review` (see [Several agent CLIs](#several-agent-clis)), and `auto_merge` (overrides `[automerge.levels]` in `config.toml`). |
 | `MAINTENANCE.md` | Maintenance items: cadence, mode and the instructions Claude gets. |
 | `STANDARDS.md` | The standard every repo is scored against, and how each gap gets fixed. |
 | `memory/` | Your preferences, approved lessons and per-repo notes, sent with every prompt (see [Memory](#memory)). |
@@ -1022,9 +1024,60 @@ tasks, so an edit takes effect within one task.
 
 ---
 
+### Several agent CLIs
+
+The queue can spread its work over several agent CLIs, each with its own plan. **So far there is an adapter only for
+Claude Code.** The settings are ready for more, and each new one is off until you add its section.
+
+```toml
+[cli]
+order = ["claude"]               # first choice first
+
+[cli.claude]
+enabled = true
+auth = "subscription"
+version = "2.1.348"
+model = "opus"
+models = { docs-drift = "sonnet" }
+window = { reset = "Tue 23:00 UTC", hours = 48 }
+```
+
+A config with the older `[claude]` and `[window]` sections works as before.
+
+**Which CLI gets a task.** The first of these that says something counts:
+
+1. A run that goes on in the same session stays on its CLI.
+2. The label `cli:<name>` on the issue, if you added it. `model:opus` and `model:sonnet` mean Claude.
+3. `cli_kinds` of the repo in `repos.toml`: by maintenance item, then by kind of task.
+4. `cli` of the repo.
+5. `[cli] kinds`, then `[cli] order`.
+
+From that list, the task gets the first CLI that is enabled, logged in and free. If none is, it waits; a CLI that isn't on
+the list is never used instead. An enabled CLI that isn't in `order` gets only the work that names it.
+
+**Limits.** Each CLI has its own usage limit, burn window and reserve. When one reaches its limit in the middle of a task,
+only that one cools down, and the next one on the list continues from the commits made so far. Other failures don't move a
+task to another CLI. To stop one CLI by hand, create `state/pause-<name>`; delete the file to go on. A CLI without a
+`window` may work at any time. [Burning a session](#burning-one-session) is about Claude's session, so only Claude runs
+during one.
+
+**The review.** `[review] cli` is `same` (the CLI that wrote the commit; the default), `different` (another one if it is
+free, else the same) or a name (the review waits for that one). A repo's `review` in `repos.toml` goes first. `model` is
+the reviewer's model; with several CLIs it is a table, like `{ claude = "opus" }`.
+
+**Experimental CLIs.** Support for a CLI is experimental until it has been used for a while. Such a CLI gets the code of a
+private repo only if `repos.toml` or your label names it, because another company sees the code then. Its review never
+counts for merging a PR automatically.
+
+**An API key instead of a subscription.** Set `auth = "api_key"` and `daily_usd_cap`, and put the key in its own file, for
+Claude `secrets/claude-api.env` with `ANTHROPIC_API_KEY=…`. The burn window doesn't apply then. No new run starts once the
+day (UTC) has cost that much, and a run stops when it would go over. The amounts come from what the CLI reports. **A run
+that is cut off, for example by the time limit, reports nothing and isn't counted**, so set a spend limit at the provider
+too. The queue never changes from the subscription to a key by itself.
+
 ### Which model runs what
 
-`[claude] model` in `config.toml` runs everything, except what `[claude.models]` lists. There, routine upkeep
+`model` in `[cli.claude]` in `config.toml` runs everything, except what `[cli.claude.models]` lists. There, routine upkeep
 (dependencies, lint, docs drift, dead code, stale branches), answers on proposals and condensing memory use Sonnet, which
 costs less. Tests, CI and the independent review check those PRs like any other. For each run, the first of these counts:
 
@@ -1032,8 +1085,11 @@ costs less. Tests, CI and the independent review check those PRs like any other.
 2. `model:opus` or `model:sonnet` on the issue, if you added it. It also counts for answers on the proposal and for
    follow-ups on the issue's PR, but never for the independent review, which decides about merging. An issue with such a
    label isn't bundled with others. With both labels, neither counts.
-3. `[claude.models]`: the maintenance item's id, then the kind of task.
-4. `[claude] model`.
+3. For a review, `model` in the repo's `review`, then in `[review]`.
+4. `[cli.claude.models]`: the maintenance item's id, then the kind of task.
+5. `model` in `[cli.claude]`.
+
+It works the same way for another CLI, with its own section. Only the `model:*` labels are about Claude.
 
 A follow-up on a maintenance PR is a `followup`, not that item, so a PR from Sonnet that fails CI is fixed by Opus. Chat
 has its own `model` in `[chat]`.
@@ -1239,7 +1295,7 @@ ruff check . && ruff format --check . && mypy    # needs ruff and mypy (see .git
 
 ### Updating Claude Code or the image
 
-1. Change `claude_code_version` in `config.toml`. An update of agent-queue can also change `runner/container/`.
+1. Change `version` in `[cli.claude]` in `config.toml`. An update of agent-queue can also change `runner/container/`.
 2. Nothing else to do: `run-queue.sh` rebuilds the image when those change (`state/image.hash`). To force it:
    `/srv/claude-runner/app/runner/bin/build-image.sh`.
 3. Do a `--no-publish` test run. New Claude Code versions sometimes change flags or defaults.
@@ -1269,7 +1325,7 @@ wants it needs `Bash(blender *)` in its `allowed_tools`.
 | "GitHub rate limit: waiting until …" in the log | Nothing to do. The runner waits and tries again: until the reset for the hourly limit, otherwise a minute at first and twice as long each time, for up to 65 minutes (3 for the dashboard's PR buttons). |
 | An MCP server didn't connect | Settings in the dashboard shows the last status. For a local one, start its command by hand in the agent's image: `podman run --rm -it localhost/agent-queue-agent:latest <command>`. |
 | MCP secrets can't be saved or read | `echo ok \| systemd-creds encrypt --user --name=t - - \| systemd-creds decrypt --user --name=t - -` as `claude-runner` must print `ok`. It needs systemd 256 or newer (`systemctl --version`). |
-| Stuck "cooldown" | `cat state/cooldown.json`. Deleting it is safe. |
+| Stuck "cooldown" | `cat state/cooldown.json` (another CLI than Claude: `cooldown-<name>.json`). Deleting it is safe. |
 | The dashboard doesn't open | `journalctl --user -u agent-dashboard`. No password or address: run `install-dashboard.sh`. Otherwise check the firewall for port 18080. |
 | `systemctl --user` errors | Use `sudo machinectl shell claude-runner@`, not `su`. |
 
@@ -1296,6 +1352,7 @@ user: `sudo machinectl shell claude-runner@`. Never use sudo for these files.
 **3. Secrets** (as `claude-runner`, in `/srv/claude-runner/secrets/`, dir mode 700, files mode 600):
 - `gh-bot.env`: `GH_TOKEN=<bot PAT>`
 - `claude.env`: `CLAUDE_CODE_OAUTH_TOKEN=<token from claude setup-token>`. It must not contain `ANTHROPIC_API_KEY`.
+  To pay by API key instead: `claude-api.env`, see [Several agent CLIs](#several-agent-clis).
 - `ntfy.env` (optional): see [Notifications](#notifications).
 - `mcp.cred` and `mcp-oauth.cred`: written by the dashboard and the runner, encrypted, with the keys and logins of the
   [MCP servers](#mcp-servers).
@@ -1366,7 +1423,7 @@ What deploys by itself after a merge:
 | Change | Deployed |
 |---|---|
 | `runner.py`, prompts, `MAINTENANCE.md`, `config.toml`, `repos.toml`, `settings.json` | At the next run (within 15 min) |
-| `runner/container/` or `claude_code_version` | `run-queue.sh` rebuilds the image before the next run (takes a few minutes; a failed build keeps the old image) |
+| `runner/container/` or the version of Claude Code | `run-queue.sh` rebuilds the image before the next run (takes a few minutes; a failed build keeps the old image) |
 | `runner/bin/dashboard.py`, `runner/bin/api.py`, `runner/bin/mcp_servers.py`, `runner/bin/mcp_oauth.py`, `runner/bin/vault.py`, `runner/bin/clis/`, `runner/bin/dashboard-ui/` | Once the server has pulled it (at the next run); the dashboard restarts itself |
 | `runner/systemd/*` | **Not automatic**: re-run `app/runner/bin/install.sh octo-owner/my-queue` on the server (`install-dashboard.sh` for `agent-dashboard.service` and `agent-actions.service`) |
 

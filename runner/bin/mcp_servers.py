@@ -599,7 +599,7 @@ class Folder:
 def started(stream: Path, names: list[str]) -> dict[str, str]:
     """How each of these servers started, from the run's transcript: `connected`, `failed` or another word of Claude
     Code's. Empty if the run didn't get that far."""
-    for msg in clis.get().read(stream, ('"init"',)):
+    for msg in clis.of_run(stream.parent).read(stream, ('"init"',)):
         if msg.get("type") == "system" and msg.get("subtype") == "init":
             listed = [s for s in msg.get("mcp_servers") or [] if isinstance(s, dict)]
             got = {str(s.get("name")): str(s.get("status")) for s in listed}
@@ -642,7 +642,7 @@ def _calls(stream: Path, limits: dict[str, re.Pattern[str]]) -> dict[str, list[b
     the usage limit. False: it worked. Other failures are left out: they say nothing about the limit."""
     asked: dict[str, str] = {}  # the id of a call -> its server
     out: dict[str, list[bool]] = {}
-    for msg in clis.get().read(stream, ('"tool_use', '"tool_result"')):
+    for msg in clis.of_run(stream.parent).read(stream, ('"tool_use', '"tool_result"')):
         message = msg.get("message")
         content = message.get("content") if isinstance(message, dict) else None
         for part in content if isinstance(content, list) else []:

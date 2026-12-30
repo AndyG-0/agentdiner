@@ -188,7 +188,8 @@ def read_feed(path: Path, offset: int | None, seen: str) -> dict | None:
     lines = data[:end].split(b"\n")
     if fresh and start > 0:
         lines = lines[1:]  # the first one is cut off
-    items = [item for line in lines if line.strip() for item in feed_items(line)]
+    cli = clis.of_run(path.parent)
+    items = [item for line in lines if line.strip() for item in feed_items(line, cli)]
     return {
         "id": ident,
         "offset": start + end,
@@ -258,7 +259,7 @@ class Dashboard:
         self.queue = home / "queue"
         self.state = home / "state"
         self.logs = home / "logs"
-        self.cfg: dict = tomllib.loads((self.queue / "config.toml").read_text())
+        self.cfg: dict = clis.routing.fill_old(tomllib.loads((self.queue / "config.toml").read_text()))
         local = home / "local.toml"
         for problem in R.merge_local_config(self.cfg, local.read_text() if local.exists() else None):
             log.warning("%s", problem)
@@ -545,9 +546,11 @@ class Dashboard:
         """Why "Burn this session" can't be used now, or None."""
         if self.burn(now):
             return "A session burn is already on."
-        if self.probe.cooling_down(now):
+        if not self.probe.setup(clis.DEFAULT).enabled:
+            return "Claude is off in config.toml, and a burn is about its session limit."
+        if self.probe.blocked(clis.DEFAULT, now):
             return "A Claude usage limit is active, so there is nothing to burn."
-        if reserve := self.probe.reserve_reason(now):
+        if reserve := self.probe.reserve_of(clis.DEFAULT, now):
             return f"The usage reserve is reached: {reserve}."
         if problem := self.store_problem():
             return f"No task can run: {problem}"

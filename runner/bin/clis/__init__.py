@@ -6,15 +6,27 @@ checks without it. Stdlib only.
 
 from __future__ import annotations
 
+from pathlib import Path
+
+from . import routing
 from .base import Ask, Cli, Launch
 from .claude import Claude
 
-__all__ = ["CLIS", "DEFAULT", "Ask", "Cli", "Launch", "get"]
+__all__ = ["CLIS", "DEFAULT", "RUN_FILE", "Ask", "Cli", "Launch", "get", "of_run", "routing"]
 
 CLIS: dict[str, Cli] = {c.name: c for c in (Claude(),)}
 DEFAULT = Claude.name
+RUN_FILE = "cli"
 
 
 def get(name: str = "") -> Cli:
     """The adapter with this name, or Claude's: everything from before there were several is about that one."""
     return CLIS[name or DEFAULT]
+
+
+def of_run(folder: Path) -> Cli:
+    """The CLI that a log folder's run was made with: the runner writes its name there, if it isn't Claude."""
+    try:
+        return CLIS.get((folder / RUN_FILE).read_text().strip()) or CLIS[DEFAULT]
+    except OSError:
+        return CLIS[DEFAULT]
