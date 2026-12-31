@@ -4,8 +4,10 @@ A run gets a network of its own without a route to anywhere, and next to it a se
 on an ordinary network. The agent's container gets HTTP(S)_PROXY pointing there. The gate writes down which addresses a
 run asks for, and whether the list has them. With `[egress] mode = "log"` in config.toml it refuses nothing; with "block",
 what isn't on the list, and every address on a private network. `[egress] lan` and the MCP servers are the exception to
-the second. Research and chat may then still read all of the internet. What was refused is on the task's page, where the
-owner can allow it for the task: Runner.egress_asks() passes that on, also to a gate that is already running.
+the second. Chat may then still read all of the internet. So may the reader of a research task (Claude's WebFetch), but
+not its commands: Runner.pages_to_read() tells the gate which pages the agent asked for. What was refused is on the task's
+page, where the owner can allow it for the task: Runner.egress_asks() passes that on, also to a gate that is already
+running.
 
 The list of a run: DEFAULT, what its CLI needs, the owner's MCP servers, `[egress] allow` in config.toml and the repo's
 `egress` in repos.toml. A rule is a host (`api.example.com`), a domain with its subdomains (`.example.com`), either with
@@ -29,7 +31,7 @@ import tomllib
 import urllib.parse
 from collections.abc import Iterable, Iterator
 from pathlib import Path
-from typing import Any
+from typing import Any, NamedTuple
 
 log = logging.getLogger("agentdiner")
 
@@ -71,6 +73,8 @@ CERTS = "/egress-certs"  # in the agent's container
 RECORD = "egress.json"  # in a run's log folder
 RECORD_SIZE_MAX = 1_000_000
 ALLOWED = "allowed.json"  # next to the gate's record: what the owner allowed for the task
+PAGES = "pages.json"  # there too: what the agent's reader is about to fetch
+PAGES_MAX = 200  # the newest ones; the gate remembers those it has seen
 COMMAND_TIMEOUT_S = 60
 # Run once in the agent's image on the run's network: can the CLI's service be reached through the gate?
 CHECK = """
@@ -282,13 +286,17 @@ def rules(cfg: dict, repo_cfg: dict, cli_hosts: Iterable[str], repo: str = "") -
     return list(dict.fromkeys([*built_in, *cli_hosts, *own]))
 
 
-def about(cfg: dict, web: bool, allowed: Iterable[str] = (), asks: bool = False) -> str:
-    """For the agent's instructions: what it can't reach. Empty if nothing is refused. `allowed`: by the owner, for this
-    task. `asks`: the owner sees what is refused and can allow it."""
+def about(cfg: dict, reader: bool, allowed: Iterable[str] = (), asks: bool = False) -> str:
+    """For the agent's instructions: what it can't reach. Empty if nothing is refused. `reader`: its WebFetch can read
+    every website. `allowed`: by the owner, for this task. `asks`: the owner sees what is refused and can allow it."""
     if cfg.get("mode") != "block":
         return ""
-    if web:
-        return "\n- You can reach every website on the internet, but nothing on a private network."
+    web = (
+        "\n- WebSearch and WebFetch can read every public website. If WebFetch gets a 403, the website itself refused it.\n"
+        "  Commands, scripts and MCP servers can't: the next point is about them. So read pages with WebFetch."
+        if reader
+        else ""
+    )
     extra = f"\n  The owner allowed for this task: {', '.join(allowed)}." if allowed else ""
     again = (
         "\n  The owner sees what was refused and can allow it while you work: before you give up on it, try it once more."
@@ -296,7 +304,7 @@ def about(cfg: dict, web: bool, allowed: Iterable[str] = (), asks: bool = False)
         else ""
     )
     return (
-        "\n- Your network has a list of allowed addresses: package registries, GitHub and what the owner added. A proxy\n"
+        f"{web}\n- Your network has a list of allowed addresses: package registries, GitHub and what the owner added. A proxy\n"
         "  refuses the rest with 403 (`cq-gate: … is not on the list`); some programs only say that the proxy or the\n"
         "  connection failed. Don't look for a way around it. Go on without that address if you can, and name it in your\n"
         "  result. If the task can't be done without it, report `needs_input` with the exact address and what it is for."
@@ -343,21 +351,22 @@ def gate(
     lan: Iterable[str] = (),
     block: bool = False,
     web: bool = False,
+    pages: bool = False,
     allowed: list[str] | None = None,
 ) -> Iterator[list[str]]:
     """The gate for the container `name`, for as long as that runs. Gives podman's options for that container.
 
     `folder`: for the gate's record. `user`: podman's --userns, so that the record belongs to the runner. `check`: a
     host that has to be reachable. `lan`: rules for hosts that may be on a private network. `block`: refuse what isn't
-    on the list; with `web` only what isn't on the internet. `allowed`: more rules, which write_allowed() can change
-    while the gate runs. The gate's name starts with `name`, so that whatever removes a stopped run's containers by their
-    prefix takes the gate too."""
+    on the list; with `web` only what isn't on the internet; with `pages` the web pages that write_pages() names get
+    through too. `allowed`: more rules, which write_allowed() can change while the gate runs. The gate's name starts with
+    `name`, so that whatever removes a stopped run's containers by their prefix takes the gate too."""
     inside, outside, sidecar = f"{name}-in", f"{name}-out", f"{name}-gate"
     base = ["run", "--rm", user, "--security-opt", "no-new-privileges", "--cap-drop", "all", "--read-only"]
-    web = web and block
+    web, pages = web and block, pages and block
     certs = (
         folder.with_name(f"{folder.name}-certs")
-        if not web and any(map(looks_inside, [*allow, *(allowed or [])]))
+        if not web and (pages or any(map(looks_inside, [*allow, *(allowed or [])])))
         else None
     )
     how = ["--public", *(["--open-web"] if web else [])] if block else ["--log-only"]
@@ -376,6 +385,9 @@ def gate(
     if allowed is not None:
         write_allowed(folder, allowed)
         how.append(f"--allow-file=/record/{ALLOWED}")
+    if pages:
+        write_pages(folder, [])
+        how.append(f"--reader-file=/record/{PAGES}")
     remove()  # of a run with this name that was cut off
     try:
         _podman(env, "network", "create", "--internal", "--label", LABEL, inside)
@@ -416,22 +428,50 @@ def read(path: Path) -> dict | None:
 
 
 def write_allowed(folder: Path, rules: list[str]) -> None:
-    tmp = folder / f"{ALLOWED}.tmp"
-    tmp.write_text(json.dumps(rules))
-    tmp.replace(folder / ALLOWED)
+    _write(folder / ALLOWED, rules)
 
 
-def asks(record: dict | None) -> list[tuple[str, bool, int]]:
-    """What the owner should see of what the gate refused: the rule that would allow it, or its address if there is none;
-    whether it is on a private network; how often. A request that the gate couldn't make sense of isn't there: no rule
-    would help."""
-    out: dict[str, tuple[bool, int]] = {}
+def write_pages(folder: Path, urls: list[str]) -> None:
+    """All pages so far, in the order in which the agent asked for them."""
+    _write(folder / PAGES, [{"id": n, "url": url} for n, url in enumerate(urls, 1)][-PAGES_MAX:])
+
+
+def _write(path: Path, data: object) -> None:
+    tmp = path.with_name(f"{path.name}.tmp")
+    tmp.write_text(json.dumps(data))
+    tmp.replace(path)
+
+
+class Ask(NamedTuple):
+    """Something that the gate refused, as the owner should see it."""
+
+    address: str  # the rule that would allow it, or its address if there is none
+    private: bool  # on a private network
+    times: int
+    urls: tuple[tuple[str, str, bool], ...] = ()  # the newest: method, full address, and whether that was cut off
+
+
+def asks(record: dict | None) -> list[Ask]:
+    """What the gate refused. A request that it couldn't make sense of isn't there: no rule would help."""
+    out: dict[str, Ask] = {}
     for h in (record or {}).get("hosts", []):
         if h.get("refused") and (h["lan"] or not h["listed"]):
             name = suggestion(h["host"], h["port"], h["lan"]) or address(h["host"], h["port"])
-            lan, times = out.get(name, (False, 0))
-            out[name] = (lan or h["lan"], times + h["refused"])
-    return [(name, *more) for name, more in out.items()]
+            old = out.get(name, Ask(name, False, 0))
+            urls = tuple((u["method"], u["url"], bool(u.get("cut"))) for u in h.get("urls", []))
+            out[name] = Ask(name, old.private or h["lan"], old.times + h["refused"], old.urls + urls)
+    return list(out.values())
+
+
+def page_rule(method: str, url: str) -> str:
+    """The rule for one page and what is under it, whatever comes after the `?`. Empty if it can't have one."""
+    try:
+        parts = urllib.parse.urlsplit(url)
+        rule = address(f"{parts.hostname or ''}{parts.path.rstrip('/')}", parts.port or 443)
+    except ValueError:
+        return ""
+    rule = f"read:{rule}" if method in ("GET", "HEAD") else rule
+    return "" if parts.path in ("", "/") or rule_problem(rule) else rule
 
 
 def refused(record: dict | None) -> list[str]:

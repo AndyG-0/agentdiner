@@ -2,6 +2,7 @@
 
 import asyncio
 import importlib.util
+import json
 import shutil
 import ssl
 import tempfile
@@ -191,7 +192,9 @@ class Public(unittest.TestCase):
         ):
             self.assertFalse(G.on_internet(address), address)
 
-    def ask(self, allow: list[str], host: str, open_web: bool = False, public: bool = True) -> tuple[bytes, dict]:
+    def ask(
+        self, allow: list[str], host: str, open_web: bool = False, public: bool = True, reader: Any = None
+    ) -> tuple[bytes, dict]:
         """`home.example.com` points to this computer; so does 127.0.0.1."""
 
         async def scenario() -> bytes:
@@ -214,7 +217,7 @@ class Public(unittest.TestCase):
                 mine = G.parse_allow([rule.removeprefix("lan ")])
                 rules += [r._replace(lan=rule.startswith("lan ")) for r in mine]
             gate = await asyncio.start_server(
-                lambda r, w: G.handle_proxy(r, w, rules, False, record, None, public, open_web), "127.0.0.1", 0
+                lambda r, w: G.handle_proxy(r, w, rules, False, record, None, public, open_web, reader), "127.0.0.1", 0
             )
             with mock.patch.object(loop, "getaddrinfo", lookup):
                 r, w = await asyncio.open_connection("127.0.0.1", gate.sockets[0].getsockname()[1])
@@ -238,6 +241,9 @@ class Public(unittest.TestCase):
 
     def test_an_address_at_home(self):
         self.assertIn(b"private network", self.ask([], "127.0.0.1", True)[0])
+        reader = mock.Mock(page=mock.AsyncMock(return_value=G.Page("home.example.com", 80, "/")))
+        self.assertIn(b"private network", self.ask([], "home.example.com", reader=reader)[0])
+        self.assertIn(b"not on the list", self.ask([], "127.0.0.1", reader=reader)[0])
         self.assertTrue(self.ask(["lan 127.0.0.1"], "127.0.0.1")[0].endswith(b"hi"))
 
     def test_not_on_the_list(self):
@@ -276,11 +282,105 @@ class Public(unittest.TestCase):
 
 
 @unittest.skipUnless(shutil.which("openssl"), "needs openssl")
+class Pages(unittest.TestCase):
+    """What the agent's reader may fetch."""
+
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.file = Path(tmp.name) / "pages.json"
+
+    def reader(self, *urls: str) -> Any:
+        self.file.write_text(json.dumps([{"id": n, "url": url} for n, url in enumerate(urls, 1)]))
+        return G.Reader(str(self.file))
+
+    def ask(self, reader: Any, target: str, host: str = "a.example.com", port: int = 443) -> str:
+        reader.looked = 0.0
+        page = asyncio.run(reader.page(host, port, target, 0))
+        return page.target if page else ""
+
+    def test_addresses(self):
+        for url, want in (
+            ("https://A.example.com", [("a.example.com", 443, "/")]),
+            ("https://a.example.com:8443/x?q=a b#part", [("a.example.com", 8443, "/x?q=a%20b")]),
+            ("http://a.example.com/x", [("a.example.com", 443, "/x"), ("a.example.com", 80, "/x")]),
+            ("https://a.example.com/ü/%2e/a/../b/", [("a.example.com", 443, "/%C3%BC/%2e/b/")]),
+            ("https://a.example.com//b/x", [("a.example.com", 443, "//b/x")]),
+            ("https://a.example.com/a\r\nHost: b", [("a.example.com", 443, "/aHost:%20b")]),
+        ):
+            self.assertEqual([tuple(p) for p in G.pages(url)], want, url)
+        for url in ("", "ftp://a.example.com/", "https://192.0.2.7/", "https://[::1]/", "https://me:x@a.example.com/",
+                    "https://a.example.com:99999/", "https://[/", "https:///x", "https://a b/"):  # fmt: skip
+            self.assertEqual(G.pages(url), [], url)
+
+    def test_only_what_was_named(self):
+        reader = self.reader("https://a.example.com/x?q=ü b")
+        self.assertEqual(self.ask(reader, "/x?q=%c3%bc%20b"), "/x?q=%C3%BC%20b")  # the gate's own way to write it
+        for target, host, port in (
+            ("/x", "a.example.com", 443),
+            ("/x?q=secret", "a.example.com", 443),
+            ("/x?q=%C3%BC%20b", "b.example.com", 443),
+            ("/x?q=%C3%BC%20b", "a.example.com", 80),
+        ):
+            self.assertEqual(self.ask(reader, target, host, port), "")
+
+    def test_a_few_times_and_not_for_long(self):
+        reader = self.reader("https://a.example.com/x")
+        self.assertEqual([self.ask(reader, "/x") for _ in range(G.PAGE_TIMES + 1)], ["/x"] * G.PAGE_TIMES + [""])
+        self.reader("https://a.example.com/x", "https://a.example.com/x")  # the agent asks for it again
+        self.assertEqual(self.ask(reader, "/x"), "/x")
+        with mock.patch.object(G, "PAGE_FOR_S", -1):
+            self.assertEqual(self.ask(self.reader("https://a.example.com/x"), "/x"), "")
+
+    def test_waits_for_the_runner(self):
+        async def scenario() -> Any:
+            reader = self.reader()
+            asked = asyncio.ensure_future(reader.page("a.example.com", 443, "/x", 5))
+            await asyncio.sleep(0.05)
+            self.assertFalse(asked.done())
+            self.reader("https://a.example.com/x")
+            return await asked
+
+        self.assertEqual(asyncio.run(scenario()).target, "/x")
+
+    def test_a_file_that_is_broken(self):
+        for text in ("", "{", "[1]", '[{"id": 1}]', '[{"id": 1, "url": "https://["}]'):
+            reader = self.reader()
+            self.file.write_text(text)
+            self.assertEqual(self.ask(reader, "/x"), "", text)
+
+    def test_redirects_on_the_same_site(self):
+        for status, to, host, target in (
+            (301, "/y", "a.example.com", "/y"),
+            (302, "https://www.a.example.com/y", "www.a.example.com", "/y"),
+            (302, "https://b.example.com/y", "b.example.com", ""),
+            (200, "/y", "a.example.com", ""),
+        ):
+            reader = self.reader("https://a.example.com/x")
+            head = f"HTTP/1.1 {status} X\r\nLocation: {to}\r\n\r\n".encode()
+            reader.sent_on(G.Page("a.example.com", 443, "/x"), G.Answer(status, head, 0))
+            self.assertEqual(self.ask(reader, "/y", host), target, to)
+
+    def test_full_addresses_in_the_record(self):
+        record = G.Record("unused")
+        for n in (0, 1, 2, 3, 4, 5, 6, 3):
+            record.add("a.example.com", 443, False, refused=True, url=("GET", f"https://a.example.com/{n}"))
+        record.add("b.example.com", 443, False, refused=True, url=("GET", "https://b.example.com/" + "x" * G.URL_MAX))
+        a, b = record.seen.values()
+        self.assertEqual([u["url"][-1] for u in a["urls"]], ["2", "4", "5", "6", "3"])
+        self.assertEqual([(len(u["url"]), u["cut"]) for u in b["urls"]], [(G.URL_MAX, True)])
+        for n in range(500):
+            record.add(f"h{n}.example.com", 443, False, refused=True, url=("GET", "y" * G.URL_MAX))
+        kept = sum(len(u["url"]) for h in record.seen.values() for u in h.get("urls", []))
+        self.assertLessEqual(kept, G.URLS_SIZE_MAX)
+        self.assertEqual(kept + record.room, G.URLS_SIZE_MAX)
+
+
 class Inside(unittest.TestCase):
     """A program, the gate and an HTTPS server, over real sockets."""
 
     def run_all(
-        self, allow: str, asks: list[bytes], log_only: bool = False, trust: bool = True
+        self, allow: str, asks: list[bytes], log_only: bool = False, trust: bool = True, pages: list[str] | None = None
     ) -> tuple[list, list, Any]:
         with tempfile.TemporaryDirectory() as a, tempfile.TemporaryDirectory() as b:
             certs, other = G.Certificates(a), G.Certificates(b)
@@ -291,9 +391,13 @@ class Inside(unittest.TestCase):
                 certs.upstream.load_verify_locations(Path(b) / "ca.crt")
             mine = ssl.create_default_context(cafile=str(Path(a) / "ca.crt"))
             record = G.Record("unused")
-            return *asyncio.run(self.scenario(certs, other, mine, record, allow, asks, log_only)), record
+            self.pages = None if pages is None else Path(a) / "pages.json"
+            with mock.patch.multiple(G, READER_WAIT_S=0.3, OTHERS_WAIT_S=0):
+                return *asyncio.run(
+                    self.scenario(certs, other, mine, record, allow, asks, log_only, pages or [])
+                ), record
 
-    async def scenario(self, certs, other, mine, record, allow, asks, log_only):
+    async def scenario(self, certs, other, mine, record, allow, asks, log_only, pages):
         arrived, answers = [], []
 
         async def origin(r, w):
@@ -312,9 +416,14 @@ class Inside(unittest.TestCase):
 
         server = await asyncio.start_server(origin, "127.0.0.1", 0, ssl=await other.context("localhost"))
         port = server.sockets[0].getsockname()[1]
-        rules = G.parse_allow([allow.replace("PORT", str(port))])
+        rules = G.parse_allow([allow.replace("PORT", str(port))] if allow else [])
+        reader = None
+        if self.pages:
+            named = [{"id": n, "url": url.replace("PORT", str(port))} for n, url in enumerate(pages, 1)]
+            self.pages.write_text(json.dumps(named))
+            reader = G.Reader(str(self.pages))
         gate = await asyncio.start_server(
-            lambda r, w: G.handle_proxy(r, w, rules, log_only, record, certs), "127.0.0.1", 0
+            lambda r, w: G.handle_proxy(r, w, rules, log_only, record, certs, reader_pages=reader), "127.0.0.1", 0
         )
         for ask in asks:
             r, w = await asyncio.open_connection("127.0.0.1", gate.sockets[0].getsockname()[1])
@@ -397,6 +506,36 @@ class Inside(unittest.TestCase):
         arrived, answers, record = self.run_all("read:localhost:PORT/docs", [ask], log_only=True)
         self.assertEqual((len(arrived), answers[0][-2:]), (1, b"hi"))
         self.assertEqual([(h["host"], h["listed"]) for h in record.seen.values()], [("localhost/secret", False)])
+
+    def test_the_reader_gets_its_page_and_a_script_gets_nothing_else(self):
+        page = b"GET /docs?q=1 HTTP/1.1\r\nUser-Agent: Claude-User (x)\r\nCookie: secret\r\nX-Data: secret\r\n\r\n"
+        asks = [
+            page,
+            page.replace(b"q=1", b"q=secret"),
+            page.replace(b"GET", b"POST"),
+            page.replace(b"Cookie: secret", b"Content-Length: 6") + b"secret",
+            page.replace(b"\r\n\r\n", b"\r\nConnection: keep-alive\r\n\r\n") + b"GET /secret HTTP/1.1\r\n\r\n",
+        ]
+        arrived, answers, record = self.run_all("", asks, pages=["https://localhost:PORT/docs?q=1"])
+        self.assertEqual(len(arrived), 2)
+        self.assertNotIn(b"secret", b"".join(arrived))
+        self.assertTrue(arrived[0].startswith(b"GET /docs?q=1 HTTP/1.1\r\nHost: localhost:"), arrived[0])
+        self.assertEqual([a[-2:] == b"hi" for a in answers], [True, False, False, False, True], answers)
+        (seen,) = record.seen.values()
+        self.assertEqual((seen["host"], seen["listed"], seen["refused"]), ("localhost", False, 3))
+        self.assertEqual([(u["method"], u["url"].split("/", 3)[3]) for u in seen["urls"]],
+                         [("GET", "docs?q=secret"), ("POST", "docs?q=1"), ("GET", "docs?q=1")])  # fmt: skip
+
+    def test_a_rule_and_the_reader_on_one_site(self):
+        ask = b"GET /%s HTTP/1.1\r\nCookie: mine\r\n\r\n"
+        arrived, answers, record = self.run_all(
+            "read:localhost:PORT/docs",
+            [ask % b"docs", ask % b"page", ask % b"other"],
+            pages=["https://localhost:PORT/page"],
+        )
+        self.assertEqual([b"mine" in a for a in arrived], [True, False])
+        self.assertIn(b"403", answers[2])
+        self.assertEqual([h["host"] for h in record.seen.values() if h["refused"]], ["localhost/other"])
 
     def test_the_server_has_to_prove_who_it_is(self):
         ask = b"GET /docs HTTP/1.1\r\nCookie: x\r\n\r\n"

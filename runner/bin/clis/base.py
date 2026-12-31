@@ -47,6 +47,7 @@ class Launch:
     resume: bool = False
     mcp: bool = False  # it has MCP servers, set up by mcp_files()
     budget: float = 0  # with an API key: stop at this many US dollars
+    only_cfg: bool = False  # settings only from /cfg, not from files that a program in the container can write
 
 
 @dataclasses.dataclass(frozen=True)
@@ -69,7 +70,13 @@ class Cli:
     can: frozenset[str] = frozenset()  # resume, mcp, no_tools, turn_cap, limit_report, permission_rules, cost
     hosts: tuple[str, ...] = ()  # what it has to reach for its AI service, on the list of every run (egress.py)
     login_over: re.Pattern[str] | None = None  # what its errors say when the login has ended
+    reads_pages = False  # whether pages() can tell what its reader fetches
     watched = False  # whether stuck() has to see what it writes to stderr, while it runs
+
+    def pages(self, line: bytes) -> list[str]:
+        """The addresses of the web pages that the CLI is about to fetch itself, from one line of its output. Only what the
+        CLI says of its own tool counts, never text that something else wrote."""
+        return []
 
     # ---- a launch ------------------------------------------------------------------------------------
     def login_file(self, secrets: Path, api_key: bool = False) -> Path:

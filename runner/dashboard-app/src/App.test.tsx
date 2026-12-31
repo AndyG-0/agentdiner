@@ -511,11 +511,11 @@ describe("signed in", () => {
 
   test("a refused address is allowed", async () => {
     const address = {id: 3, address: "docs.example.com", private: false, status: "open", asked_at: "2026-12-20T10:00:00Z",
-      choices: ["task", "repo", "all", "ignore"]} as const;
+      urls: [], choices: ["task", "repo", "all", "ignore"]} as const;
     const server = serve({"GET /status": status(), "POST /tasks/5/addresses": {number: 5, message: "Allowed for this task."},
-      "GET /tasks/5": detail({repo: "me/app", addresses: [{...address, choices: [...address.choices]},
-        {...address, id: 4, address: "nas.example.lan", private: true, choices: ["ignore"]},
-        {...address, id: 5, address: "old.example.com", status: "allowed", choices: ["undo"]}]})});
+      "GET /tasks/5": detail({repo: "me/app", addresses: [{...address, urls: [], choices: [...address.choices]},
+        {...address, id: 4, address: "nas.example.lan", private: true, urls: [], choices: ["ignore"]},
+        {...address, id: 5, address: "old.example.com", status: "allowed", urls: [], choices: ["undo"]}]})});
     open("#/task/5");
     const card = await screen.findByRole("group", {name: "docs.example.com"});
     expect(within(card).getByRole("button", {name: "Always for me/app"})).toBeTruthy();
@@ -524,6 +524,21 @@ describe("signed in", () => {
     await userEvent.click(within(card).getByRole("button", {name: "Allow for this task"}));
     expect(await screen.findByText("Allowed for this task.")).toBeTruthy();
     expect(server.posts()[0]?.body).toEqual({id: 3, choice: "task"});
+  });
+
+  test("only one page of a refused address is allowed", async () => {
+    const server = serve({"GET /status": status(), "POST /tasks/5/addresses": {number: 5, message: "Allowed for this task."},
+      "GET /tasks/5": detail({repo: "me/app", addresses: [{id: 3, address: "docs.example.com", private: false, status: "open",
+        asked_at: "2026-12-20T10:00:00Z", choices: ["page", "task", "ignore"], urls: [
+          {method: "GET", url: "https://docs.example.com/a/b?q=1", cut: false, rule: "read:docs.example.com/a/b"},
+          {method: "GET", url: "https://docs.example.com/long", cut: true, rule: ""}]}]})});
+    open("#/task/5");
+    expect(await screen.findByText("GET https://docs.example.com/a/b?q=1")).toBeTruthy();
+    expect(screen.getByText("GET https://docs.example.com/long…")).toBeTruthy();
+    expect(within(screen.getByRole("group", {name: "docs.example.com"})).getAllByRole("button")).toHaveLength(2);
+    await userEvent.click(await button("Allow only this page"));
+    expect(await screen.findByText("Allowed for this task.")).toBeTruthy();
+    expect(server.posts()[0]?.body).toEqual({id: 3, choice: "page", rule: "read:docs.example.com/a/b"});
   });
 
   test("a task that isn't there", async () => {

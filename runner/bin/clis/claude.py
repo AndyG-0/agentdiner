@@ -15,6 +15,7 @@ class Claude(Cli):
     hosts = ("api.anthropic.com",)
     tested = True
     secret_env = ("ANTHROPIC_API_KEY", "CLAUDE_CODE_OAUTH_TOKEN")
+    reads_pages = True
     can = frozenset({"resume", "mcp", "no_tools", "turn_cap", "limit_report", "permission_rules", "cost"})
 
     def login_file(self, secrets: Path, api_key: bool = False) -> Path:
@@ -49,7 +50,14 @@ class Claude(Cli):
 
     def env_args(self) -> list[str]:
         """No update during a run, and at a usage limit stop at once instead of waiting for the reset."""
-        return ["-e", "DISABLE_AUTOUPDATER=1", "-e", "CLAUDE_CODE_RETRY_WATCHDOG_MAX_USAGE_LIMIT_WAIT_MS=0"]
+        return [
+            "-e",
+            "DISABLE_AUTOUPDATER=1",
+            "-e",
+            "CLAUDE_CODE_RETRY_WATCHDOG_MAX_USAGE_LIMIT_WAIT_MS=0",
+            "-e",
+            "CLAUDE_CODE_ADDITIONAL_DIRECTORIES_CLAUDE_MD=1",
+        ]  # for --add-dir in command()
 
     def home_args(self, home: Path, at: str) -> list[str]:
         return ["-e", f"CLAUDE_CONFIG_DIR={at}", "-v", f"{home}:{at}:Z"]
@@ -64,6 +72,9 @@ class Claude(Cli):
             *("--output-format", "stream-json", "--verbose", "--permission-mode", "dontAsk"),
             *("--max-turns", str(run.max_turns), "--model", run.model),
             *(["--max-budget-usd", f"{run.budget:.2f}"] if run.budget else []),
+            # Claude reads its settings files again while it runs, and they can send its requests to another server: that one
+            # could say what the reader fetches. Without them it doesn't look for the repo's CLAUDE.md either, hence --add-dir.
+            *(["--add-dir", "/work", "--setting-sources", ""] if run.only_cfg else []),
             # Always strict: a repo's own .mcp.json never starts anything.
             *("--strict-mcp-config", *(["--mcp-config", "/cfg/mcp.json"] if run.mcp else [])),
             *("--settings", "/cfg/settings.json", "--append-system-prompt-file", "/cfg/system.md"),
@@ -88,6 +99,17 @@ class Claude(Cli):
         except ValueError:  # cut off by a timeout
             return []
         return [msg] if isinstance(msg, dict) else []
+
+    def pages(self, line: bytes) -> list[str]:
+        """Claude writes the call of its WebFetch before the request leaves."""
+        out = []
+        for msg in self.messages(line, ('"WebFetch"',)):
+            content = (msg.get("message") or {}).get("content") if msg.get("type") == "assistant" else None
+            for part in content if isinstance(content, list) else []:
+                if isinstance(part, dict) and part.get("type") == "tool_use" and part.get("name") == "WebFetch":
+                    url = (part.get("input") or {}).get("url")
+                    out += [url] if isinstance(url, str) else []
+        return out
 
     def usage_limit(self, text: str) -> str | None:
         """From messages such as "You've hit your weekly limit"."""

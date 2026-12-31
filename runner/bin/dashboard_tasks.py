@@ -571,9 +571,25 @@ class Desk:
             private = bool(a["private"])
             can = not private and not egress.rule_problem(a["address"])
             choices = ["undo"] if a["status"] != "open" else ["task", *always, "ignore"] if can else ["ignore"]
+            urls = (
+                [
+                    {**u, "cut": bool(u["cut"]), "rule": "" if private or u["cut"] else self.page_rule(a["address"], u)}
+                    for u in a["urls"]
+                ]
+                if a["status"] == "open"
+                else []
+            )
+            if any(u["rule"] for u in urls):
+                choices.insert(0, "page")
             shown = {k: a[k] for k in ("id", "address", "status", "asked_at")}
-            out.append({**shown, "private": private, "choices": choices})
+            out.append({**shown, "private": private, "urls": urls, "choices": choices})
         return out
+
+    @staticmethod
+    def page_rule(address: str, url: dict) -> str:
+        """The rule for only this page. Empty if it is what the address allows anyway."""
+        rule = egress.page_rule(url["method"], url["url"])
+        return "" if rule.removeprefix("read:") == address.removeprefix("read:") else rule
 
     def decide(self, number: int, data: dict) -> tuple[str, bool]:
         """What the owner says about a refused address. The runner passes it on to a run that is going on. Returns (what to
@@ -588,9 +604,15 @@ class Desk:
         if choice in ("ignore", "undo"):
             self.store.decide_address(number, ask_id, "ignored" if choice == "ignore" else "open")
             return "Ignored for this task." if choice == "ignore" else "Undone for this task.", False
-        self.store.decide_address(number, ask_id, "allowed")
+        if choice == "page":
+            rule = data.get("rule")
+            if not rule or rule not in [u["rule"] for u in ask["urls"]]:  # the one that the owner saw
+                raise Refused("That has changed meanwhile, so it isn't possible any more.")
+            self.store.allow_page(number, ask_id, rule)
+        else:
+            self.store.decide_address(number, ask_id, "allowed")
         message = "Allowed for this task."
-        if choice != "task":
+        if choice in ("repo", "all"):
             try:
                 self.store.request_rule(task["repo"] if choice == "repo" else "", ask["address"])
             except R.load_tasks().Conflict:
@@ -601,7 +623,7 @@ class Desk:
             message += " The task is queued again."
         elif task["status"] == "working":
             message += " The agent can use it in a few seconds."
-        return message, choice != "task"
+        return message, choice in ("repo", "all")
 
     # ---- egress rules ------------------------------------------------------------------------------
     def rules(self) -> dict:

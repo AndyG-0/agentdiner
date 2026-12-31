@@ -568,14 +568,42 @@ class PRRequests(LocalCase):
 
     def test_a_database_from_before_the_refused_addresses(self) -> None:
         with sqlite3.connect(self.path) as db:
-            db.executescript("DROP TABLE egress_asks; UPDATE meta SET value = 6 WHERE key = 'schema'")
+            db.executescript(
+                "DROP TABLE egress_asks; DROP TABLE egress_urls; UPDATE meta SET value = 6 WHERE key = 'schema'"
+            )
         self.assertEqual(self.store("bot").egress_asks(1), [])
+
+    def test_a_database_from_before_the_full_addresses(self) -> None:
+        n = self.owner.create("t", "")[0]
+        self.store("bot").note_refused(n, [("a.example.com", False, ())])
+        with sqlite3.connect(self.path) as db:
+            db.executescript("DROP TABLE egress_urls; UPDATE meta SET value = 7 WHERE key = 'schema'")
+        (ask,) = self.store("bot", readonly=True).egress_asks(n)
+        self.assertEqual((ask["address"], ask["urls"]), ("a.example.com", []))
+        self.store("bot").note_refused(n, [("a.example.com", False, [("GET", "https://a.example.com/x", False)])])
+        self.assertEqual(len(self.store("bot").egress_asks(n)[0]["urls"]), 1)
+
+    def test_only_a_page_of_a_refused_address(self) -> None:
+        n, bot = self.owner.create("t", "")[0], self.store("bot")
+        urls = [("GET", f"https://a.example.com/{i}", False) for i in range(9)]
+        bot.note_refused(n, [("a.example.com", False, urls)])
+        bot.note_refused(n, [("a.example.com", False, urls[-3:-2])])  # again: it is the newest now
+        (ask,) = bot.egress_asks(n)
+        self.assertEqual([u["url"][-1] for u in ask["urls"]], ["6", "8", "7", "5", "4"])
+        self.owner.allow_page(n + 1, ask["id"], "read:a.example.com/6")  # an id of another task
+        self.assertEqual(bot.allowed_addresses(n), [])
+        self.owner.allow_page(n, ask["id"], "read:a.example.com/6")
+        self.assertEqual([(a["address"], a["urls"]) for a in bot.egress_asks(n)], [("read:a.example.com/6", [])])
+        self.assertEqual(bot.allowed_addresses(n), ["read:a.example.com/6"])
+        bot.note_refused(n, [("a.example.com", False, urls[:1])])  # the rest of it is asked about anew
+        self.assertEqual([a["status"] for a in bot.egress_asks(n)], ["allowed", "open"])
+        self.assertEqual(len(bot.egress_asks(n)[1]["urls"]), 1)
 
     def test_refused_addresses(self) -> None:
         n, other = self.owner.create("t", "")[0], self.owner.create("u", "")[0]
         bot = self.store("bot")
-        bot.note_refused(n, [("a.example.com", False), ("nas.example.lan", True)])
-        bot.note_refused(other, [("a.example.com", False)])
+        bot.note_refused(n, [("a.example.com", False, ()), ("nas.example.lan", True, ())])
+        bot.note_refused(other, [("a.example.com", False, ())])
         first, home = bot.egress_asks(n)
         self.assertEqual((first["status"], first["private"], home["private"]), ("open", 0, 1))
         bot.decide_address(n, first["id"], "allowed")
@@ -584,15 +612,15 @@ class PRRequests(LocalCase):
             self.owner.decide_address(n, ask["id"], "allowed")
         self.assertEqual(bot.allowed_addresses(n), ["a.example.com"])  # nothing at home
         self.assertEqual(bot.allowed_addresses(other), [])
-        bot.note_refused(n, [("a.example.com", False)])  # again: the decision stays
+        bot.note_refused(n, [("a.example.com", False, ())])  # again: the decision stays
         self.assertEqual(bot.allowed_addresses(n), ["a.example.com"])
-        bot.note_refused(n, [("a.example.com", True)])  # the name points home now
-        bot.note_refused(n, [("a.example.com", False)])  # the next run doesn't look it up
+        bot.note_refused(n, [("a.example.com", True, ())])  # the name points home now
+        bot.note_refused(n, [("a.example.com", False, ())])  # the next run doesn't look it up
         self.assertEqual(bot.allowed_addresses(n), [])
         self.assertEqual((bot.egress_asks(n)[0]["status"], bot.egress_asks(n)[0]["private"]), ("open", 1))
         self.owner.decide_address(other, first["id"], "ignored")  # an id of another task
         self.assertEqual(bot.egress_asks(n)[0]["status"], "open")
-        bot.note_refused(n, [(f"h{i}.example.com", False) for i in range(99)])
+        bot.note_refused(n, [(f"h{i}.example.com", False, ()) for i in range(99)])
         self.assertEqual(len(bot.egress_asks(n)), tasks.EGRESS_ASKS_MAX)
         with self.assertRaises(ValueError):
             self.owner.decide_address(n, first["id"], "all")

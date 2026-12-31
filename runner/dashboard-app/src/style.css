@@ -106,6 +106,10 @@ main { margin-top: 10px; }
 .held ul.refused, .refused { margin: 12px 0 0; padding: 0; list-style: none; overflow-wrap: anywhere; }
 .refused li + li { margin-top: 14px; }
 .refused .bar { margin-top: 6px; }
+.refused p { margin: 8px 0 0; }
+.urls { margin: 4px 0 0; padding: 0 0 0 12px; list-style: none; }
+.refused .urls li + li { margin-top: 8px; }
+.urls button { display: block; margin-top: 4px; }
 .card > .md, .card > .meta { margin-top: 12px; }
 .card > h1 + .meta { margin-top: 4px; }
 summary { cursor: pointer; min-height: 44px; padding: 10px 0; }
