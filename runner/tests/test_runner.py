@@ -4571,6 +4571,37 @@ class ContinueTests(unittest.TestCase):
         self.assertIn("git merge origin/", (root / "prompts/task-followup.md").read_text())
         self.assertLessEqual({"Bash(git merge *)", "Bash(git revert *)"}, set(allow))
 
+    def test_odd_file_names_do_not_get_past_the_checks(self):
+        def git(cwd, *a):
+            return subprocess.run(["git", "-C", cwd, "-c", "user.name=t", "-c", "user.email=t@x", *a], check=True,
+                                  capture_output=True, text=True).stdout.strip()
+
+        token = "ghp_" + "a" * 36
+        names = {".github/workflows/ci-é.yml": "on: push\n", "dir é/.env": "A=1\n", "[a]/.env.example": f"T={token}\n",
+                 "a\tb/.env.local": "B=1\n"}
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            src, mirror = root / "src", root / "m.git"
+            src.mkdir()
+            git(src, "init", "-q", "-b", "main")
+            git(src, "commit", "-q", "--allow-empty", "-m", "start")
+            git(root, "clone", "-q", "--bare", "src", "m.git")
+            git(src, "switch", "-q", "-c", "agent/1-t")
+            for name, text in names.items():
+                (src / name).parent.mkdir(parents=True, exist_ok=True)
+                (src / name).write_text(text)
+            git(src, "add", ".")
+            git(src, "commit", "-qm", "odd names")
+            task = runner.Task("issue", "i1", "o/app")
+            ref, commits, files = self.r.collect_agent_branch(task, mirror, src, "agent/1-t", "main")
+            self.assertEqual((commits, set(files)), (1, set(names)))
+            problems = "\n".join(self.r.env_check(mirror, "refs/heads/main", ref, files))
+            for name in ("dir é/.env", "a\tb/.env.local", "[a]/.env.example"):
+                self.assertIn(f"`{name}`", problems)
+            self.assertFalse(self.r.resumable(mirror, git(mirror, "rev-parse", ref), "refs/heads/main", True))
+            added, had = self.r.lint_commit("o/app", mirror, ref, "main")
+            self.assertTrue(any("ci-é.yml" in p for p in added), (added, had))
+
     def test_a_pr_with_an_approved_workflow_gets_follow_ups(self):
         def git(cwd, *a):
             return subprocess.run(["git", "-C", cwd, "-c", "user.name=t", "-c", "user.email=t@x", *a], check=True,

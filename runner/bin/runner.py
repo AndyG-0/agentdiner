@@ -3301,6 +3301,22 @@ def run(cmd: list, *, cwd=None, env=None, input: str | None = None, timeout: flo
     return p
 
 
+def git_paths(repo: Path, cmd: str, *args: str, check: bool = True) -> list[str]:
+    """The paths a git command lists. `-z` gives them as they are: without it git puts a name with a non-ASCII or
+    control character in quotes, and no check of the file's name or folder recognises it any more."""
+    try:
+        out = run(["git", "-C", repo, cmd, "--name-only", "-z", *args], check=check).stdout
+    except UnicodeDecodeError:
+        raise RunnerError(f"git {cmd}: a file name isn't valid UTF-8, so the changed files can't be checked") from None
+    return [f for f in out.split("\0") if f]
+
+
+def file_diff(repo: Path, base: str, ref: str, path: str) -> str:
+    """What base...ref changes in one file. Literal: a name like `[a]/.env.example` is a pattern otherwise, and
+    doesn't match itself."""
+    return run(["git", "--literal-pathspecs", "-C", repo, "diff", f"{base}...{ref}", "--", path], check=False).stdout
+
+
 def command_error(cmd: list, p: subprocess.CompletedProcess) -> str:
     return (f"command failed ({p.returncode}): {' '.join(str(c) for c in cmd[:6])}...\n"
             f"{p.stderr.strip()[-2000:]}")
@@ -5404,7 +5420,7 @@ class Runner:
         if not allow_wf and self.touches_workflows(mirror, base, sha):
             return False
         for c in run([*git, "rev-list", "--no-merges", f"{base}..{sha}"]).stdout.split():
-            files = run([*git, "diff-tree", "--root", "--no-commit-id", "--name-only", "-r", c]).stdout.splitlines()
+            files = git_paths(mirror, "diff-tree", "--root", "--no-commit-id", "-r", c)
             if self.env_check(mirror, f"{c}^", c, files):
                 return False
         return True
@@ -5425,7 +5441,7 @@ class Runner:
             return ref, 0, []
         commits = int(run(["git", "-C", mirror, "rev-list", "--count", "--first-parent",
                            f"{base or 'refs/heads/' + default}..{ref}"]).stdout)
-        files = run(["git", "-C", mirror, "diff", "--name-only", f"refs/heads/{default}...{ref}"]).stdout.split()
+        files = git_paths(mirror, "diff", f"refs/heads/{default}...{ref}")
         return ref, commits, files
 
     def env_check(self, mirror: Path, base: str, ref: str, files: list[str]) -> list[str]:
@@ -5433,7 +5449,7 @@ class Runner:
         added = {}
         for f in files:
             if is_env_template(f):
-                diff = run(["git", "-C", mirror, "diff", f"{base}...{ref}", "--", f], check=False).stdout
+                diff = file_diff(mirror, base, ref, f)
                 added[f] = "\n".join(ln[1:] for ln in diff.splitlines() if ln.startswith("+") and not ln.startswith("+++"))
         return env_problems(files, added)
 
@@ -5448,7 +5464,7 @@ class Runner:
             if not (name in ("package.json", "pnpm-workspace.yaml") or "requirements" in name
                     or DEP_CONSTRAINT_FILE.search(f)):
                 continue  # only manifests can force a version; lock files may move within the declared ranges
-            diff = run(["git", "-C", mirror, "diff", f"{base}...{ref}", "--", f], check=False).stdout
+            diff = file_diff(mirror, base, ref, f)
             lines = diff.splitlines()
             added[f] = "\n".join(ln[1:] for ln in lines if ln.startswith("+") and not ln.startswith("+++"))
             removed[f] = "\n".join(ln[1:] for ln in lines if ln.startswith("-") and not ln.startswith("---"))
@@ -6277,8 +6293,7 @@ class Runner:
         stop nothing. For a follow-up, compare with `since` (the PR's head) and look at the files in `only`."""
         allowed = tuple((self.repo_cfg(repo) or {}).get("workflow_secrets", []))
         base = since or run(["git", "-C", mirror, "merge-base", f"refs/heads/{default}", rev]).stdout.strip()
-        changed = run(["git", "-C", mirror, "diff", "--name-only", "--no-renames", "--diff-filter=d", base, rev, "--",
-                       WORKFLOW_DIR]).stdout.split()
+        changed = git_paths(mirror, "diff", "--no-renames", "--diff-filter=d", base, rev, "--", WORKFLOW_DIR)
         added: list[str] = []
         inherited: list[str] = []
         for f in changed:
@@ -6687,8 +6702,7 @@ class Runner:
         # Workflow files already in the PR were approved before they were pushed, and those that only changed on the
         # base branch aren't in the PR's diff. What counts is a file in that diff that this follow-up changed, or a new
         # commit that touches one, even if it is reverted later: GitHub refuses that with the normal token.
-        moved = run(["git", "-C", mirror, "diff", "--name-only", "--no-renames", old, ref, "--",
-                     WORKFLOW_DIR]).stdout.splitlines()
+        moved = git_paths(mirror, "diff", "--no-renames", old, ref, "--", WORKFLOW_DIR)
         workflows = bool(set(moved) & set(files)) or bool(
             run(["git", "-C", mirror, "rev-list", "--no-merges", "-1", ref, f"^{old}", f"^refs/heads/{default}", "--",
                  WORKFLOW_DIR]).stdout.strip())
@@ -6713,7 +6727,7 @@ class Runner:
         extra = f"\n\n{extra.strip()}" if extra else ""
         if workflows:
             # The PR's own files that this follow-up changed: a merge also moves files that are the base branch's.
-            changed = set(run(["git", "-C", mirror, "diff", "--name-only", "--no-renames", old, ref]).stdout.splitlines())
+            changed = set(git_paths(mirror, "diff", "--no-renames", old, ref))
             out = self.hold_for_workflow_review(task, logdir, mirror, ref, branch, default, pr["title"], "",
                                                 [f for f in files if f in changed], summary, tests_ok, old,
                                                 f"{pushed} You approved the workflow change on "
@@ -6869,8 +6883,7 @@ class Runner:
         if got != head:
             log.info("review %s: the branch moved (%s != %s); a later run reviews the new head", key, got[:10], head[:10])
             return "no-op", pr["url"]
-        files = [f for f in run(["git", "-C", mirror, "diff", "--name-only", f"refs/heads/{base}...{head}"],
-                                check=False).stdout.splitlines() if f]
+        files = git_paths(mirror, "diff", f"refs/heads/{base}...{head}", check=False)
         memory = [f for f in files if self.is_memory(repo, f)]  # sent with later prompts: never merged unread
         if docs_only(files) and not memory and self.review_cfg().get("skip_docs_only", True):
             self.save_review(key, {"sha": head, "verdict": "skipped", "findings": []})
