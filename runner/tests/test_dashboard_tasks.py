@@ -344,6 +344,32 @@ class Overview(Local):
         self.assertIn("missing", snap["store_problem"])
 
 
+class EgressRules(Local):
+    def test_asks_the_runner(self) -> None:
+        self.desk.add_rule({"repo": "", "rule": " .example.com "})
+        with self.assertRaises(T.Refused) as caught:
+            self.desk.add_rule({"repo": "", "rule": ".example.com"})
+        self.assertEqual(caught.exception.code, 409)
+        self.desk.add_rule({"repo": "Owner/app", "rule": ".example.com"})
+        got = self.desk.rules()
+        self.assertEqual(got["repos"], ["Owner/app", "Owner/site"])
+        self.assertEqual(
+            [(r["repo"], r["rule"]) for r in got["requests"]], [("Owner/app", ".example.com"), ("", ".example.com")]
+        )
+        self.assertEqual({r["actor"] for r in self.bot.rule_requests()}, {"Owner"})
+
+    def test_refused(self) -> None:
+        bad: list[tuple[Any, Any]] = [
+            ("", ""), ("", 5), (None, "a.example.com"), ("", "192.0.2.7"), ("", "re:("), ("", "re:a`b"), ("", "re:a\nb"),
+            ("", "re:" + "a" * 200), ("Owner/old", "a.example.com"), ("nope/x", "a.example.com"),
+        ]  # fmt: skip
+        for repo, rule in bad:
+            with self.assertRaises(T.Refused, msg=(repo, rule)) as caught:
+                self.desk.add_rule({"repo": repo, "rule": rule})
+            self.assertEqual(caught.exception.code, 400)
+        self.assertEqual(self.desk.rules()["requests"], [])
+
+
 class PRs(Local):
     KEY = ("Owner/app", 7)
 

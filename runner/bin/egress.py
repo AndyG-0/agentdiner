@@ -12,14 +12,17 @@ a port (`example.com:8443`), or a regular expression for the whole host name (`r
 from __future__ import annotations
 
 import contextlib
+import copy
 import json
 import logging
 import re
 import shutil
 import subprocess
+import tomllib
 import urllib.parse
 from collections.abc import Iterable, Iterator
 from pathlib import Path
+from typing import Any
 
 log = logging.getLogger("agentdiner")
 
@@ -83,6 +86,97 @@ def rule_problem(rule: object) -> str | None:
     if not isinstance(rule, str) or not HOST_RULE.fullmatch(rule):
         return f"{rule!r} must be a lowercase host name or .domain (optionally :port), or re:<regular expression>"
     return None
+
+
+def add_rule(text: str, repo: str, rule: str) -> str:
+    """The text of config.toml (`repo` is empty) or repos.toml with this rule added: `[egress] allow`, or the repo's
+    `egress`. The rest stays as it is, with its comments: the places where the rule can go are tried, until the file
+    means what it meant plus the rule. The same text if it has the rule. Raises ValueError if there is no such place."""
+    table, key = (["repo", repo], "egress") if repo else (["egress"], "allow")
+    want = tomllib.loads(text)
+    here: Any = want
+    for name in table:
+        here = here.setdefault(name, {}) if not repo else here.get(name)
+        if not isinstance(here, dict):
+            raise ValueError(f"it has no table for {repo or 'egress'}")
+    rules = here.setdefault(key, [])
+    if not isinstance(rules, list):
+        raise ValueError(f"`{key}` isn't a list")
+    if rule in rules:
+        return text
+    rules.append(rule)
+    for new in _with_rule(text, table, key, json.dumps(rule, ensure_ascii=False)):
+        with contextlib.suppress(tomllib.TOMLDecodeError):
+            if _sorted(tomllib.loads(new), table, key) == _sorted(want, table, key):
+                return new
+    raise ValueError("no place found for the rule")
+
+
+def _sorted(data: dict, table: list[str], key: str) -> dict:
+    here = data = copy.deepcopy(data)
+    for name in table:
+        here = here.get(name, {})
+    here[key] = sorted(here.get(key, []), key=str)
+    return data
+
+
+def _with_rule(text: str, table: list[str], key: str, rule: str) -> Iterator[str]:
+    """Texts with the rule at a place that looks right, the nicest first. Some may be wrong: a line in a string can look
+    like a table."""
+    lines = text.splitlines(keepends=True)
+    heads = [n for n, line in enumerate(lines) if line.lstrip().startswith("[") and _names(line)]
+    for n in heads:
+        if _names(lines[n]) != table:
+            continue
+        end = next((h for h in heads if h > n), len(lines))
+        for k in range(n + 1, end):
+            if found := re.match(rf"\s*{key}\s*=\s*\[", lines[k]):
+                start = sum(map(len, lines[:k])) + found.end()
+                yield from _in_list(text, start, rule)
+        keys = [k for k in range(n + 1, end) if lines[k].strip() and not lines[k].lstrip().startswith("#")]
+        last = next((k for k in range(max(keys, default=n) + 1, end) if not lines[k].strip()), end)
+        for place in (last, n + 1):
+            before = "".join(lines[:place])
+            yield before + ("" if before.endswith("\n") else "\n") + f"{key} = [{rule}]\n" + "".join(lines[place:])
+    if len(table) == 1:  # config.toml without the table
+        yield text.rstrip("\n") + f"\n\n[{table[0]}]\n{key} = [{rule}]\n"
+
+
+def _names(line: str) -> list[str]:
+    """The parts of a table's name, if this line is the start of one."""
+    try:
+        here = tomllib.loads(line)
+    except tomllib.TOMLDecodeError:
+        return []
+    out = []
+    while isinstance(here, dict) and len(here) == 1:
+        ((name, here),) = here.items()
+        out.append(name)
+    return out
+
+
+def _in_list(text: str, start: int, rule: str) -> Iterator[str]:
+    """`start`: after the `[` of the list."""
+    for close in (m.start() for m in re.finditer(r"\]", text[start:])):
+        inner, rest = text[start : start + close], text[start + close :]
+        try:
+            old = tomllib.loads(f"x = [{inner}]")["x"]
+        except tomllib.TOMLDecodeError:
+            continue  # that bracket is in a string or a comment
+        if "\n" not in inner:
+            yield text[:start] + (f"{inner.rstrip().rstrip(',')}, {rule}" if old else rule) + rest
+        else:
+            body, _, tail = inner.rpartition("\n")
+            indent = re.match(r"\s*", body.rpartition("\n")[2])
+            yield f"{text[:start]}{body}\n{indent[0] if indent else ''}{rule},\n{tail}{rest}"
+            yield f"{text[:start]}{rule}, {inner}{rest}"
+        return
+
+
+def suggestion(host: str, port: int, lan: bool) -> str:
+    """The rule for an address that a run asked for. Empty if it can't have one, or shouldn't: one at home."""
+    rule = host if port in (80, 443) else f"{host}:{port}"
+    return "" if lan or rule_problem(rule) else rule
 
 
 def mcp_rules(servers: dict[str, dict]) -> list[str]:

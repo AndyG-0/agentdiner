@@ -314,6 +314,17 @@ CREATE TABLE IF NOT EXISTS chat_starts (       -- work the owner asked for in a 
     finished_at TEXT
 );
 CREATE INDEX IF NOT EXISTS chat_starts_by_task ON chat_starts (number, id);
+CREATE TABLE IF NOT EXISTS rule_requests (     -- egress rules the owner wants in the settings; the runner opens the PR
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    repo TEXT NOT NULL,                        -- '' = for all repos
+    rule TEXT NOT NULL,
+    actor TEXT NOT NULL,
+    status TEXT NOT NULL DEFAULT 'pending',    -- then running, then done or failed
+    message TEXT NOT NULL DEFAULT '',
+    url TEXT NOT NULL DEFAULT '',              -- the PR
+    created_at TEXT NOT NULL,
+    finished_at TEXT
+);
 CREATE TABLE IF NOT EXISTS pr_seen (           -- project PRs the owner opened in the dashboard
     repo TEXT NOT NULL,
     number INTEGER NOT NULL,
@@ -322,7 +333,8 @@ CREATE TABLE IF NOT EXISTS pr_seen (           -- project PRs the owner opened i
     PRIMARY KEY (repo, number)
 );
 """
-SCHEMA_VERSION = 5  # 2: pr_comments and pr_actions. 3: chat_messages and chat_runs. 4: chat_starts. 5: pr_seen
+# 2: pr_comments and pr_actions. 3: chat_messages and chat_runs. 4: chat_starts. 5: pr_seen. 6: rule_requests
+SCHEMA_VERSION = 6
 PR_ACTIONS = ("comment", "hold", "unhold", "merge")
 CHAT_OFFERS = ("run_now", "queue", "close")  # buttons of the task page
 CHAT_STARTS = ("now", "queue")
@@ -934,6 +946,42 @@ class LocalTasks:
             db.execute(
                 "UPDATE pr_actions SET status = ?, message = ?, finished_at = ? WHERE id = ?",
                 (status, message, stamp(), action_id),
+            )
+
+    # ---- egress rules for the settings ---------------------------------------------------------------
+    def request_rule(self, repo: str, rule: str) -> int:
+        """Ask the runner for a PR that adds this egress rule. `repo` is empty for all of them."""
+        if self.readonly:
+            raise ValueError("read-only")
+        with self._change() as db:
+            same = "SELECT 1 FROM rule_requests WHERE repo = ? AND rule = ? AND status IN ('pending', 'running')"
+            if db.execute(same, (repo, rule)).fetchone():
+                raise Conflict(f"{rule} has a request that isn't finished")
+            got = db.execute(
+                "INSERT INTO rule_requests (repo, rule, actor, created_at) VALUES (?, ?, ?, ?)",
+                (repo, rule, self.actor, stamp()),
+            )
+            return got.lastrowid or 0
+
+    def rule_requests(self, *, status: str = "", limit: int = 200) -> list[dict]:
+        """Requests, newest first."""
+        with self._db() as db:
+            sql = "SELECT * FROM rule_requests WHERE (:status = '' OR status = :status) ORDER BY id DESC LIMIT :limit"
+            return [dict(r) for r in db.execute(sql, {"status": status, "limit": limit})]
+
+    def next_rule_request(self) -> dict | None:
+        """Take the oldest open request. It is `running` until finish_rule_request."""
+        with self._change() as db:
+            row = db.execute("SELECT * FROM rule_requests WHERE status = 'pending' ORDER BY id LIMIT 1").fetchone()
+            if row:
+                db.execute("UPDATE rule_requests SET status = 'running' WHERE id = ?", (row["id"],))
+            return dict(row) if row else None
+
+    def finish_rule_request(self, request_id: int, status: str, message: str, url: str = "") -> None:
+        with self._change() as db:
+            db.execute(
+                "UPDATE rule_requests SET status = ?, message = ?, url = ?, finished_at = ? WHERE id = ?",
+                (status, message, url, stamp(), request_id),
             )
 
     # ---- backups -----------------------------------------------------------------------------------

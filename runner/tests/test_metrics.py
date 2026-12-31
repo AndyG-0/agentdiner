@@ -298,6 +298,16 @@ class Store(Folder):
             db.executemany("INSERT INTO limits VALUES (?, ?, ?, ?)", [new, old, week])
         self.assertEqual(sorted(store.latest_limits()), [new, week])
 
+    def test_a_run_with_very_many_addresses(self) -> None:
+        about = {"port": 443, "lan": False, "times": 1, "failed": 0}
+        hosts = [{"host": f"h{i}.example.com", "listed": i != 999, **about} for i in range(1000)]
+        store = metrics.Metrics(self.home)
+        store.add_hosts("d/t", "egress.json", "", {"hosts": hosts, "more": 0}, self.at)
+        got = rows(self.home, "run_hosts")
+        self.assertEqual(
+            (len(got), [r["host"] for r in got if not r["listed"]]), (metrics.HOSTS_MAX, ["h999.example.com"])
+        )
+
     def test_odd_results(self) -> None:
         store = metrics.Metrics(self.home)
         for out in ("", "[]", '{"modelUsage": 5}', '{"total_cost_usd": "x", "modelUsage": {"m": null}}'):
@@ -311,7 +321,7 @@ class Store(Folder):
         store = metrics.Metrics(self.home)
         store.add_task({"log": "d/1", "outcome": "done"}, dt.datetime.now(dt.UTC), 1)
         with store.change() as db:
-            for table in ("prs", "proposals", "causes", "call_ends", "call_tools"):
+            for table in ("prs", "proposals", "causes", "call_ends", "call_tools", "run_hosts"):
                 db.execute(f"DROP TABLE {table}")
             db.execute("PRAGMA user_version = 1")
         metrics.Metrics(self.home).add_prs("o/app", [], dt.datetime.now(dt.UTC))
@@ -458,6 +468,38 @@ class Import(Folder):
         self.assertEqual(asked, [(80, "", None)])
         self.assertEqual([c["outcome"] for c in rows(self.home, "calls")], ["failed", ""])
         self.assertEqual([(e["turns"], e["how"]) for e in rows(self.home, "call_ends")], [(80, "error_max_turns")])
+
+    def test_the_addresses_of_runs(self) -> None:
+        def seen(*hosts: tuple) -> dict:
+            keys = ("host", "port", "listed", "lan", "times", "failed")
+            return {"hosts": [dict(zip(keys, h, strict=True)) for h in hosts], "more": 0}
+
+        def stored() -> list[tuple]:
+            got = rows(self.home, "run_hosts")
+            return sorted((r["log"], r["record"], r["repo"], r["host"], r["times"], r["failed"]) for r in got)
+
+        self.read()
+        old, gone = self.logs / "2026-12-20" / "i7-202612201200", self.logs / "2026-12-20" / "x"
+        gone.mkdir()
+        (old / "egress.json").write_text(json.dumps(seen(("a.example.com", 443, True, False, 2, 0))))
+        (old / "unit-egress.json").write_text(json.dumps(seen(("b.example.com", 443, False, False, 1, 1))))
+        (gone / "egress.json").write_text("{")
+        (gone / "odd-egress.json").write_text('{"hosts": [5]}')
+        store, folder = metrics.Metrics(self.home), "2026-12-20/i7-202612201200"
+        new = seen(("a.example.com", 443, False, False, 3, 1))
+        store.add_hosts("d/new", "egress.json", "o/web", new, self.at)
+        store.add_hosts("d/new", "egress.json", "o/web", new, self.at)  # a second start in the same folder
+        self.assertFalse(store.hosts_read())
+        for _ in range(2):  # again adds nothing
+            with self.assertLogs("runner", "WARNING"):
+                self.assertEqual(store.read_hosts(self.logs), 4)
+        self.assertTrue(store.hosts_read())
+        (repo,) = {c["repo"] for c in rows(self.home, "calls") if c["log"] == folder}
+        self.assertEqual(stored(), [
+            (folder, "egress.json", repo, "a.example.com", 2, 0),
+            (folder, "unit-egress.json", repo, "b.example.com", 1, 1),
+            ("d/new", "egress.json", "o/web", "a.example.com", 6, 2),
+        ])  # fmt: skip
 
     def test_the_tools_that_old_calls_could_not_use(self) -> None:
         self.read()

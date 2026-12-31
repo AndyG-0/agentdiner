@@ -15,9 +15,11 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
+import egress
 import runner as R
 
 TITLE_MAX = 200
+RULE_MAX = 200  # of an egress rule; also in openapi.json
 CLOSED_SHOWN = 100  # finished tasks listed at once
 TASK_FIELDS = "number,title,body,author,labels,state,createdAt,updatedAt,url"
 PREVIEW_LINK = re.compile(rf"(://){R.HOST_HIDDEN}(?![\w.-])")
@@ -556,6 +558,33 @@ class Desk:
         except R.load_tasks().Conflict:
             raise Refused("Another request for this PR isn't finished yet.") from None
         return {"comment": "Comment added.", "merge": "Merging."}.get(action, "Asked GitHub.")
+
+    # ---- egress rules ------------------------------------------------------------------------------
+    def rules(self) -> dict:
+        """What the owner asked for with "Add to config", newest first, and the repos that a rule can be for."""
+        keys = ("repo", "rule", "status", "message", "url", "created_at")
+        return {
+            "repos": self.repos(),
+            "requests": [{k: r[k] for k in keys} for r in self.store.rule_requests(limit=100)],
+        }
+
+    def add_rule(self, data: dict) -> str:
+        """It only asks: `runner.py --pr-actions` checks it again and opens the PR."""
+        repo, rule = data.get("repo"), data.get("rule")
+        if not isinstance(repo, str) or not isinstance(rule, str):
+            raise Refused("Bad request.", 400)
+        rule = rule.strip()
+        if len(rule) > RULE_MAX or not rule.isprintable() or "`" in rule:
+            raise Refused("That isn't a rule.", 400)
+        if problem := egress.rule_problem(rule):
+            raise Refused(problem, 400)
+        if repo and repo not in self.repos():
+            raise Refused(f"{repo} isn't an enabled repo in repos.toml.", 400)
+        try:
+            self.store.request_rule(repo, rule)
+        except R.load_tasks().Conflict:
+            raise Refused("You asked for this already, and it isn't finished yet.") from None
+        return "Opening a pull request on the settings repo."
 
     # ---- changing ----------------------------------------------------------------------------------
     def repo_table(self) -> dict[str, dict]:

@@ -24,12 +24,14 @@ from typing import Any, NamedTuple
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import clis  # noqa: E402  (next to this file)
+import egress  # noqa: E402
 import tool_problems  # noqa: E402
 
 log = logging.getLogger("runner")
 
 DB_FILE = "metrics.db"  # in state/
-SCHEMA_VERSION = 3  # 2: call_ends, causes, prs and proposals. 3: call_tools
+SCHEMA_VERSION = 4  # 2: call_ends, causes, prs and proposals. 3: call_tools. 4: run_hosts
+HOSTS_MAX = 200  # addresses kept of one run: the agent chooses them
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS calls (             -- one per start of Claude
@@ -71,6 +73,20 @@ CREATE TABLE IF NOT EXISTS call_tools (        -- the commands that a call could
     times INTEGER NOT NULL,
     PRIMARY KEY (call, problem, tool)
 );
+CREATE TABLE IF NOT EXISTS run_hosts (         -- the addresses that a run asked its egress gate for (egress.py)
+    log TEXT NOT NULL,
+    record TEXT NOT NULL,                      -- the gate's file in that folder: a task's test re-runs have their own
+    repo TEXT NOT NULL,
+    at TEXT NOT NULL,
+    host TEXT NOT NULL,
+    port INTEGER NOT NULL,
+    listed INTEGER NOT NULL,                   -- the run's list had it
+    lan INTEGER NOT NULL,                      -- it is on a private network
+    times INTEGER NOT NULL,
+    failed INTEGER NOT NULL,                   -- of those, how often there was no connection
+    PRIMARY KEY (log, record, host, port)
+);
+CREATE INDEX IF NOT EXISTS run_hosts_by_time ON run_hosts (at);
 CREATE TABLE IF NOT EXISTS tasks (             -- one per finished task, also those that never started Claude
     log TEXT NOT NULL,
     started_at TEXT NOT NULL,
@@ -567,6 +583,38 @@ class Metrics:
             db.execute("INSERT OR REPLACE INTO meta VALUES ('tools read', ?)", (stamp(dt.datetime.now(dt.UTC)),))
         return len(found)
 
+    def add_hosts(self, folder: str, record: str, repo: str, seen: dict, when: dt.datetime) -> None:
+        """Add what the egress gate of a run saw (egress.read()). A task can start the agent several times in one folder,
+        so this adds up."""
+        with self.change() as db:
+            db.executemany(
+                "INSERT INTO run_hosts VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT DO UPDATE SET at = excluded.at, "
+                "listed = excluded.listed, lan = max(lan, excluded.lan), times = times + excluded.times, "
+                "failed = failed + excluded.failed",
+                host_rows(folder, record, repo, seen, when),
+            )
+
+    def hosts_read(self) -> bool:
+        with self.db() as db:
+            return db.execute("SELECT 1 FROM meta WHERE key = 'hosts read'").fetchone() is not None
+
+    def read_hosts(self, logs: Path) -> int:
+        """Add the gates' records in the logs from before they were kept here. Returns how many there were."""
+        with self.db() as db:
+            repos = {r["log"]: r["repo"] for r in db.execute("SELECT log, repo FROM calls ORDER BY id")}
+        rows, files = [], sorted(logs.glob(f"*/*/*{egress.RECORD}"))
+        for file in files:
+            folder = f"{file.parent.parent.name}/{file.parent.name}"
+            try:
+                when = dt.datetime.fromtimestamp(file.stat().st_mtime, dt.UTC)
+                rows += host_rows(folder, file.name, repos.get(folder) or "", egress.read(file) or {"hosts": []}, when)
+            except (OSError, ValueError, LookupError, TypeError, AttributeError) as e:
+                log.warning("metrics: %s of %s not read: %s", file.name, folder, str(e)[-200:])
+        with self.change() as db:  # one that add_hosts() already has is complete
+            db.executemany("INSERT OR IGNORE INTO run_hosts VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)", rows)
+            db.execute("INSERT OR REPLACE INTO meta VALUES ('hosts read', ?)", (stamp(dt.datetime.now(dt.UTC)),))
+        return len(files)
+
     def _import_call(self, file: Path, folder: str, info: dict, next_week: Callable) -> bool:
         out = file.read_text(errors="replace")
         final = result(out)
@@ -594,6 +642,15 @@ class Metrics:
             imported=True,
         )
         return True
+
+
+def host_rows(folder: str, record: str, repo: str, seen: dict, when: dt.datetime) -> list[tuple]:
+    hosts = sorted(seen["hosts"], key=lambda h: bool(h["listed"]))[:HOSTS_MAX]  # the ones that matter first
+    return [
+        (folder, record, repo, stamp(when), str(h["host"]), int(h["port"]))
+        + (int(bool(h["listed"])), int(bool(h["lan"])), int(h["times"]), int(h["failed"]))
+        for h in hosts
+    ]
 
 
 def kind_of(task_id: str) -> str:

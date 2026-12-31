@@ -304,11 +304,14 @@ class Runner(V1):
         about: dict = {"kind": "code", "repo": "o/app", "model": "x", "session_reset": reset, "week_reset": reset}
         store.add_call("d/t", **about, started=start, ended=now, outcome="done", out=json.dumps(used), burn="b",
                        tools={("refused", "docker compose"): 2})  # fmt: skip
+        host = {"host": "a.example.com", "port": 443, "listed": False, "lan": False, "times": 1, "failed": 0}
+        store.add_hosts("d/t", "egress.json", "o/app", {"hosts": [host]}, now)
         info = {"log": "d/t", "task_kind": "code", "repo": f"o/{GH_TOKEN}", "outcome": "review"}
         store.add_task(info, start, 9)
         store.note_burn(None, {"id": "b", "asked_at": start.isoformat(), "resets_at": reset.isoformat()}, now)
         got = self.ask("GET", "/metrics?days=365")[1]
-        self.assertEqual([len(got[k]) for k in ("weeks", "sessions", "models", "kinds", "burns", "tools")], [1] * 6)
+        kept = ("weeks", "sessions", "models", "kinds", "burns", "tools", "addresses")
+        self.assertEqual([len(got[k]) for k in kept], [1] * 7)
         self.assertNotIn(GH_TOKEN, json.dumps(got))
         for days in ("8", "x", "-7"):
             self.assertEqual(self.ask("GET", f"/metrics?days={days}")[0], 400)
@@ -422,6 +425,14 @@ class Tasks(Local, V1):
         self.assertEqual(self.ask("POST", "/tasks/triage", {"action": "queue", "numbers": [str(idea)]})[0], 400)
         self.assertEqual(self.status(idea), "queued")
 
+    def test_egress_rules(self) -> None:
+        rule = {"repo": "Owner/app", "rule": "a.example.com"}
+        self.assertIn("pull request", self.ask("POST", "/egress/rules", rule)[1]["message"])
+        self.assertEqual(self.ask("POST", "/egress/rules", rule)[0], 409)
+        self.assertEqual(self.ask("POST", "/egress/rules", {**rule, "rule": "192.0.2.7"})[0], 400)
+        (got,) = self.ask("GET", "/egress/rules")[1]["requests"]
+        self.assertEqual((got["rule"], got["status"], got["url"]), ("a.example.com", "pending", ""))
+
     def test_the_actions_are_documented(self) -> None:
         said = set(SPEC["components"]["schemas"]["TaskDetail"]["properties"]["actions"]["items"]["enum"])
         self.assertEqual(
@@ -503,6 +514,7 @@ class Tasks(Local, V1):
             ("POST", "/tasks", {}),
             ("POST", "/tasks/triage", {"action": "close", "numbers": [n]}),
             ("POST", "/prs/Owner/app/7/actions", {"action": "hold"}),
+            ("POST", "/egress/rules", {"repo": "", "rule": "a.example.com"}),
         ):
             self.assertEqual(self.ask(method, path, body)[0], 409, path)
         seen = {"action": "seen", **self.desk.view(n)["seen"]}

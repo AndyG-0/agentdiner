@@ -744,6 +744,39 @@ describe("signed in", () => {
     expect(screen.queryByText("Tools agents couldn't use")).toBeNull();
   });
 
+  test("metrics: the addresses that agents asked for, and adding one to the settings", async () => {
+    const rules = {repos: ["me/app", "me/site"], requests: [] as Schemas["EgressRequest"][]};
+    const server = serve({"GET /status": status(), "GET /metrics": metrics(), "GET /egress/rules": rules,
+      "POST /egress/rules": {message: "Opening a pull request on the settings repo."}});
+    const {unmount} = open("#/metrics");
+    const table = within(await screen.findByRole("table", {name: "Addresses agents asked for"}));
+    expect(screen.getByText(/2 not on the list of what a run may reach, 1 on it/)).toBeTruthy();
+    expect(table.getByText("nas.example.com:8080").closest("tr")!.textContent).toMatch(/^nas.example.com:8080 private network12 \(2 failed\)–Jan \d$/);
+    expect(table.queryByText("pypi.org")).toBeNull();
+    await userEvent.click(await button("Show those on the list"));
+    expect(table.getByText("pypi.org").closest("tr")!.textContent).toMatch(/^pypi.orgYes540me/);
+
+    await userEvent.click(await button("Add cdn.example.com to config"));
+    expect(screen.queryByRole("button", {name: "Add nas.example.com:8080 to config"})).toBeNull();
+    const rule = screen.getByLabelText(/^Rule/);
+    expect((screen.getByLabelText("For") as HTMLSelectElement).value).toBe("me/app");
+    await userEvent.clear(rule);
+    await userEvent.type(rule, ".example.com");
+    await userEvent.selectOptions(screen.getByLabelText("For"), "All repos");
+    const now = new Date().toISOString();
+    server.routes["GET /egress/rules"] = {...rules, requests: [
+      {repo: "", rule: ".example.com", status: "done", message: "PR opened. Merge it on GitHub.", url: "https://github.com/me/queue/pull/3", created_at: now}]};
+    await userEvent.click(await button("Open pull request"));
+    expect(server.asked.find((a) => a.method === "POST")?.body).toEqual({repo: "", rule: ".example.com"});
+    expect((await screen.findByText("Pull request")).getAttribute("href")).toBe("https://github.com/me/queue/pull/3");
+    expect(screen.queryByLabelText(/^Rule/)).toBeNull();
+    unmount();
+    server.routes["GET /metrics"] = metrics({addresses: null}); // the runner is still an older version
+    open("#/metrics");
+    expect(await screen.findByText("Problem points")).toBeTruthy();
+    expect(screen.queryByText("Addresses agents asked for")).toBeNull();
+  });
+
   test("metrics without the weekly limit, and before the first run", async () => {
     const [week] = metrics().weeks;
     const server = serve({"GET /status": status(), "GET /metrics": metrics({weeks: [{...week!, used: null, points: []}], before: null})});
