@@ -129,7 +129,7 @@ window is closed.
 | Bot output can't trigger things | Every @mention in bot-posted text is broken except `@octo-owner`. That stops an "@claude" from starting a Claude workflow in one of your repos, and stops the bot pinging strangers. |
 | Only allowlisted repos | `repos.toml`. An issue naming any other repo gets a "blocked, setup needed" comment. |
 | No secrets or prod access | Rootless Podman. Only the task's checkout, `/out` and a read-only config dir are mounted. Real `.env` files are gitignored, so they're never in the agent's clone; deny rules cover `.env`, `.env.local`, `.env.production` and similar names, every other non-template `.env*` file found in the clone, keys, `curl`, `gh` and `git push`. Templates (`.env.example`, `.sample`, `.template`, `.dist`) are editable documentation; the runner refuses a diff that commits a real env file or adds a token-like value to a template. The runner is the `claude-runner` user, with no sudo. Inside the container the agent is the image's non-root `node` user, which `--userns=keep-id` maps to `claude-runner`. |
-| **Not** guarded: the network | The agent and the clean test run can use the internet **and reach your home network**. Many repos' tools (`npm`, `uv`, `python3`) can run any code, so the deny rule for `curl` is no barrier. The agent container also holds the login of the CLI it runs, which that code could read. If that matters to you, give the server its own network segment, or block `claude-runner` from private addresses in the firewall, as [the preview setup](preview-server-setup.md) does for its user. Only the security scan runs without a network. |
+| **Not** guarded: the network | The agent and the clean test run can use the internet **and reach your home network**. Many repos' tools (`npm`, `uv`, `python3`) can run any code, so the deny rule for `curl` is no barrier. The agent container also holds the login of the CLI it runs, which that code could read. To keep them off your home network, add the firewall rules in step 5 of the [server setup](#server-setup-one-time), or give the server its own network segment. The internet stays open either way. Only the security scan runs without a network. |
 | Planted git hooks | After the agent runs, the runner never runs git inside the agent's checkout. It fetches the branch into the mirror through a neutralised `upload-pack`. |
 | Workflow files | Diffs touching `.github/workflows/` are rejected unless the repo has `allow_workflows = true` in `repos.toml` **or** the owner added `allow-workflows` to the queue issue (checked via the API events). Even then nothing is pushed straight away, because a pushed workflow runs at once. The runner pins the commit in its mirror, and posts the diff, what its workflow checks flag (see below) and the SHA with `workflow-review`. The owner's `approve-workflows`, added **after** that comment, is the one approval: the runner then pushes that commit, only if it is unchanged. Follow-ups on a PR work the same way, held on the PR's queue issue. Maintenance runs and PRs without an open queue issue can't change workflows, and a bundled run that does is split up, so each issue runs on its own. That push, and dispatching a repo's promote workflow for a `release` issue, are the only uses of the second, workflow-scoped PAT (`gh-bot-workflow.env`); the main PAT has no `workflow` scope. The checks refuse nothing: they tell the owner what to look at. What the change adds comes first in the comment, and what the file already had on the default branch is listed apart (a `write` counts as new if its job, that job's `if:` or the workflow's triggers change). They flag anything but: top-level `permissions:`; no `write` except `contents` and `packages` in a release workflow (one that runs only on `push` to the default branch or of tags, and/or `workflow_dispatch`; a dispatch workflow must guard each job with `if: github.ref == format('refs/heads/{0}', github.event.repository.default_branch)`); `workflow_dispatch` inputs only through `env:`; no `pull_request_target`/`workflow_run`/self-hosted, third-party actions pinned to a commit SHA, no secrets beyond `GITHUB_TOKEN` and the repo's `workflow_secrets`, no event text inside `${{ }}`. |
 | Failing upgrades | Tests are re-run in a **clean container** before any PR. A failure means no PR. |
@@ -1460,6 +1460,103 @@ command to `~/.local/bin/agentdiner`.
 
 **4. Labels**, only if your tasks are [GitHub issues](#where-tasks-live): `scripts/create-labels.sh octo-owner/my-queue`
 (from anywhere `gh` is logged in as you). It is safe to re-run.
+
+**5. Keep the runner off your network** (optional, as root). An agent, and the tests of the code it wrote, can reach the
+internet and every device on your network. These firewall rules leave the internet open and block the private addresses.
+They cover everything that the runner's user starts, containers included, because rootless Podman's traffic leaves through
+processes of that user. Other users aren't affected: the rules are in a table of their own, which only looks at new
+connections made by this user, so the dashboard still answers on your network.
+
+Install `nftables` first. If your user isn't `agent-runner`, change the name in the two `skuid` lines. Save this as
+`/etc/nftables.d/agent-runner.nft` (`sudo mkdir -p /etc/nftables.d` makes the folder):
+
+```nft
+table inet agent_runner
+delete table inet agent_runner
+table inet agent_runner {
+  chain output {
+    type filter hook output priority 0; policy accept;
+    meta skuid "agent-runner" ip daddr { 10.0.0.0/8, 100.64.0.0/10, 169.254.0.0/16, 172.16.0.0/12, 192.168.0.0/16 } ct state new jump lan
+    meta skuid "agent-runner" ip6 daddr { fc00::/7, fe80::/10 } ct state new jump lan
+  }
+  chain lan {
+    udp dport 53 accept
+    tcp dport 53 accept
+    # ip daddr DEVICE_IP tcp dport PORT accept   # something on your network that the runner needs
+    limit rate 10/minute log prefix "agent-runner drop: " level info
+    counter drop
+  }
+}
+```
+
+The first two lines remove an older copy of the table, so the file can be loaded again after a change. The runner needs an
+`accept` line for each [MCP server](#mcp-servers) on your network, and for your own [ntfy](#notifications) server there.
+
+Check the file, then load it. Paste one command at a time:
+
+```sh
+sudo nft -c -f /etc/nftables.d/agent-runner.nft
+sudo nft -f /etc/nftables.d/agent-runner.nft
+```
+
+If something stops working, `sudo nft delete table inet agent_runner` takes the rules away at once.
+
+Now check that they work. Use something on your network that serves a web page, such as the router. From your own account
+it must answer, or the next check proves nothing:
+
+```sh
+curl -sS -m 3 -o /dev/null http://ROUTER_IP/
+echo $?
+```
+
+That prints 0. Then log in as the runner's user (`sudo machinectl shell agent-runner@`) and run:
+
+```sh
+curl -sS -m 3 -o /dev/null http://ROUTER_IP/
+echo $?
+curl -sS -m 5 -o /dev/null https://api.github.com
+echo $?
+podman run --rm docker.io/library/alpine nc -zv -w 3 host.containers.internal 22
+echo $?
+```
+
+| Check | Must print |
+|---|---|
+| The router | 28 (timeout). 0 or 7 (refused): not blocked. |
+| GitHub | 0 |
+| A port of the server itself, from a container | Anything but 0. Use a port the server listens on (`ss -ltn`); 22 is SSH. |
+
+`sudo nft list chain inet agent_runner lan` shows how much was dropped, and `sudo journalctl -k -g "agent-runner drop"`
+the addresses.
+
+To load the rules at every boot, save this as `/etc/systemd/system/agent-runner-firewall.service`. Don't enable
+`nftables.service` for it: on Debian and Ubuntu its default file first deletes the rules of all other software.
+
+```ini
+[Unit]
+Description=Keep the agent runner off the local network
+After=network-pre.target
+Before=systemd-user-sessions.service
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/sbin/nft -f /etc/nftables.d/agent-runner.nft
+ExecStop=/usr/sbin/nft delete table inet agent_runner
+
+[Install]
+WantedBy=multi-user.target
+```
+
+```sh
+sudo systemctl daemon-reload
+sudo systemctl enable --now agent-runner-firewall
+```
+
+After the next reboot, `systemctl status agent-runner-firewall` says "active (exited)". Check the router once more.
+
+**What the rules don't cover:** devices on your network that have a public IPv6 address, and the internet. Code that an
+agent runs can still send what it can read to any public address.
 
 ---
 
