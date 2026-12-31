@@ -19,6 +19,7 @@
 #                   (a PR from a repo without a test_cmd is marked "untested").
 #   test_network    true = the tests need the internet: run setup_cmd, test_cmd and coverage_cmd in one container
 #                   with a network. The code an agent wrote can then reach the internet, and your home network too.
+#   egress          hosts that runs on this repo may reach, next to config.toml [egress] allow, in the same form
 #   allowed_tools   extra Claude Code permission rules for this repo, e.g. ["Bash(npm test *)", "Bash(npm ci)"]
 #   cli             the agent CLIs that may work on this repo, first choice first, e.g. ["claude"], instead of [cli] order.
 #                   A private repo gets a CLI whose support is still experimental only if it is named here.

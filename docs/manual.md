@@ -129,7 +129,7 @@ window is closed.
 | Bot output can't trigger things | Every @mention in bot-posted text is broken except `@octo-owner`. That stops an "@claude" from starting a Claude workflow in one of your repos, and stops the bot pinging strangers. |
 | Only allowlisted repos | `repos.toml`. An issue naming any other repo gets a "blocked, setup needed" comment. |
 | No secrets or prod access | Rootless Podman. Only the task's checkout, `/out` and a read-only config dir are mounted. Real `.env` files are gitignored, so they're never in the agent's clone; deny rules cover `.env`, `.env.local`, `.env.production` and similar names, every other non-template `.env*` file found in the clone, keys, `curl`, `gh` and `git push`. Templates (`.env.example`, `.sample`, `.template`, `.dist`) are editable documentation; the runner refuses a diff that commits a real env file or adds a token-like value to a template. The runner is the `claude-runner` user, with no sudo. Inside the container the agent is the image's non-root `node` user, which `--userns=keep-id` maps to `claude-runner`. |
-| **Not** guarded: the network | The agent, and `setup_cmd` in the clean test re-run, can use the internet **and reach your home network**. Many repos' tools (`npm`, `uv`, `python3`) can run any code, so the deny rule for `curl` is no barrier. The agent container also holds the login of the CLI it runs. Claude's is kept from that code (see below), those of the other CLIs aren't. To keep them off your home network, add the firewall rules in step 5 of the [server setup](#server-setup-one-time), or give the server its own network segment. The internet stays open either way. The security scan and the [tests of the clean re-run](#adding-a-repo) have no network, unless the repo sets `test_network`. |
+| **Not** guarded: the network | The agent, and `setup_cmd` in the clean test re-run, can use the internet **and reach your home network**. Many repos' tools (`npm`, `uv`, `python3`) can run any code, so the deny rule for `curl` is no barrier. The agent container also holds the login of the CLI it runs. Claude's is kept from that code (see below), those of the other CLIs aren't. To keep them off your home network, add the firewall rules in step 5 of the [server setup](#server-setup-one-time), or give the server its own network segment. The internet stays open either way. With `[egress] mode = "log"` you can see which addresses the runs ask for, but nothing is refused yet: see [What a run may reach](#what-a-run-may-reach). The security scan and the [tests of the clean re-run](#adding-a-repo) have no network, unless the repo sets `test_network`. |
 | Planted git hooks | After the agent runs, the runner never runs git inside the agent's checkout. It fetches the branch into the mirror through a neutralised `upload-pack`. |
 | Workflow files | Diffs touching `.github/workflows/` are rejected unless the repo has `allow_workflows = true` in `repos.toml` **or** the owner added `allow-workflows` to the queue issue (checked via the API events). Even then nothing is pushed straight away, because a pushed workflow runs at once. The runner pins the commit in its mirror, and posts the diff, what its workflow checks flag (see below) and the SHA with `workflow-review`. The owner's `approve-workflows`, added **after** that comment, is the one approval: the runner then pushes that commit, only if it is unchanged. Follow-ups on a PR work the same way, held on the PR's queue issue. Maintenance runs and PRs without an open queue issue can't change workflows, and a bundled run that does is split up, so each issue runs on its own. That push, and dispatching a repo's promote workflow for a `release` issue, are the only uses of the second, workflow-scoped PAT (`gh-bot-workflow.env`); the main PAT has no `workflow` scope. The checks refuse nothing: they tell the owner what to look at. What the change adds comes first in the comment, and what the file already had on the default branch is listed apart (a `write` counts as new if its job, that job's `if:` or the workflow's triggers change). They flag anything but: top-level `permissions:`; no `write` except `contents` and `packages` in a release workflow (one that runs only on `push` to the default branch or of tags, and/or `workflow_dispatch`; a dispatch workflow must guard each job with `if: github.ref == format('refs/heads/{0}', github.event.repository.default_branch)`); `workflow_dispatch` inputs only through `env:`; no `pull_request_target`/`workflow_run`/self-hosted, third-party actions pinned to a commit SHA, no secrets beyond `GITHUB_TOKEN` and the repo's `workflow_secrets`, no event text inside `${{ }}`. |
 | Failing upgrades | Tests are re-run in a **clean container** before any PR. A failure means no PR. |
@@ -1016,8 +1016,8 @@ tasks, so an edit takes effect within one task.
 
 | File | What's in it |
 |---|---|
-| `config.toml` | `[preview]` (per-PR previews); `[edge]` (edge copies); `[standards]`; `[issues]` (closing issues, status comments, queueing low-risk proposals); `[automerge]` (with the auto-merge levels per kind of work) and `[digest]` (see [Reviewing fast](#reviewing-fast)); `[tasks]` (see [Where tasks live](#where-tasks-live)); `[notify]` (see [Notifications](#notifications)); owner and bot logins; limits (turns, timeout, PR cap); `[cli]`, with the login, pinned version and burn window of each agent CLI (see [Several agent CLIs](#several-agent-clis)) and its model, also per kind of work (see [Which model runs what](#which-model-runs-what)); container caps; `[followup]`; `[chat]` (see [Talking about a task](#talking-about-a-task)); `[dream]`. |
-| `repos.toml` | The allowlist. Per repo: `setup_cmd`, `test_cmd` (the clean re-run gate, mirroring CI minus e2e/docker/rust/mobile), `test_network` (see [Adding a repo](#adding-a-repo)), extra `allowed_tools`, `maintenance`, `priority` (see [Repo priority](#repo-priority)), `e2e_ci` (the CI job that is the e2e gate, see [Previews](#previews)), `cli`, `cli_kinds` and `review` (see [Several agent CLIs](#several-agent-clis)), and `auto_merge` (overrides `[automerge.levels]` in `config.toml`). |
+| `config.toml` | `[preview]` (per-PR previews); `[edge]` (edge copies); `[standards]`; `[issues]` (closing issues, status comments, queueing low-risk proposals); `[automerge]` (with the auto-merge levels per kind of work) and `[digest]` (see [Reviewing fast](#reviewing-fast)); `[tasks]` (see [Where tasks live](#where-tasks-live)); `[notify]` (see [Notifications](#notifications)); owner and bot logins; limits (turns, timeout, PR cap); `[cli]`, with the login, pinned version and burn window of each agent CLI (see [Several agent CLIs](#several-agent-clis)) and its model, also per kind of work (see [Which model runs what](#which-model-runs-what)); container caps; `[egress]` (see [What a run may reach](#what-a-run-may-reach)); `[followup]`; `[chat]` (see [Talking about a task](#talking-about-a-task)); `[dream]`. |
+| `repos.toml` | The allowlist. Per repo: `setup_cmd`, `test_cmd` (the clean re-run gate, mirroring CI minus e2e/docker/rust/mobile), `test_network` (see [Adding a repo](#adding-a-repo)), `egress` (see [What a run may reach](#what-a-run-may-reach)), extra `allowed_tools`, `maintenance`, `priority` (see [Repo priority](#repo-priority)), `e2e_ci` (the CI job that is the e2e gate, see [Previews](#previews)), `cli`, `cli_kinds` and `review` (see [Several agent CLIs](#several-agent-clis)), and `auto_merge` (overrides `[automerge.levels]` in `config.toml`). |
 | `MAINTENANCE.md` | Maintenance items: cadence, mode and the instructions Claude gets. |
 | `STANDARDS.md` | The standard every repo is scored against, and how each gap gets fixed. |
 | `memory/` | Your preferences, approved lessons and per-repo notes, sent with every prompt (see [Memory](#memory)). |
@@ -1156,6 +1156,33 @@ To compare models, each `task_finished` line in `state/events.jsonl` has `used`:
 that ran, and `cost_usd`, an estimate at API list prices (the subscription isn't billed that way). With `resumed`, the
 numbers include what the session used before. The file keeps the newest 500 events. A run's `claude.json` has the same
 numbers for as long as its log is kept, and `state/metrics.db` keeps them for good.
+
+### What a run may reach
+
+`[egress] mode` in `config.toml`:
+
+| Mode | What happens |
+|---|---|
+| `"off"`, or not set | The agent's container has an ordinary network. |
+| `"log"` | The container's only way out is a proxy, `cq-gate.py` in a second container. It **refuses nothing yet**. It writes down each address that a run asks for, and whether the list has it. |
+
+This covers the runs on tasks, the chat replies, and the part of the clean test re-run that has a network. Two short
+calls to Claude that have no tools (the usage check, and the check whether your words ask to start work) don't go through
+it.
+
+- **The list of a run:** a built-in part (npm, PyPI, GitHub and Playwright's browsers: `DEFAULT` in
+  `runner/bin/egress.py`), the AI service of its CLI, the MCP servers it gets, `[egress] allow` in `config.toml`, and
+  `egress` of the repo in `repos.toml`.
+- **A rule** is a host (`"api.example.com"`), a domain with its subdomains (`".example.com"`), either with a port
+  (`"example.com:8443"`), or a regular expression for the whole host name (`'re:cdn[0-9]+\.example\.com'`, in single
+  quotes). IP addresses are refused, so that those of your home network stay out of git.
+- **What it saw** is in `egress.json` in the run's log folder: host, port, how often, whether it is on the list, and
+  whether it is on a private network (`lan`). `runner.log` gets one line per run with the addresses that aren't on the
+  list. The proxy sees host names, not what is sent, and no paths of `https://` addresses.
+- **Programs that ignore `HTTP_PROXY` and `HTTPS_PROXY` have no network**, such as `git` over SSH or a database client.
+  If a repo needs one, set the mode to `"off"`.
+- **If the proxy can't start**, the run goes on with an ordinary network, and `runner.log` says why
+  (`runs without the egress gate`). Podman needs `netavark` and `aardvark-dns` for it.
 
 ### Metrics
 
@@ -1379,6 +1406,8 @@ ruff check . && ruff format --check . && mypy    # needs ruff and mypy (see .git
    - does `test_cmd` download something itself, such as with `uvx` or `uv run --with`? Fetch it in `setup_cmd` too, with
      the same version (`uvx ruff@0.17.7 --version`, `uv run --with pytest-cov true`);
    - `test_network = true`: only for tests that need the internet. Everything then runs in one container with a network;
+   - `egress`: hosts that this repo's runs need and the built-in list doesn't have, see
+     [What a run may reach](#what-a-run-may-reach);
    - `allowed_tools`: start from the Python or Node set listed at the top of `repos.toml`. After some runs, the
      [Metrics](#metrics) page lists what agents tried and weren't allowed to use;
    - `priority`: optional, see [Repo priority](#repo-priority).
