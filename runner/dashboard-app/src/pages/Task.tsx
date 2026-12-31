@@ -188,6 +188,8 @@ export function TaskPage({n}: {n: number}) {
         <span role="status">{chat.start}</span>
         <button type="button" disabled={busy} onClick={() => act("undo_start")}>Undo</button>
       </div>}
+      {task.addresses.length > 0 && <Refused addresses={task.addresses} repo={task.repo} busy={busy}
+        onDecide={(id, choice) => void send(() => request("post", "/tasks/{n}/addresses", {params: {n}, body: {id, choice}}))} />}
       {chat.offer && can(chat.offer) && <div className="bar offer">
         <button type="button" className="primary" disabled={busy} onClick={() => chat.offer && act(chat.offer)}>
           {chat.offer === "run_now" ? despitePause(OFFERS.run_now, status) : OFFERS[chat.offer]}
@@ -249,6 +251,40 @@ function Editor({edit, busy, onChange, onSave, onCancel}: {
         <button type="button" onClick={onCancel}>Cancel</button>
       </div>
     </form>
+  );
+}
+
+type Choice = Schemas["AddressChoice"];
+const SAID = {open: "", allowed: "allowed for this task", ignored: "ignored"};
+
+/** The addresses that the task's runs couldn't reach, and what to do about each. */
+function Refused({addresses, repo, busy, onDecide}: {
+  addresses: Task["addresses"]; repo: string; busy: boolean; onDecide: (id: number, choice: Choice) => void;
+}) {
+  const names: Record<Choice, string> = {
+    task: "Allow for this task", repo: `Always for ${repo}`, all: "Always for all repos", ignore: "Ignore", undo: "Undo",
+  };
+  const open = addresses.filter((a) => a.status === "open"), decided = addresses.filter((a) => a.status !== "open");
+  const list = (some: Task["addresses"]) => <ul className="refused">
+    {some.map((a) => <li key={a.id}>
+      <code>{a.address}</code> {a.private && <Tone tone="warn">private network</Tone>} {SAID[a.status]}
+      <div className="bar" role="group" aria-label={a.address}>
+        {a.choices.map((c) => <button key={c} type="button" disabled={busy} onClick={() => onDecide(a.id, c)}>{names[c]}</button>)}
+      </div>
+    </li>)}
+  </ul>;
+  return (
+    <section className={open.length ? "card held" : "card"} aria-label="Refused addresses">
+      <h2>{open.length ? "The agent couldn't reach these addresses" : "Refused addresses"}</h2>
+      {open.length > 0 && <>
+        <p className="quiet">
+          An agent can be tricked into asking for an address, so allow only what the task needs. "Always" also opens a pull
+          request on the settings repo.{open.some((a) => a.private) && <> One on a private network needs <code>lan</code> under <code>[egress]</code> in config.toml.</>}
+        </p>
+        {list(open)}
+      </>}
+      {decided.length > 0 && <details><summary>Decided ({decided.length})</summary>{list(decided)}</details>}
+    </section>
   );
 }
 

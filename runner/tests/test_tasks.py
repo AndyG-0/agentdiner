@@ -566,6 +566,37 @@ class PRRequests(LocalCase):
         self.store("bot").ask(n, "Why?")
         self.assertEqual(self.store("bot").next_chat()["number"], n)
 
+    def test_a_database_from_before_the_refused_addresses(self) -> None:
+        with sqlite3.connect(self.path) as db:
+            db.executescript("DROP TABLE egress_asks; UPDATE meta SET value = 6 WHERE key = 'schema'")
+        self.assertEqual(self.store("bot").egress_asks(1), [])
+
+    def test_refused_addresses(self) -> None:
+        n, other = self.owner.create("t", "")[0], self.owner.create("u", "")[0]
+        bot = self.store("bot")
+        bot.note_refused(n, [("a.example.com", False), ("nas.example.lan", True)])
+        bot.note_refused(other, [("a.example.com", False)])
+        first, home = bot.egress_asks(n)
+        self.assertEqual((first["status"], first["private"], home["private"]), ("open", 0, 1))
+        bot.decide_address(n, first["id"], "allowed")
+        self.assertEqual(bot.allowed_addresses(n), [])  # only the owner can
+        for ask in (first, home):
+            self.owner.decide_address(n, ask["id"], "allowed")
+        self.assertEqual(bot.allowed_addresses(n), ["a.example.com"])  # nothing at home
+        self.assertEqual(bot.allowed_addresses(other), [])
+        bot.note_refused(n, [("a.example.com", False)])  # again: the decision stays
+        self.assertEqual(bot.allowed_addresses(n), ["a.example.com"])
+        bot.note_refused(n, [("a.example.com", True)])  # the name points home now
+        bot.note_refused(n, [("a.example.com", False)])  # the next run doesn't look it up
+        self.assertEqual(bot.allowed_addresses(n), [])
+        self.assertEqual((bot.egress_asks(n)[0]["status"], bot.egress_asks(n)[0]["private"]), ("open", 1))
+        self.owner.decide_address(other, first["id"], "ignored")  # an id of another task
+        self.assertEqual(bot.egress_asks(n)[0]["status"], "open")
+        bot.note_refused(n, [(f"h{i}.example.com", False) for i in range(99)])
+        self.assertEqual(len(bot.egress_asks(n)), tasks.EGRESS_ASKS_MAX)
+        with self.assertRaises(ValueError):
+            self.owner.decide_address(n, first["id"], "all")
+
     def test_a_database_from_before_the_opened_prs(self) -> None:
         n = self.owner.create("t", "")[0]
         with sqlite3.connect(self.path) as db:

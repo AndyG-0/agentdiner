@@ -433,6 +433,18 @@ class Tasks(Local, V1):
         (got,) = self.ask("GET", "/egress/rules")[1]["requests"]
         self.assertEqual((got["rule"], got["status"], got["url"]), ("a.example.com", "pending", ""))
 
+    def test_refused_addresses(self) -> None:
+        n = self.add()
+        self.bot.note_refused(n, [("a.example.com", False)])
+        (ask,) = self.ask("GET", f"/tasks/{n}")[1]["addresses"]
+        path = f"/tasks/{n}/addresses"
+        said = self.ask("POST", path, {"id": ask["id"], "choice": "repo"})[1]["message"]
+        self.assertIn("pull request", said)
+        self.assertEqual(self.ask("POST", path, {"id": ask["id"], "choice": "task"})[0], 409)  # decided already
+        self.assertEqual(self.ask("POST", path, {"id": "x", "choice": "task"})[0], 400)
+        self.assertEqual(self.ask("GET", f"/tasks/{n}")[1]["addresses"][0]["status"], "allowed")
+        self.assertEqual(self.ask("GET", "/egress/rules")[1]["requests"][0]["repo"], "Owner/app")
+
     def test_the_actions_are_documented(self) -> None:
         said = set(SPEC["components"]["schemas"]["TaskDetail"]["properties"]["actions"]["items"]["enum"])
         self.assertEqual(

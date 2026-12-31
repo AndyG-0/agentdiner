@@ -4,7 +4,8 @@ A run gets a network of its own without a route to anywhere, and next to it a se
 on an ordinary network. The agent's container gets HTTP(S)_PROXY pointing there. The gate writes down which addresses a
 run asks for, and whether the list has them. With `[egress] mode = "log"` in config.toml it refuses nothing; with "block",
 what isn't on the list, and every address on a private network. `[egress] lan` and the MCP servers are the exception to
-the second. Research and chat may then still read all of the internet.
+the second. Research and chat may then still read all of the internet. What was refused is on the task's page, where the
+owner can allow it for the task: Runner.egress_asks() passes that on, also to a gate that is already running.
 
 The list of a run: DEFAULT, what its CLI needs, the owner's MCP servers, `[egress] allow` in config.toml and the repo's
 `egress` in repos.toml. A rule is a host (`api.example.com`), a domain with its subdomains (`.example.com`), either with
@@ -69,6 +70,7 @@ LABEL = "agentdiner.egress"
 CERTS = "/egress-certs"  # in the agent's container
 RECORD = "egress.json"  # in a run's log folder
 RECORD_SIZE_MAX = 1_000_000
+ALLOWED = "allowed.json"  # next to the gate's record: what the owner allowed for the task
 COMMAND_TIMEOUT_S = 60
 # Run once in the agent's image on the run's network: can the CLI's service be reached through the gate?
 CHECK = """
@@ -280,17 +282,25 @@ def rules(cfg: dict, repo_cfg: dict, cli_hosts: Iterable[str], repo: str = "") -
     return list(dict.fromkeys([*built_in, *cli_hosts, *own]))
 
 
-def about(cfg: dict, web: bool) -> str:
-    """For the agent's instructions: what it can't reach. Empty if nothing is refused."""
+def about(cfg: dict, web: bool, allowed: Iterable[str] = (), asks: bool = False) -> str:
+    """For the agent's instructions: what it can't reach. Empty if nothing is refused. `allowed`: by the owner, for this
+    task. `asks`: the owner sees what is refused and can allow it."""
     if cfg.get("mode") != "block":
         return ""
     if web:
         return "\n- You can reach every website on the internet, but nothing on a private network."
+    extra = f"\n  The owner allowed for this task: {', '.join(allowed)}." if allowed else ""
+    again = (
+        "\n  The owner sees what was refused and can allow it while you work: before you give up on it, try it once more."
+        if asks
+        else ""
+    )
     return (
         "\n- Your network has a list of allowed addresses: package registries, GitHub and what the owner added. A proxy\n"
         "  refuses the rest with 403 (`cq-gate: … is not on the list`); some programs only say that the proxy or the\n"
         "  connection failed. Don't look for a way around it. Go on without that address if you can, and name it in your\n"
         "  result. If the task can't be done without it, report `needs_input` with the exact address and what it is for."
+        f"{again}{extra}"
     )
 
 
@@ -333,17 +343,23 @@ def gate(
     lan: Iterable[str] = (),
     block: bool = False,
     web: bool = False,
+    allowed: list[str] | None = None,
 ) -> Iterator[list[str]]:
     """The gate for the container `name`, for as long as that runs. Gives podman's options for that container.
 
     `folder`: for the gate's record. `user`: podman's --userns, so that the record belongs to the runner. `check`: a
     host that has to be reachable. `lan`: rules for hosts that may be on a private network. `block`: refuse what isn't
-    on the list; with `web` only what isn't on the internet. The gate's name starts with `name`, so that whatever removes a stopped run's
-    containers by their prefix takes the gate too."""
+    on the list; with `web` only what isn't on the internet. `allowed`: more rules, which write_allowed() can change
+    while the gate runs. The gate's name starts with `name`, so that whatever removes a stopped run's containers by their
+    prefix takes the gate too."""
     inside, outside, sidecar = f"{name}-in", f"{name}-out", f"{name}-gate"
     base = ["run", "--rm", user, "--security-opt", "no-new-privileges", "--cap-drop", "all", "--read-only"]
     web = web and block
-    certs = folder.with_name(f"{folder.name}-certs") if not web and any(map(looks_inside, allow)) else None
+    certs = (
+        folder.with_name(f"{folder.name}-certs")
+        if not web and any(map(looks_inside, [*allow, *(allowed or [])]))
+        else None
+    )
     how = ["--public", *(["--open-web"] if web else [])] if block else ["--log-only"]
     limits = ["--memory", "128m", "--cpus", "0.5", "--pids-limit", "64"]
 
@@ -357,6 +373,9 @@ def gate(
     for path in filter(None, (folder, certs)):
         shutil.rmtree(path, ignore_errors=True)
         path.mkdir(parents=True)
+    if allowed is not None:
+        write_allowed(folder, allowed)
+        how.append(f"--allow-file=/record/{ALLOWED}")
     remove()  # of a run with this name that was cut off
     try:
         _podman(env, "network", "create", "--internal", "--label", LABEL, inside)
@@ -394,6 +413,25 @@ def read(path: Path) -> dict | None:
     except (OSError, ValueError):
         return None
     return got if isinstance(got, dict) and isinstance(got.get("hosts"), list) else None
+
+
+def write_allowed(folder: Path, rules: list[str]) -> None:
+    tmp = folder / f"{ALLOWED}.tmp"
+    tmp.write_text(json.dumps(rules))
+    tmp.replace(folder / ALLOWED)
+
+
+def asks(record: dict | None) -> list[tuple[str, bool, int]]:
+    """What the owner should see of what the gate refused: the rule that would allow it, or its address if there is none;
+    whether it is on a private network; how often. A request that the gate couldn't make sense of isn't there: no rule
+    would help."""
+    out: dict[str, tuple[bool, int]] = {}
+    for h in (record or {}).get("hosts", []):
+        if h.get("refused") and (h["lan"] or not h["listed"]):
+            name = suggestion(h["host"], h["port"], h["lan"]) or address(h["host"], h["port"])
+            lan, times = out.get(name, (False, 0))
+            out[name] = (lan or h["lan"], times + h["refused"])
+    return [(name, *more) for name, more in out.items()]
 
 
 def refused(record: dict | None) -> list[str]:

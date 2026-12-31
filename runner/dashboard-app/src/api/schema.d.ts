@@ -179,6 +179,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/tasks/{n}/addresses": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Say what happens with an address that the task's runs were refused. A run that is going on gets it within seconds. */
+        post: operations["decideAddress"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/tasks/{n}/messages": {
         parameters: {
             query?: never;
@@ -599,7 +616,27 @@ export interface components {
                 /** @description Work you asked for in a message that hasn't started, as a sentence, or empty. undo_start stops it. */
                 start: string;
             };
+            /** @description What the task's runs were refused with [egress] mode = "block", in the order in which it came up. Empty for a closed task. */
+            addresses: components["schemas"]["TaskAddress"][];
         };
+        TaskAddress: {
+            id: number;
+            /** @description The rule that allows it, or the bare address if it can't have one. */
+            address: string;
+            /** @description On a private network. Only [egress] lan in config.toml allows it. */
+            private: boolean;
+            /** @enum {string} */
+            status: "open" | "allowed" | "ignored";
+            /** @description The last time. */
+            asked_at: string;
+            /** @description What you can say about it now. */
+            choices: components["schemas"]["AddressChoice"][];
+        };
+        /**
+         * @description task: allow it for this task. repo, all: also open a pull request that allows it always, for the task's repo or for all. ignore: keep refusing it. undo: take back what you said for this task.
+         * @enum {string}
+         */
+        AddressChoice: "task" | "repo" | "all" | "ignore" | "undo";
         TaskRun: {
             at: string | null;
             label: string | null;
@@ -1714,6 +1751,38 @@ export interface operations {
                     comment?: number;
                     /** @description For seen: from the task's seen. */
                     event?: number;
+                };
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TaskResult"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    decideAddress: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The task's number. */
+                n: number;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    /** @description From the task's addresses. */
+                    id: number;
+                    choice: components["schemas"]["AddressChoice"];
                 };
             };
         };

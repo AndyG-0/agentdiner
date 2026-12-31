@@ -31,7 +31,7 @@ export function Addresses({addresses}: {addresses: Schemas["Metrics"]["addresses
       <h2>{TITLE}</h2>
       <p className="quiet">
         {odd.length ? `${odd.length} not on the list of what a run may reach` : "All of them are on the list of what a run may reach"}
-        {known > 0 && odd.length > 0 && `, ${known} on it`}. Nothing is refused yet.
+        {known > 0 && odd.length > 0 && `, ${known} on it`}. They are refused only with <code>mode = "block"</code>.
       </p>
       {rows.length > 0 && <Table label={TITLE} head={["Address", ...(canAdd ? ["Settings"] : []), ...(listed ? ["On the list"] : []), "Runs", "Times", "Repos", "Latest"]}
         rows={shown.map((a) => [

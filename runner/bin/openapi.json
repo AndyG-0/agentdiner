@@ -612,6 +612,63 @@
         }
       }
     },
+    "/tasks/{n}/addresses": {
+      "post": {
+        "operationId": "decideAddress",
+        "summary": "Say what happens with an address that the task's runs were refused. A run that is going on gets it within seconds.",
+        "x-scope": "owner",
+        "parameters": [
+          {
+            "name": "n",
+            "in": "path",
+            "required": true,
+            "description": "The task's number.",
+            "schema": {
+              "type": "integer"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "id": {
+                    "type": "integer",
+                    "description": "From the task's addresses."
+                  },
+                  "choice": {
+                    "$ref": "#/components/schemas/AddressChoice"
+                  }
+                },
+                "required": [
+                  "id",
+                  "choice"
+                ],
+                "additionalProperties": false
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TaskResult"
+                }
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        }
+      }
+    },
     "/tasks/{n}/messages": {
       "get": {
         "operationId": "listMessages",
@@ -2116,6 +2173,13 @@
               "start"
             ],
             "additionalProperties": false
+          },
+          "addresses": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/TaskAddress"
+            },
+            "description": "What the task's runs were refused with [egress] mode = \"block\", in the order in which it came up. Empty for a closed task."
           }
         },
         "required": [
@@ -2143,9 +2207,65 @@
           "seen",
           "runs",
           "masked",
-          "chat"
+          "chat",
+          "addresses"
         ],
         "additionalProperties": false
+      },
+      "TaskAddress": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "integer"
+          },
+          "address": {
+            "type": "string",
+            "description": "The rule that allows it, or the bare address if it can't have one."
+          },
+          "private": {
+            "type": "boolean",
+            "description": "On a private network. Only [egress] lan in config.toml allows it."
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "open",
+              "allowed",
+              "ignored"
+            ]
+          },
+          "asked_at": {
+            "type": "string",
+            "description": "The last time."
+          },
+          "choices": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/AddressChoice"
+            },
+            "description": "What you can say about it now."
+          }
+        },
+        "required": [
+          "id",
+          "address",
+          "private",
+          "status",
+          "asked_at",
+          "choices"
+        ],
+        "additionalProperties": false
+      },
+      "AddressChoice": {
+        "type": "string",
+        "enum": [
+          "task",
+          "repo",
+          "all",
+          "ignore",
+          "undo"
+        ],
+        "description": "task: allow it for this task. repo, all: also open a pull request that allows it always, for the task's repo or for all. ignore: keep refusing it. undo: take back what you said for this task."
       },
       "TaskRun": {
         "type": "object",

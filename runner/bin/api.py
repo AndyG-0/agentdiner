@@ -377,6 +377,10 @@ def task_action(call: Call) -> dict:
     return call.dash.act_on_task(call.number, action, call.data, call.now)
 
 
+def decide_address(call: Call) -> dict:
+    return call.dash.decide_address(call.number, call.data)
+
+
 def triage_tasks(call: Call) -> dict:
     return {"message": call.dash.writable_desk().triage(call.data)}
 
@@ -487,6 +491,7 @@ ROUTES = (
     Route("GET", "/tasks/{n}", "tasks:read", get_task),
     Route("PATCH", "/tasks/{n}", OWNER, edit_task),
     Route("POST", "/tasks/{n}/actions", OWNER, task_action),
+    Route("POST", "/tasks/{n}/addresses", OWNER, decide_address),
     Route("GET", "/tasks/{n}/messages", "tasks:read", list_messages),
     Route("POST", "/tasks/{n}/messages", OWNER, send_message, status=201),
     Route("GET", "/forms", "tasks:read", get_forms),

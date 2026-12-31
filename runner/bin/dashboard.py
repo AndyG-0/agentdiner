@@ -505,6 +505,12 @@ class Dashboard:
             message += " The runner does it at its next sync."
         return {"message": message}
 
+    def decide_address(self, number: int, data: dict) -> dict:
+        message, open_pr = self.writable_desk().decide(number, data)
+        if open_pr and not self.start_helper(ACTIONS_SERVICE):
+            message += " The runner opens the pull request at its next sync."
+        return {"number": number, "message": message}
+
     def add_rule(self, data: dict) -> dict:
         message = self.writable_desk().add_rule(data)
         if not self.start_helper(ACTIONS_SERVICE):

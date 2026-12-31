@@ -509,6 +509,23 @@ describe("signed in", () => {
     expect(server.posts()[0]?.body).toEqual({action: "approve_push", sha: "abc123"});
   });
 
+  test("a refused address is allowed", async () => {
+    const address = {id: 3, address: "docs.example.com", private: false, status: "open", asked_at: "2026-12-20T10:00:00Z",
+      choices: ["task", "repo", "all", "ignore"]} as const;
+    const server = serve({"GET /status": status(), "POST /tasks/5/addresses": {number: 5, message: "Allowed for this task."},
+      "GET /tasks/5": detail({repo: "me/app", addresses: [{...address, choices: [...address.choices]},
+        {...address, id: 4, address: "nas.example.lan", private: true, choices: ["ignore"]},
+        {...address, id: 5, address: "old.example.com", status: "allowed", choices: ["undo"]}]})});
+    open("#/task/5");
+    const card = await screen.findByRole("group", {name: "docs.example.com"});
+    expect(within(card).getByRole("button", {name: "Always for me/app"})).toBeTruthy();
+    expect(within(screen.getByRole("group", {name: "nas.example.lan"})).getAllByRole("button")).toHaveLength(1);
+    expect(screen.getByText("Decided (1)")).toBeTruthy();
+    await userEvent.click(within(card).getByRole("button", {name: "Allow for this task"}));
+    expect(await screen.findByText("Allowed for this task.")).toBeTruthy();
+    expect(server.posts()[0]?.body).toEqual({id: 3, choice: "task"});
+  });
+
   test("a task that isn't there", async () => {
     serve({"GET /status": status(), "GET /tasks/5": fail(404, "There is no task 5.")});
     open("#/task/5");

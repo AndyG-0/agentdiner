@@ -337,6 +337,7 @@ class Desk:
             "actions": self.actions(row, labels) + (["undo_start"] if self.pending_start(number) else []),
             "timeline": self.timeline(number, task["comments"], events),
             "chat": self.chat_state(number, row, labels),
+            "addresses": self.addresses(row),
             "seen": {
                 "comment": max((c["id"] for c in task["comments"]), default=0),
                 "event": max((e["id"] for e in events), default=0),
@@ -558,6 +559,49 @@ class Desk:
         except R.load_tasks().Conflict:
             raise Refused("Another request for this PR isn't finished yet.") from None
         return {"comment": "Comment added.", "merge": "Merging."}.get(action, "Asked GitHub.")
+
+    # ---- addresses that the task's runs were refused -------------------------------------------------
+    def addresses(self, row: dict) -> list[dict]:
+        """`choices`: what the owner can say about each. None once the task is closed."""
+        if row["status"] == "closed":
+            return []
+        always = ["repo", "all"] if row["repo"] in self.repos() else ["all"]
+        out = []
+        for a in self.store.egress_asks(row["number"]):
+            private = bool(a["private"])
+            can = not private and not egress.rule_problem(a["address"])
+            choices = ["undo"] if a["status"] != "open" else ["task", *always, "ignore"] if can else ["ignore"]
+            shown = {k: a[k] for k in ("id", "address", "status", "asked_at")}
+            out.append({**shown, "private": private, "choices": choices})
+        return out
+
+    def decide(self, number: int, data: dict) -> tuple[str, bool]:
+        """What the owner says about a refused address. The runner passes it on to a run that is going on. Returns (what to
+        tell the owner, whether the runner has a pull request to open)."""
+        ask_id, choice = data.get("id"), data.get("choice")
+        if type(ask_id) is not int or not isinstance(choice, str):
+            raise Refused("Bad request.", 400)
+        task = self.view(number)
+        ask = next((a for a in task["addresses"] if a["id"] == ask_id), None)
+        if not ask or choice not in ask["choices"]:
+            raise Refused("That has changed meanwhile, so it isn't possible any more.")
+        if choice in ("ignore", "undo"):
+            self.store.decide_address(number, ask_id, "ignored" if choice == "ignore" else "open")
+            return "Ignored for this task." if choice == "ignore" else "Undone for this task.", False
+        self.store.decide_address(number, ask_id, "allowed")
+        message = "Allowed for this task."
+        if choice != "task":
+            try:
+                self.store.request_rule(task["repo"] if choice == "repo" else "", ask["address"])
+            except R.load_tasks().Conflict:
+                pass  # the one that isn't finished does it
+            message += " For always, merge the pull request that opens on the settings repo."
+        if task["status"] == "blocked":
+            self.act(number, "queue", {})
+            message += " The task is queued again."
+        elif task["status"] == "working":
+            message += " The agent can use it in a few seconds."
+        return message, choice != "task"
 
     # ---- egress rules ------------------------------------------------------------------------------
     def rules(self) -> dict:

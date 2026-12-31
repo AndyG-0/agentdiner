@@ -126,6 +126,44 @@ class Answers(unittest.TestCase):
             G.one_answer(b"SSH-2.0\r\n\r\n", "GET", True)
 
 
+class AllowFile(unittest.TestCase):
+    """`--allow-file`: what the owner allows while the gate runs."""
+
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.file = Path(tmp.name) / "allowed.json"
+        self.rules = G.parse_allow(["example.com"])
+
+    def hosts(self) -> list[str]:
+        return [r.host + r.path for r in self.rules]
+
+    def test_it_is_read_again(self):
+        self.file.write_text('["a.example.com"]')
+        more = G.MoreRules(str(self.file), self.rules, True)
+        self.assertTrue(G.allowed("a.example.com", 443, self.rules))
+        self.assertFalse(any(r.lan for r in self.rules))
+        self.file.write_text('["b.example.com/x", 5]')
+        more.look()
+        self.assertEqual(self.hosts(), ["example.com", "b.example.com/x"])
+        for bad in ("[", "5", '["re:("]'):
+            self.file.write_text(bad)
+            more.look()
+            self.assertEqual(len(self.rules), 2, bad)  # as before
+        self.file.write_text("[]")
+        more.look()
+        self.assertEqual(self.hosts(), ["example.com"])
+
+    def test_a_part_of_a_host_needs_the_certificates(self):
+        self.file.write_text('["a.example.com/x", "read:b.example.com", "c.example.com"]')
+        G.MoreRules(str(self.file), self.rules, False)
+        self.assertEqual(self.hosts(), ["example.com", "c.example.com"])
+
+    def test_no_file(self):
+        G.MoreRules(str(self.file), self.rules, True)
+        self.assertEqual(self.hosts(), ["example.com"])
+
+
 class Public(unittest.TestCase):
     """`--public`: only addresses on the internet, whatever the list says."""
 
