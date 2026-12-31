@@ -37,6 +37,7 @@ import time
 import tomllib
 import uuid
 from collections.abc import Callable
+from dataclasses import dataclass
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Any, NamedTuple
@@ -69,6 +70,7 @@ CSP = (
 SERVICE = "agentdiner.service"
 ACTIONS_SERVICE = "agent-actions.service"  # runner.py --pr-actions: it has the GitHub token, this process doesn't
 CHAT_SERVICE = "agent-chat.service"  # runner.py --chat: it answers the messages on task pages, and checks the usage
+START_TRIES = 6  # one every 10 seconds
 MIN_PASSWORD = 12
 SESSION_DAYS = 30
 LOGIN_TRIES, LOGIN_WINDOW_S = 5, 900
@@ -253,6 +255,15 @@ def pid_is_runner(pid: Any) -> bool:
         return False
 
 
+@dataclass
+class Asked:
+    """The owner wants a task to run now."""
+
+    at: dt.datetime
+    despite_pause: bool
+    tries: int = 0
+
+
 class Dashboard:
     def __init__(self, home: Path):
         self.home = home
@@ -279,6 +290,7 @@ class Dashboard:
         self._desk: T.Desk | None = None
         self._start_errors: dict[str, str] = {}  # by unit
         self._live_limits = R.load_metrics().LiveLimits()
+        self._asked: dict[int, Asked] = {}  # tasks that should run now, until a run has started since
         self._started_for = 0  # the newest chat_starts row that a run was started for
 
     def desk(self) -> T.Desk | None:
@@ -483,7 +495,7 @@ class Dashboard:
 
     def create_task(self, data: dict, now: dt.datetime) -> dict:
         number = self.writable_desk().create(data)
-        started = self.start_now(now, despite_pause=True) if data.get("run_now") is True else ""
+        started = self.start_task(number, now, despite_pause=True) if data.get("run_now") is True else ""
         return {"number": number, "message": f"Task {number} added.{started}"}
 
     def act_on_task(self, number: int, action: str, data: dict, now: dt.datetime) -> dict:
@@ -494,7 +506,10 @@ class Dashboard:
         # The runner pushes an approved commit during a pause if it is for a PR that is already open.
         held = self.probe.read_json(R.PENDING_FILE, {}).get(str(number)) or {}
         push = action == "approve_push" and bool(held.get("pr")) and not self.probe.stopped(now)
-        started = self.start_now(now, despite_pause=action == "run_now" or push) if start else ""
+        if action == "run_now":
+            started = self.start_task(number, now, despite_pause=True)
+        else:
+            started = self.start_now(now, despite_pause=push) if start else ""
         return {"number": number, "message": message + started}
 
     def act_on_pr(self, data: dict) -> dict:
@@ -505,8 +520,10 @@ class Dashboard:
             message += " The runner does it at its next sync."
         return {"message": message}
 
-    def decide_address(self, number: int, data: dict) -> dict:
-        message, open_pr = self.writable_desk().decide(number, data)
+    def decide_address(self, number: int, data: dict, now: dt.datetime) -> dict:
+        message, open_pr, start = self.writable_desk().decide(number, data)
+        if start:
+            message += self.start_task(number, now)
         if open_pr and not self.start_helper(ACTIONS_SERVICE):
             message += " The runner opens the pull request at its next sync."
         return {"number": number, "message": message}
@@ -631,6 +648,7 @@ class Dashboard:
             if desk.chat and desk.store.next_chat() and not self.probe.chat_wait(now, desk.store):
                 self.start_helper(CHAT_SERVICE)
             self.start_asked(desk, now)
+            self.start_missed(desk, now)
         except (RuntimeError, sqlite3.Error, OSError) as e:
             log.error("waiting requests not read: %s", e)
 
@@ -645,6 +663,29 @@ class Dashboard:
             return
         if not self.paused(now) and not self.probe.cooling_down(now) and self.start_helper(SERVICE):
             self._started_for = due[-1]["id"]
+
+    def start_task(self, number: int, now: dt.datetime, despite_pause: bool = False) -> str:
+        self._asked[number] = Asked(now, despite_pause)
+        return self.start_now(now, despite_pause)
+
+    def start_missed(self, desk: T.Desk, now: dt.datetime) -> None:
+        """Start a run for a task that should run now if none has started since: one that was about to exit no longer
+        looked for tasks, and starting the service did nothing then. After START_TRIES the timer has it."""
+        if not self._asked:
+            return
+        last = R.parse_time(self.probe.read_json(R.UI_FILE, {}).get("last_run"))
+        for number, asked in list(self._asked.items()):
+            try:
+                waits = desk.view(number)["status"] == "queued"
+            except T.Refused:
+                waits = False
+            if not waits or (last and last > asked.at) or asked.tries >= START_TRIES:
+                if self._asked.get(number) is asked:  # not pressed again meanwhile
+                    del self._asked[number]
+            elif not (self.run_busy() or self.probe.cooling_down(now) or self.paused(now) and not asked.despite_pause):
+                asked.tries += 1
+                self.start_helper(SERVICE)
+                return
 
     def start_text(self, chat: dict, now: dt.datetime) -> str:
         """What happens with the work that a message asked for."""
