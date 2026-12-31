@@ -8,7 +8,7 @@ file (Runner.sync_preview_code), because runner.py doesn't load without it.
 import re
 
 NAME = "agent-queue"
-OLD_NAMES = ("claude-queue",)
+OLD_NAMES = ("claude-queue", "agentdiner")  # agentdiner comes next: read already, so that a server can go back to here
 SOURCE = "https://github.com/AndyG-0/agent-queue"  # where the code is, if the checkout doesn't say
 
 BRANCH_PREFIX = "agent/"

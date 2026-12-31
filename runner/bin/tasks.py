@@ -825,15 +825,16 @@ class LocalTasks:
         sql = """
             SELECT number FROM tasks t WHERE EXISTS (
                 SELECT 1 FROM comments c WHERE c.number = t.number AND c.id > t.seen_comment
-                AND lower(c.author) = lower(:bot) AND instr(c.body, :status) = 0 AND instr(c.body, :old_status) = 0
+                AND lower(c.author) = lower(:bot)
+                AND NOT EXISTS (SELECT 1 FROM json_each(:status_marks) m WHERE instr(c.body, m.value))
             ) OR EXISTS (
                 SELECT 1 FROM events e WHERE e.number = t.number AND e.id > t.seen_event
                 AND lower(e.actor) = lower(:bot)
                 AND (e.event = 'closed' OR e.event = 'labeled' AND e.label IN ('review', 'blocked'))
             )"""
         with self._db() as db:
-            marks = dict(zip(("status", "old_status"), STATUS_MARKS, strict=True))
-            return {r["number"] for r in db.execute(sql, {"bot": self.bot, **marks})}
+            args = {"bot": self.bot, "status_marks": json.dumps(STATUS_MARKS)}
+            return {r["number"] for r in db.execute(sql, args)}
 
     def mark_seen(self, number: int, comment: int, event: int) -> None:
         """The owner has seen the task up to this comment and event (not later ones, which came in meanwhile)."""
