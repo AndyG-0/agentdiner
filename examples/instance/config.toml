@@ -83,11 +83,13 @@ pids_limit = 1024
 
 [egress]
 # What the agents' containers may reach (see the manual, "What a run may reach"). "log": every run gets a proxy as its
-# only way out, which refuses nothing yet and writes down what isn't on the list. "off": an ordinary network.
+# only way out, which refuses nothing and writes down what isn't on the list. "block": it refuses that, and your home
+# network. Look at a week of "log" first. "off": an ordinary network.
 mode = "log"
 allow = []                       # for every repo, next to the built-in list: "api.example.com", ".example.com" (with
                                  # its subdomains), "example.com:8443", 're:cdn[0-9]+\.example\.com' (whole name),
                                  # "example.com/docs", "github:octo-owner/webapp", "read:example.com" (no changes)
+# lan = ["nas.example.lan:8443"]  # hosts on your own network that "block" is to allow, for every repo
 # builtin = ["packages", "github", "playwright"]  # the parts of the built-in list that count. Default: all.
 
 [followup]

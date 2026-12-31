@@ -220,14 +220,15 @@ def check_config() -> dict:
     if not isinstance(parts, list) or any(part not in egress.BUILTIN for part in parts):
         err("config.toml", f"[egress] builtin must be a list with some of: {', '.join(egress.BUILTIN)}")
     check_egress("config.toml [egress]", "allow", eg.get("allow", []))
+    check_egress("config.toml [egress]", "lan", eg.get("lan", []), egress.lan_problem)
     return cfg
 
 
-def check_egress(where: str, key: str, rules) -> None:
+def check_egress(where: str, key: str, rules, problem_of=egress.rule_problem) -> None:
     if not isinstance(rules, list):
         err(where, f"{key} must be a list")
         return
-    for problem in filter(None, map(egress.rule_problem, rules)):
+    for problem in filter(None, map(problem_of, rules)):
         err(where, f"{key}: {problem}")
 
 

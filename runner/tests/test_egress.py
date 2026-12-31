@@ -34,14 +34,18 @@ class Rules(unittest.TestCase):
             "local": {"command": "npx"},
             "odd": {"url": "http://[oops"},
         }
-        got = E.rules({"allow": [".example.net", "10.0.0.1"]}, {"egress": ["re:a+"]}, ("api.example.org",), servers)
+        got = E.rules({"allow": [".example.net", "10.0.0.1"]}, {"egress": ["re:a+"]}, ("api.example.org",))
         self.assertEqual(got[: len(E.DEFAULT)], list(E.DEFAULT))
-        own = ["api.example.org", "mcp.example.com:443", "192.0.2.7:8123", ".example.net", "re:a+"]
-        self.assertEqual(got[len(E.DEFAULT) :], own)
+        self.assertEqual(got[len(E.DEFAULT) :], ["api.example.org", ".example.net", "re:a+"])
+        cfg = {"lan": ["nas.example.lan:8443", ".example.lan", "192.0.2.9", "re:a+", "nas.example.lan/x"]}
+        with self.assertLogs("agentdiner", "WARNING") as logs:
+            got = E.lan_rules(cfg, servers)
+        self.assertEqual(got, ["mcp.example.com:443", "192.0.2.7:8123", "nas.example.lan:8443"])
+        self.assertEqual(len(logs.output), 4)
 
     def test_a_part_of_github(self):
         cfg = {"builtin": ["packages"], "allow": ["github:Octo-Owner/webapp"]}
-        got = E.rules(cfg, {"egress": ["read:github:octo-org"]}, (), {}, "octo-owner/site")
+        got = E.rules(cfg, {"egress": ["read:github:octo-org"]}, (), "octo-owner/site")
         self.assertEqual([r for r in got if "/" not in r and not r.startswith("read:")], list(E.BUILTIN["packages"]))
         for rule in (
             "read:github.com/octo-owner/site.git",  # its own repo
@@ -51,7 +55,7 @@ class Rules(unittest.TestCase):
             "read:release-assets.githubusercontent.com",
         ):
             self.assertIn(rule, got)
-        self.assertFalse(any(map(E.looks_inside, E.rules({}, {}, (), {}, "octo-owner/site"))))
+        self.assertFalse(any(map(E.looks_inside, E.rules({}, {}, (), "octo-owner/site"))))
 
     def test_rules_for_a_part_of_a_host(self):
         for rule in (
@@ -212,8 +216,8 @@ class Gate(unittest.TestCase):
         bad = bool(self.fails) and self.fails in text
         return subprocess.CompletedProcess(cmd, int(bad), "", "it broke" if bad else "")
 
-    def use(self) -> list[str]:
-        with self.r.egress("cq-1", "o/app", clis.get(), {}, self.logs) as options:
+    def use(self, servers: dict | None = None, web: bool = False) -> list[str]:
+        with self.r.egress("cq-1", "o/app", clis.get(), servers or {}, self.logs, web=web) as options:
             self.during = len(self.podman)
         self.assertFalse((self.r.work / "cq-1-gate").exists())
         return options
@@ -268,6 +272,50 @@ class Gate(unittest.TestCase):
                     self.assertEqual(self.use(), [])
                 self.assertEqual(self.podman[-1][:2], ["network", "rm"])
         self.assertFalse((self.logs / E.RECORD).exists())
+
+    def test_blocking(self):
+        self.r.cfg["egress"] = {"mode": "block", "allow": ["example.com/docs"], "lan": ["nas.example.lan"]}
+        self.use({"home": {"url": "http://192.0.2.7:8123/mcp"}})
+        gate = next(c for c in self.podman if "-d" in c)
+        self.assertIn("--public", gate)
+        for wanted in (
+            "--allow=example.com/docs",
+            "--allow-lan=192.0.2.7:8123",
+            "--allow-lan=nas.example.lan",
+            "--certs",
+        ):
+            self.assertIn(wanted, gate)
+        self.assertFalse({"--log-only", "--open-web"} & set(gate))
+        self.podman.clear()
+        self.assertNotIn("NODE_EXTRA_CA_CERTS", " ".join(self.use(web=True)))
+        gate = next(c for c in self.podman if "-d" in c)
+        self.assertLessEqual({"--public", "--open-web"}, set(gate))
+        self.assertFalse({"--log-only", "--certs"} & set(gate))
+
+    def test_open_web_changes_nothing_while_logging(self):
+        self.use(web=True)
+        gate = next(c for c in self.podman if "-d" in c)
+        self.assertIn("--log-only", gate)
+        self.assertFalse({"--public", "--open-web"} & set(gate))
+
+    def test_blocking_needs_its_gate(self):
+        self.r.cfg["egress"]["mode"], self.fails = "block", "cq-1-check"
+        with self.assertLogs("agentdiner", "WARNING"), self.assertRaisesRegex(R.RunnerError, "it broke"):
+            self.use()
+        self.assertEqual(sum("-d" in c for c in self.podman), 2)  # tried again once
+        self.assertEqual(self.podman[-1][:2], ["network", "rm"])
+
+    def test_what_the_agent_is_told(self):
+        self.assertEqual(E.about({}, False) + E.about({"mode": "log"}, False), "")
+        self.assertIn("403", E.about({"mode": "block"}, False))
+        self.assertIn("private network", E.about({"mode": "block"}, True))
+        self.assertIn("{{network}}", (R.APP_DIR / "prompts/system.md").read_text())
+
+    def test_what_was_refused(self):
+        self.assertEqual(E.refused(None), [])
+        hosts = [{**SEEN["hosts"][1], "refused": 1}, SEEN["hosts"][0]]
+        self.assertEqual(E.refused({"hosts": hosts}), ["nas.example.com"])
+        self.assertTrue(E.summary({"hosts": hosts}).startswith("2 addresses, refused: 1, not on"))
 
     def test_cleans_up_when_the_run_breaks(self):
         with self.assertRaises(KeyError), self.r.egress("cq-1", None, clis.get(), {}, self.logs):

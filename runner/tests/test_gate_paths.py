@@ -8,6 +8,7 @@ import tempfile
 import unittest
 from pathlib import Path
 from typing import Any
+from unittest import mock
 
 SPEC = importlib.util.spec_from_file_location("cq_gate_paths", Path(__file__).parents[1] / "bin" / "cq-gate.py")
 assert SPEC and SPEC.loader
@@ -123,6 +124,117 @@ class Answers(unittest.TestCase):
             self.assertEqual((got.length, b"keep-alive" in got.head), (length, more), head)
         with self.assertRaises(ConnectionError):
             G.one_answer(b"SSH-2.0\r\n\r\n", "GET", True)
+
+
+class Public(unittest.TestCase):
+    """`--public`: only addresses on the internet, whatever the list says."""
+
+    def test_addresses(self):
+        for address in ("93.184.216.34", "2606:2800:220:1::1"):
+            self.assertTrue(G.on_internet(address), address)
+        for address in (
+            "127.0.0.1",
+            "10.1.2.3",
+            "172.16.0.1",
+            "192.168.1.1",
+            "169.254.169.254",
+            "100.64.0.1",
+            "0.0.0.0",
+            "224.0.0.1",
+            "::1",
+            "::",
+            "fe80::1%eth0",
+            "fd00::1",
+            "::ffff:192.168.1.1",
+            "64:ff9b::c0a8:101",
+            "2002:c0a8:101::1",
+            "nas",
+            "",
+        ):
+            self.assertFalse(G.on_internet(address), address)
+
+    def ask(self, allow: list[str], host: str, open_web: bool = False, public: bool = True) -> tuple[bytes, dict]:
+        """`home.example.com` points to this computer; so does 127.0.0.1."""
+
+        async def scenario() -> bytes:
+            async def origin(r, w):
+                await r.readuntil(b"\r\n\r\n")
+                w.write(b"HTTP/1.1 200 OK\r\nConnection: close\r\n\r\nhi")
+                await w.drain()
+                w.close()
+
+            loop = asyncio.get_running_loop()
+            usual = loop.getaddrinfo
+
+            async def lookup(name, port, **more):
+                return await usual("127.0.0.1" if name == "home.example.com" else name, port, **more)
+
+            server = await asyncio.start_server(origin, "127.0.0.1", 0)
+            port = server.sockets[0].getsockname()[1]
+            rules = []
+            for rule in allow:
+                mine = G.parse_allow([rule.removeprefix("lan ")])
+                rules += [r._replace(lan=rule.startswith("lan ")) for r in mine]
+            gate = await asyncio.start_server(
+                lambda r, w: G.handle_proxy(r, w, rules, False, record, None, public, open_web), "127.0.0.1", 0
+            )
+            with mock.patch.object(loop, "getaddrinfo", lookup):
+                r, w = await asyncio.open_connection("127.0.0.1", gate.sockets[0].getsockname()[1])
+                w.write(f"GET http://{host}:{port}/ HTTP/1.1\r\n\r\n".encode())
+                answer = await asyncio.wait_for(r.read(), 10)
+                w.close()
+            gate.close()
+            server.close()
+            return answer
+
+        record = G.Record("unused")
+        answer = asyncio.run(scenario())
+        return answer, next(iter(record.seen.values()))
+
+    def test_a_listed_name_that_points_home(self):
+        for allow, open_web in ((["home.example.com"], False), ([".example.com"], True), ([], True)):
+            answer, seen = self.ask(allow, "home.example.com", open_web)
+            self.assertIn(b"private network", answer)
+            self.assertEqual((seen["lan"], seen["refused"], seen["listed"]), (True, 1, bool(allow)))
+        self.assertTrue(self.ask(["home.example.com"], "home.example.com", public=False)[0].endswith(b"hi"))
+
+    def test_an_address_at_home(self):
+        self.assertIn(b"private network", self.ask([], "127.0.0.1", True)[0])
+        self.assertTrue(self.ask(["lan 127.0.0.1"], "127.0.0.1")[0].endswith(b"hi"))
+
+    def test_not_on_the_list(self):
+        answer, seen = self.ask(["lan nas.example.com"], "home.example.com")
+        self.assertIn(b"not on the list of what this run may reach", answer)
+        self.assertEqual((seen["lan"], seen["refused"]), (False, 1))  # its name was not even looked up
+
+    def test_part_of_a_host_that_points_home(self):
+        answer, seen = self.ask(["home.example.com/docs"], "home.example.com")
+        self.assertIn(b"is not on the list", answer)
+        answer, seen = self.ask(["read:home.example.com"], "home.example.com")
+        self.assertIn(b"private network", answer)
+        self.assertEqual((seen["lan"], seen["refused"]), (True, 1))
+
+    def test_a_public_address_among_others(self):
+        async def scenario() -> list:
+            tried: list = []
+
+            async def lookup(*_: Any, **__: Any) -> list:
+                return [(0, 0, 0, "", (ip, 443)) for ip in ("192.168.1.1", "93.184.216.34", "93.184.216.34", "1.1.1.1")]
+
+            async def opened(host, port, **_: Any):
+                tried.append(host)
+                if host != "1.1.1.1":
+                    raise ConnectionRefusedError
+                return "r", "w"
+
+            with (
+                mock.patch.object(asyncio.get_running_loop(), "getaddrinfo", lookup),
+                mock.patch.object(G.asyncio, "open_connection", opened),
+            ):
+                self.assertEqual(await G.connect("example.com", 443, True), ("r", "w"))
+            return tried
+
+        self.assertEqual(asyncio.run(scenario()), ["93.184.216.34", "1.1.1.1"])
 
 
 @unittest.skipUnless(shutil.which("openssl"), "needs openssl")

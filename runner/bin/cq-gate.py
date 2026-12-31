@@ -15,8 +15,10 @@
   whose rules are all like this, and of no other. It makes a certificate authority when it starts; `--certs DIR` gets the
   public part, for the container that is to trust it. The key stays in this container and ends with it.
 
-For an agent run (egress.py) it doesn't refuse anything yet: with `--log-only` it connects to every host, and with
-`--record FILE` it writes down which ones, whether the list has them, and whether they are on a private network.
+For an agent run (egress.py) there is more: `--record FILE` writes down which hosts were asked for, whether the list has
+them, and whether they are on a private network. `--log-only` refuses nothing. `--public` connects only to addresses on
+the internet, whatever a name on the list points to; `--allow-lan HOST` is for a host that may be at home. `--open-web`
+(with `--public`) allows every host on the internet, on the list or not.
 
 The services get HTTP(S)_PROXY pointing here. One that ignores the proxy has no way out at all: the internal network
 has no route. Standard library only; it runs on the stock Python image.
@@ -31,6 +33,7 @@ import json
 import os
 import re
 import signal
+import socket
 import ssl
 import subprocess
 import sys
@@ -42,9 +45,11 @@ from typing import NamedTuple
 BUF = 64 * 1024
 HEAD_MAX = 16 * 1024
 IDLE = 120  # seconds without a request
+PRIVATE = "{} is on a private network, which this run may not reach"
 CERTS_MAX = 300  # different hosts under a rule such as `read:.example.com`
 NAME = re.compile(r"[a-z0-9_-]{1,63}(\.[a-z0-9_-]{1,63})*")
 SYSTEM_CERTS = "/etc/ssl/certs/ca-certificates.crt"
+TRANSLATED = ipaddress.ip_network("64:ff9b::/96")  # NAT64
 RECORD_MAX = 1000  # different addresses in a record; what comes after that is only counted
 
 
@@ -57,6 +62,7 @@ class Rule(NamedTuple):
     port: int | None = None
     path: str = ""  # `/a/b`, or after a `re:` host a regular expression; empty: the whole host
     read: bool = False
+    lan: bool = False  # it may be on a private network
 
 
 def parse_allow(entries: list[str]) -> list[Rule]:
@@ -152,6 +158,41 @@ def place(host: str, target: str) -> str:
     return "".join(f"/{part}" for part in keep)
 
 
+def on_internet(address: str) -> bool:
+    """Not for an IPv6 address that stands for an IPv4 one: a router could turn it into one at home."""
+    try:
+        ip = ipaddress.ip_address(address.partition("%")[0])
+    except ValueError:
+        return False
+    if ip.version == 6 and (ip.ipv4_mapped or ip.sixtofour or ip.teredo or ip in TRANSLATED):
+        return False
+    return ip.is_global and not ip.is_multicast
+
+
+class NotPublic(Exception):
+    """The name points to a private network only."""
+
+
+async def connect(host: str, port: int, public: bool, **more) -> tuple[asyncio.StreamReader, asyncio.StreamWriter]:
+    """`public`: only to an address on the internet. It is looked up once and then used, so that the name can't point
+    somewhere else in between."""
+    if not public:
+        return await asyncio.open_connection(host, port, **more)
+    name = host[1:-1] if host.startswith("[") and host.endswith("]") else host
+    found = await asyncio.get_running_loop().getaddrinfo(name, port, type=socket.SOCK_STREAM)
+    places = list(dict.fromkeys(str(at[4][0]) for at in found))
+    good = [place for place in places if on_internet(place)]
+    if not good:
+        raise NotPublic(places[0] if places else "")
+    for n, place in enumerate(good):
+        try:
+            return await asyncio.open_connection(place, port, **more)
+        except OSError:
+            if n == len(good) - 1:
+                raise
+    raise AssertionError
+
+
 def is_ip(host: str) -> bool:
     try:
         ipaddress.ip_address(host)
@@ -162,14 +203,14 @@ def is_ip(host: str) -> bool:
 
 class Record:
     """Which addresses were asked for, as JSON in a file that the runner reads. What is guarded chooses the names, so
-    their form and number are limited. `lan`: the connection went to an address that isn't on the internet."""
+    their form and number are limited. `lan`: it has an address that isn't on the internet."""
 
     def __init__(self, path: str):
         self.path, self.more, self.changed = path, 0, True
         self.seen: dict[tuple[str, int], dict] = {}
 
     def add(self, host: str, port: int, listed: bool, peer: str = "", failed: bool = False,
-            path: str = "") -> None:
+            path: str = "", refused: bool = False) -> None:
         self.changed = True
         host = host.lower().rstrip(".")
         if not is_ip(host) and not NAME.fullmatch(host[:254]):
@@ -181,9 +222,10 @@ class Record:
                 self.more += 1
                 return
             entry = self.seen[host, port] = {"host": host, "port": port, "listed": listed, "lan": False, "times": 0,
-                                             "failed": 0, "first": now()}
+                                             "failed": 0, "refused": 0, "first": now()}
         entry["times"] += 1
         entry["failed"] += failed
+        entry["refused"] += refused
         entry["last"] = now()
         try:
             entry["lan"] |= bool(peer) and not ipaddress.ip_address(peer.partition("%")[0]).is_global
@@ -440,7 +482,7 @@ def one_request(headers: bytes) -> bytes:
 
 
 async def handle_guarded(reader, writer, host: str, port: int, head: bytes, rules: list[Rule], log_only: bool,
-                         record: Record | None, certs: Certificates | None) -> None:
+                         record: Record | None, certs: Certificates | None, public: bool = False) -> None:
     """The requests to a host of which only a part is allowed, one after the other. `head`: of a plain HTTP request, the
     only one on its connection; empty after a CONNECT. `rules`: those about this host."""
     tls = not head
@@ -470,19 +512,23 @@ async def handle_guarded(reader, writer, host: str, port: int, head: bytes, rule
             ask = one_guarded_request(head, host if port == (443 if tls else 80) else f"{host}:{port}")
             head = b""
             if ask is None:
-                note(True, failed=True)
+                note(True, failed=True, refused=True)
                 return await refuse(writer, 403, f"this request to {host} can't be checked")
             listed = allowed_request(name, ask.method, ask.target, rules)
             what = f"{ask.method} {name}{place(name, ask.target)}"
             if not listed and not log_only:
-                note(listed, ask.target)
+                note(listed, ask.target, refused=True)
                 log(f"BLOCKED {what}")
                 return await refuse(writer, 403, f"{what} is not on the list of what this run may reach")
             if ur is None or uw is None:
                 try:
-                    ur, uw = await asyncio.wait_for(asyncio.open_connection(
-                        host, port, ssl=certs.upstream if tls and certs else None, server_hostname=host if tls else None,
+                    ur, uw = await asyncio.wait_for(connect(
+                        host, port, public and not any(r.lan for r in rules), ssl=certs.upstream if tls and certs else None, server_hostname=host if tls else None,
                         limit=4 * BUF), 20)
+                except NotPublic as e:
+                    note(listed, ask.target, peer=str(e), refused=True)
+                    log(f"BLOCKED {what} (on a private network)")
+                    return await refuse(writer, 403, PRIVATE.format(host))
                 except (OSError, asyncio.TimeoutError, ValueError) as e:
                     note(listed, ask.target, failed=True)
                     log(f"{what}: the connection failed: {type(e).__name__} {e}")
@@ -545,7 +591,7 @@ async def exchange(reader, writer, ur, uw, ask: Request, more: bool) -> bool:
 
 
 async def handle_proxy(reader, writer, rules, log_only: bool = False, record: Record | None = None,
-                       certs: Certificates | None = None) -> None:
+                       certs: Certificates | None = None, public: bool = False, open_web: bool = False) -> None:
     try:
         head = await asyncio.wait_for(reader.readuntil(b"\r\n\r\n"), 30)
     except (asyncio.IncompleteReadError, asyncio.LimitOverrunError, asyncio.TimeoutError, ConnectionError):
@@ -558,16 +604,23 @@ async def handle_proxy(reader, writer, rules, log_only: bool = False, record: Re
     if req is None:
         return await refuse(writer, 403, "only proxy requests (CONNECT, or an absolute http:// URL) are served")
     method, host, port, rewritten = req
-    listed = allowed(host, port, rules)
-    if not listed and (some := for_host(host, port, rules)):
-        return await handle_guarded(reader, writer, host, port, rewritten, some, log_only, record, certs)
-    if not listed and not log_only:
+    listed, some = allowed(host, port, rules), for_host(host, port, rules)
+    if not listed and some and not open_web:
+        return await handle_guarded(reader, writer, host, port, rewritten, some, log_only, record, certs, public)
+    if not listed and not log_only and not open_web:
         if record:
-            record.add(host, port, listed)
-        log(f"BLOCKED {method} {host}:{port} (not on this preview's egress allowlist)")
-        return await refuse(writer, 403, f"{host}:{port} is not on this preview's egress allowlist")
+            record.add(host, port, listed, refused=True)
+        what = "the list of what this run may reach" if record else "this preview's egress allowlist"
+        log(f"BLOCKED {method} {host}:{port} (not on {what})")
+        return await refuse(writer, 403, f"{host}:{port} is not on {what}")
+    listed = listed or bool(some)  # with open_web, a part of it is on the list
     try:
-        ur, uw = await asyncio.wait_for(asyncio.open_connection(host, port), 20)
+        ur, uw = await asyncio.wait_for(connect(host, port, public and not any(r.lan for r in some)), 20)
+    except NotPublic as e:
+        if record:
+            record.add(host, port, listed, str(e), refused=True)
+        log(f"BLOCKED {method} {host}:{port} (on a private network)")
+        return await refuse(writer, 403, PRIVATE.format(host))
     except (OSError, asyncio.TimeoutError, ValueError, OverflowError) as e:
         if record:
             record.add(host, port, listed, failed=True)
@@ -601,23 +654,29 @@ async def main(argv: list[str]) -> int:
     ap.add_argument("--allow", action="append", default=[])
     ap.add_argument("--forward", action="append", default=[], help="listen_port:service:port")
     ap.add_argument("--log-only", action="store_true", help="refuse nothing")
+    ap.add_argument("--allow-lan", action="append", default=[], help="as --allow, and it may be on a private network")
+    ap.add_argument("--public", action="store_true", help="connect only to addresses on the internet")
+    ap.add_argument("--open-web", action="store_true", help="allow every host on the internet; needs --public")
     ap.add_argument("--record", default="", help="a file for the addresses that were asked for")
     ap.add_argument("--certs", default="", help="a folder for the certificates that the guarded container is to trust")
     args = ap.parse_args(argv)
-    rules = parse_allow(args.allow)
-    if not args.certs and any(r.path or r.read for r in rules):
+    rules = parse_allow(args.allow) + [r._replace(lan=True) for r in parse_allow(args.allow_lan)]
+    if args.open_web and not args.public:
+        ap.error("--open-web needs --public")
+    if not args.certs and not args.open_web and any(r.path or r.read for r in rules):
         ap.error("a rule with a path or read: needs --certs")
     certs = Certificates(args.certs) if args.certs else None
     record = Record(args.record) if args.record else None
-    servers = [await asyncio.start_server(lambda r, w: handle_proxy(r, w, rules, args.log_only, record, certs), "0.0.0.0",
-                                          args.proxy_port, limit=HEAD_MAX)]
+    servers = [await asyncio.start_server(lambda r, w: handle_proxy(
+        r, w, rules, args.log_only, record, certs, args.public, args.open_web), "0.0.0.0", args.proxy_port, limit=HEAD_MAX)]
     for f in args.forward:
         listen, host, port = f.split(":")
         servers.append(await asyncio.start_server(
             lambda r, w, h=host, p=int(port): handle_forward(r, w, h, p),  # type: ignore[misc]
             "0.0.0.0", int(listen)))
         log(f"forwarding :{listen} -> {host}:{port}")
-    log(f"proxy on :{args.proxy_port}; allowed: {', '.join(args.allow) or '(nothing)'}")
+    names = "every host on the internet" if args.open_web else ", ".join(args.allow + args.allow_lan) or "(nothing)"
+    log(f"proxy on :{args.proxy_port}; allowed: {names}")
     work = asyncio.gather(*(s.serve_forever() for s in servers), *([record.keep_saving()] if record else []))
     if record:  # podman stop: write down the last second too
         asyncio.get_running_loop().add_signal_handler(signal.SIGTERM, work.cancel)
