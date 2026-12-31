@@ -79,6 +79,7 @@ class Claude(unittest.TestCase):
     def test_the_command_of_a_run(self) -> None:
         end = "--settings /cfg/settings.json --append-system-prompt-file /cfg/system.md"
         middle = "--output-format stream-json --verbose --permission-mode dontAsk --max-turns 9 --model opus"
+        middle += " --setting-sources  --add-dir /work --plugin-dir /cfg/repo"
         for run, want in (
             (clis.Launch("opus", 9), f"claude -p {middle} --strict-mcp-config {end}"),
             (
@@ -86,15 +87,21 @@ class Claude(unittest.TestCase):
                 f"claude -p --session-id s1 {middle} --strict-mcp-config --mcp-config /cfg/mcp.json {end}",
             ),
             (
-                clis.Launch("opus", 9, only_cfg=True),
-                f"claude -p {middle} --add-dir /work --setting-sources  --strict-mcp-config {end}",
-            ),
-            (
                 clis.Launch("opus", 9, session="s1", resume=True),
                 f"claude -p --resume s1 {middle} --strict-mcp-config {end}",
             ),
         ):
             self.assertEqual(" ".join(self.cli.command(run)), want)
+            cmd = self.cli.command(run)
+            self.assertEqual(cmd[cmd.index("--setting-sources") + 1], "")  # none of the files that a script could write
+
+    def test_the_repos_own_skills_come_as_links(self) -> None:
+        for _ in range(2):  # a task's folder is used again
+            self.cli.settings_files(self.tmp, DEFAULTS, [], [])
+        plugin = self.tmp / "repo"
+        self.assertEqual(json.loads((plugin / ".claude-plugin/plugin.json").read_text())["name"], "repo")
+        links = {p.name: str(p.readlink()) for p in plugin.iterdir() if p.is_symlink()}
+        self.assertEqual(links, {p: f"/work/.claude/{p}" for p in ("skills", "agents", "commands")})
 
     def test_the_pages_it_is_about_to_fetch(self) -> None:
         def line(kind: str, *parts: object) -> bytes:

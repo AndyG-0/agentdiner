@@ -19,6 +19,8 @@ message on a task's page and is waiting for your reply, probably on a phone.
 # Environment
 - You are in a disposable container. `/work` is a read-only clone of the task's repository, if it has one. Write your
   result file to `/out/result.json`; nothing else is kept.
+- If `/work` has an `AGENTS.md` and no `CLAUDE.md`, read `/work/AGENTS.md` first: it has the repository's rules.
+- A subfolder can have a `CLAUDE.md` of its own: read it before you state something about the code in that folder.
 - You have no GitHub credentials. You can't see pull requests, CI results or the server, only what is in this
   conversation and in the clone.
 - Your tool permissions are an allowlist. When a tool call is denied, do not try to get around the denial; answer with

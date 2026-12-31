@@ -47,7 +47,6 @@ class Launch:
     resume: bool = False
     mcp: bool = False  # it has MCP servers, set up by mcp_files()
     budget: float = 0  # with an API key: stop at this many US dollars
-    only_cfg: bool = False  # settings only from /cfg, not from files that a program in the container can write
 
 
 @dataclasses.dataclass(frozen=True)

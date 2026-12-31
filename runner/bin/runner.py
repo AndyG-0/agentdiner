@@ -5998,7 +5998,7 @@ class Runner:
             *(cli.home_args(home, "/claude") if session else []), "--workdir", "/work", self.cfg["claude"]["image"],
             *cli.command(load_clis().Launch(model=task.model, max_turns=max_turns or self.cfg["limits"]["max_turns"],
                                             session=session, resume=bool(task.resume), mcp=bool(mcp.servers),
-                                            budget=budget, only_cfg=reader))]
+                                            budget=budget))]
         (logdir / "podman-cmd.txt").write_text(" ".join(cmd) + "\n")
         if cli.name != load_clis().DEFAULT:
             (logdir / load_clis().RUN_FILE).write_text(cli.name)  # first, as the dashboard follows the run
