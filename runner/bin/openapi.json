@@ -4441,7 +4441,7 @@
       },
       "MetricsExample": {
         "type": "object",
-        "description": "The newest task that a cause stopped",
+        "description": "The newest task that this is about",
         "properties": {
           "at": {
             "type": "string"
@@ -4660,6 +4660,48 @@
         ],
         "additionalProperties": false
       },
+      "MetricsTool": {
+        "type": "object",
+        "description": "A command that runs couldn't use",
+        "properties": {
+          "tool": {
+            "type": "string",
+            "description": "The start of the command, without its arguments. Empty: not clear what was refused."
+          },
+          "problem": {
+            "type": "string",
+            "enum": [
+              "refused",
+              "missing"
+            ],
+            "description": "refused: by the permission rules. missing: not in the image."
+          },
+          "runs": {
+            "type": "integer"
+          },
+          "times": {
+            "type": "integer"
+          },
+          "repos": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "last": {
+            "$ref": "#/components/schemas/MetricsExample"
+          }
+        },
+        "required": [
+          "tool",
+          "problem",
+          "runs",
+          "times",
+          "repos",
+          "last"
+        ],
+        "additionalProperties": false
+      },
       "Metrics": {
         "type": "object",
         "description": "What the queue used and got done",
@@ -4702,6 +4744,16 @@
           },
           "problems": {
             "$ref": "#/components/schemas/MetricsProblems"
+          },
+          "tools": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "$ref": "#/components/schemas/MetricsTool"
+            },
+            "description": "What runs couldn't use, the one that affected the most runs first. The first 40. null: the runner doesn't keep them yet."
           },
           "results": {
             "type": "array",
@@ -4796,6 +4848,7 @@
           "totals",
           "before",
           "problems",
+          "tools",
           "results",
           "fixes",
           "reviews",

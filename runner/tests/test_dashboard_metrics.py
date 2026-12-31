@@ -288,11 +288,35 @@ class Reports(unittest.TestCase):
         self.call(3, resumed=True, final={"num_turns": 900})
         self.assertEqual(self.report()["run_times"][0]["turns"], 15)
 
+    def test_tools(self) -> None:
+        lint, psql = ("refused", "uvx actionlint"), ("missing", "psql")
+        self.call(24 * 9, log="d/0", tools={psql: 50})  # before the period
+        self.call(9, log="d/9", tools={lint: 1, psql: 5})
+        self.call(5, log="d/5", repo="o/web", tools={lint: 2})
+        self.call(1, log="d/going", tools={("refused", ""): 1})
+        self.task(9, id="i3-1", label="#3 Old")
+        self.task(5, id="i4-1", label="#4 New")
+        got = self.report()["tools"]
+        last = {"at": M.stamp(NOW - 5 * HOUR), "label": "#4 New", "url": "#/task/4"}
+        repos = ["o/app", "o/web"]
+        want = {"tool": "uvx actionlint", "problem": "refused", "runs": 2, "times": 3, "repos": repos, "last": last}
+        self.assertEqual(got[0], want)
+        self.assertEqual([(t["tool"], t["runs"], t["times"]) for t in got[1:]], [("psql", 1, 5), ("", 1, 1)])
+        self.assertEqual(got[2]["last"], {"at": M.stamp(NOW - HOUR), "label": "", "url": ""})
+
+    def test_a_file_of_version_2(self) -> None:
+        self.call(3)
+        self.assertEqual(self.report()["tools"], [])
+        with self.store.change() as db:
+            db.execute("DROP TABLE call_tools")
+            db.execute("PRAGMA user_version = 2")
+        self.assertIsNone(self.report()["tools"])
+
     def test_a_file_of_version_1(self) -> None:
         self.call(3)
         self.task(4, "blocked")
         with self.store.change() as db:
-            for table in ("prs", "proposals", "causes", "call_ends"):
+            for table in ("prs", "proposals", "causes", "call_ends", "call_tools"):
                 db.execute(f"DROP TABLE {table}")
             db.execute("PRAGMA user_version = 1")
         got = self.report()

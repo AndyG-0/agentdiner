@@ -92,6 +92,7 @@ function Report({m}: {m: Metrics}) {
       </p>
       <div className="grid">
         <Problems m={m} />
+        <Tools tools={m.tools} />
         <Results m={m} />
         <Weeks m={m} />
         <Sessions sessions={m.sessions} />
@@ -129,6 +130,28 @@ function Problems({m: {problems: p, days}}: {m: Metrics}) {
       {p.causes.length > 0 && <Table label="Problem points" head={["Why", "Tasks", "Period before", "Time", "Cost", "Latest"]}
         rows={p.causes.map((c) => [CAUSES[c.cause], c.tasks, c.before ?? "–", hours(c.minutes), cost(c.cost),
           <span className="latest" title={c.last.label}><SafeLink url={c.last.url}>{c.last.label || date(c.last.at)}</SafeLink></span>])} />}
+    </section>
+  );
+}
+
+function Tools({tools}: {tools: Metrics["tools"]}) {
+  if (!tools?.length) return null;
+  const has = (problem: string) => tools.some((t) => t.problem === problem);
+  return (
+    <section className="card">
+      <h2>Tools agents couldn't use</h2>
+      <Table label="Tools agents couldn't use" head={["Tool", "Problem", "Runs", "Times", "Repos", "Latest"]}
+        rows={tools.map((t) => [t.tool ? <code>{t.tool}</code> : "Not clear which", t.problem === "refused" ? "Not allowed" : "Not installed", t.runs, t.times,
+          <span className="latest" title={t.repos.join(", ")}>{t.repos.join(", ") || "–"}</span>,
+          <span className="latest" title={t.last.label}><SafeLink url={t.last.url}>{t.last.label || date(t.last.at)}</SafeLink></span>])} />
+      {has("refused") && <p className="quiet">
+        Not allowed: the permission rules refused it. To allow it, add it to the repo's <code>allowed_tools</code> in <code>repos.toml</code>, but
+        only if an agent may run it with nobody watching. It may also be missing from the image.
+      </p>}
+      {has("missing") && <p className="quiet">
+        Not installed: it isn't in the agent's image. Add it to <code>runner/container/Containerfile</code>, or see if an entry
+        for <code>extras</code> in <code>config.toml</code> has it.
+      </p>}
     </section>
   );
 }

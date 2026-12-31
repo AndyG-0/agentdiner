@@ -19,6 +19,7 @@ import names as N
 DAYS = (7, 30, 90, 365)
 SESSION, WEEK = dt.timedelta(hours=5), dt.timedelta(days=7)
 SESSIONS_MAX = 60  # the newest ones
+TOOLS_MAX = 40  # the ones that the most runs couldn't use
 WEEKS_DRAWN = 6  # the newest weeks come with their readings
 OUTCOMES = ("pr", "done", "blocked", "limit", "failed")
 PROBLEMS = ("blocked", "failed")  # the outcomes of a task that stopped before it was done
@@ -149,6 +150,7 @@ class Report:
         self.of_log: dict[str, list[dict]] = defaultdict(list)  # the calls in each log folder
         self.prs: list[dict] | None = None  # None: the runner hasn't read them yet
         self.proposals: list[dict] = []
+        self.tool_rows: list[dict] | None = None  # None: the runner doesn't keep them yet
         self.since: str | None = None
         if (Path(state) / M.DB_FILE).exists():
             with M.Metrics(state, readonly=True).db() as db:
@@ -161,7 +163,8 @@ class Report:
     def load(self, db: sqlite3.Connection) -> None:
         """All that the period and the one before it need, in the order it happened."""
         db.execute("BEGIN")  # one moment for all of it
-        new = db.execute("PRAGMA user_version").fetchone()[0] >= 2  # else without the tables that came with 2
+        version = db.execute("PRAGMA user_version").fetchone()[0]
+        new = version >= 2  # else without the tables that came with 2
         first, week = M.stamp(self.before), M.stamp(min(self.before, self.start - WEEK))
         calls = {
             row["id"]: {**dict(row), "models": {}, "turns": None, "how": ""}
@@ -200,6 +203,8 @@ class Report:
         if new and db.execute("SELECT 1 FROM meta WHERE key = 'read sync'").fetchone():
             self.prs = [dict(r) for r in db.execute("SELECT * FROM prs ORDER BY opened_at")]
             self.proposals = [dict(r) for r in db.execute("SELECT * FROM proposals ORDER BY filed_at")]
+        if version >= 3:
+            self.tool_rows = [dict(r) for r in db.execute("SELECT * FROM call_tools")]
 
     def recent(self, rows: list[dict]) -> list[dict]:
         return [r for r in rows if r["started_at"] >= M.stamp(self.start)]
@@ -229,6 +234,7 @@ class Report:
             "totals": self.totals(self.start, None),
             "before": self.totals(self.before, self.start) if self.compare else None,
             "problems": self.problems(),
+            "tools": self.tools(),
             "results": self.results(),
             "fixes": self.fixes(),
             "reviews": self.reviews(),
@@ -267,19 +273,13 @@ class Report:
                     rows[cause].append(t)
         causes = []
         for cause, tasks in rows.items():
-            last = tasks[-1]
-            issue = re.match(r"i(\d+)-", last["id"])
             causes.append(
                 {
                     "cause": cause,
                     "tasks": len(tasks),
                     "before": before[cause] if self.compare else None,
                     **self.use_of(tasks),
-                    "last": {
-                        "at": last["started_at"],
-                        "label": last["label"],
-                        "url": last["link"] or (self.task_url(int(issue[1])) if issue else ""),
-                    },
+                    "last": self.example(tasks[-1]),
                 }
             )
         return {
@@ -288,6 +288,37 @@ class Report:
             **self.use_of([t for tasks in rows.values() for t in tasks]),
             "causes": sorted(causes, key=lambda c: (-c["tasks"], c["cause"])),
         }
+
+    def example(self, task: dict) -> dict:
+        issue = re.match(r"i(\d+)-", task["id"])
+        url = task["link"] or (self.task_url(int(issue[1])) if issue else "")
+        return {"at": task["started_at"], "label": task["label"], "url": url}
+
+    def tools(self) -> list[dict] | None:
+        """The commands that runs couldn't use, the one that stood in the way of the most runs first."""
+        if self.tool_rows is None:
+            return None
+        calls = {c["id"]: c for c in self.recent(self.calls)}
+        tasks = {t["log"]: t for t in self.tasks}
+        found: dict[tuple[str, str], list[dict]] = defaultdict(list)
+        for row in self.tool_rows:
+            if row["call"] in calls:
+                found[row["problem"], row["tool"]].append(row)
+        out = []
+        for (problem, tool), rows in found.items():
+            of = sorted((calls[r["call"]] for r in rows), key=lambda c: (c["started_at"], c["id"]))
+            last = tasks.get(of[-1]["log"])  # none while it is still going
+            out.append(
+                {
+                    "tool": tool,
+                    "problem": problem,
+                    "runs": len(rows),
+                    "times": sum(r["times"] for r in rows),
+                    "repos": sorted({c["repo"] for c in of if c["repo"]}),
+                    "last": self.example(last) if last else {"at": of[-1]["started_at"], "label": "", "url": ""},
+                }
+            )
+        return sorted(out, key=lambda t: (-t["runs"], -t["times"], t["tool"], t["problem"]))[:TOOLS_MAX]
 
     def use_of(self, tasks: list[dict]) -> dict:
         return self.use([c for log in dict.fromkeys(t["log"] for t in tasks) for c in self.of_log[log]])

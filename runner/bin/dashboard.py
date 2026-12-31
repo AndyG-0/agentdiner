@@ -324,6 +324,7 @@ class Dashboard:
                     "names.py",
                     "tasks.py",
                     "metrics.py",
+                    "tool_problems.py",
                     "dashboard_tasks.py",
                     "dashboard_metrics.py",
                     "mcp_servers.py",

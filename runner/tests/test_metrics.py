@@ -53,6 +53,26 @@ class Runs(test_burn.Burn):
         self.assertEqual(self.rows("causes"), [])  # its last call says why
         self.assertEqual([(x["window"], x["used"]) for x in self.rows("limits")], [("five_hour", 0.99)])
 
+    def test_the_tools_it_could_not_use(self) -> None:
+        self.r.repos["o/app"]["allowed_tools"] = ["Bash(make *)"]
+        call = {"type": "tool_use", "id": "t", "name": "Bash", "input": {"command": "make x && docker compose up"}}
+        text = "Permission to use Bash has been denied because Claude Code is running in don't ask mode."
+        got = {"type": "tool_result", "tool_use_id": "t", "is_error": True, "content": text}
+        lines = [{"type": "assistant", "message": {"content": [call]}}, {"type": "user", "message": {"content": [got]}}]
+        real = self.r.stream_container
+
+        def agent(cmd: list, name: str, timeout: float, stdin: str, stream: Path) -> tuple:
+            ended = real(cmd, name, timeout, stdin, stream)
+            stream.write_text("".join(json.dumps(x) + "\n" for x in lines) + stream.read_text())
+            return ended
+
+        self.r.stream_container = agent
+        self.add()
+        self.r.run_loop()
+        want = {"call": 1, "problem": "refused", "tool": "docker compose", "times": 1}
+        self.assertEqual(self.rows("call_tools"), [want])
+        self.assertTrue(metrics.Metrics(self.r.state).tools_read())
+
     def test_why_the_runner_refused_a_task(self) -> None:
         self.r.dependency_check = lambda *a, **k: ["left-pad is new"]
         self.does = lambda mounts: {**self.half_done(mounts), **USED, "is_error": False, "api_error_status": None}
@@ -291,11 +311,21 @@ class Store(Folder):
         store = metrics.Metrics(self.home)
         store.add_task({"log": "d/1", "outcome": "done"}, dt.datetime.now(dt.UTC), 1)
         with store.change() as db:
-            for table in ("prs", "proposals", "causes", "call_ends"):
+            for table in ("prs", "proposals", "causes", "call_ends", "call_tools"):
                 db.execute(f"DROP TABLE {table}")
             db.execute("PRAGMA user_version = 1")
         metrics.Metrics(self.home).add_prs("o/app", [], dt.datetime.now(dt.UTC))
         self.assertEqual((len(rows(self.home, "tasks")), rows(self.home, "prs")), (1, []))
+
+    def test_a_file_of_version_2(self) -> None:
+        store = metrics.Metrics(self.home)
+        with store.change() as db:
+            db.execute("DROP TABLE call_tools")
+            db.execute("PRAGMA user_version = 2")
+        now, tools = dt.datetime.now(dt.UTC), {("missing", "psql"): 2}
+        about: dict = {"kind": "code", "repo": "", "model": "m", "started": now, "ended": now, "outcome": "done"}
+        metrics.Metrics(self.home).add_call("d/1", **about, out="{}", tools=tools)
+        self.assertEqual(rows(self.home, "call_tools"), [{"call": 1, "problem": "missing", "tool": "psql", "times": 2}])
 
     def test_two_processes(self) -> None:
         code = (
@@ -428,6 +458,27 @@ class Import(Folder):
         self.assertEqual(asked, [(80, "", None)])
         self.assertEqual([c["outcome"] for c in rows(self.home, "calls")], ["failed", ""])
         self.assertEqual([(e["turns"], e["how"]) for e in rows(self.home, "call_ends")], [(80, "error_max_turns")])
+
+    def test_the_tools_that_old_calls_could_not_use(self) -> None:
+        self.read()
+        folder = "2026-12-20/i7-202612201200"
+        call = {"type": "tool_use", "id": "t", "name": "Bash", "input": {"command": "psql -l"}}
+        got = {"type": "tool_result", "tool_use_id": "t", "is_error": True, "content": "bash: psql: command not found"}
+        lines = [{"type": "assistant", "message": {"content": [call]}}, {"type": "user", "message": {"content": [got]}}]
+        (self.logs / folder / "stream.jsonl").write_text("".join(json.dumps(x) + "\n" for x in lines))
+        store = metrics.Metrics(self.home)
+        self.assertFalse(store.tools_read())
+        self.assertEqual(store.read_tools(self.logs, lambda repo: {}), 1)
+        self.assertTrue(store.tools_read())
+        (id_,) = [c["id"] for c in rows(self.home, "calls") if c["log"] == folder]
+        self.assertEqual(
+            rows(self.home, "call_tools"), [{"call": id_, "problem": "missing", "tool": "psql", "times": 1}]
+        )
+        self.assertEqual(store.read_tools(self.logs, lambda repo: {}), 1)  # again adds nothing
+        self.assertEqual(len(rows(self.home, "call_tools")), 1)
+        about: dict = {"kind": "code", "repo": "", "model": "m", "started": self.at, "ended": self.at}
+        store.add_call(folder, **about, outcome="done", out="{}")  # takes the place of the imported one
+        self.assertEqual(rows(self.home, "call_tools"), [])
 
     def test_no_logs(self) -> None:
         store = metrics.Metrics(self.home)

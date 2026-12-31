@@ -302,12 +302,13 @@ class Runner(V1):
         used = {"modelUsage": {"claude-x": {"outputTokens": 5, "costUSD": 1}}, "total_cost_usd": 1, "session_id": "s"}
         start, reset = now - dt.timedelta(minutes=9), now + dt.timedelta(hours=2)
         about: dict = {"kind": "code", "repo": "o/app", "model": "x", "session_reset": reset, "week_reset": reset}
-        store.add_call("d/t", **about, started=start, ended=now, outcome="done", out=json.dumps(used), burn="b")
+        store.add_call("d/t", **about, started=start, ended=now, outcome="done", out=json.dumps(used), burn="b",
+                       tools={("refused", "docker compose"): 2})  # fmt: skip
         info = {"log": "d/t", "task_kind": "code", "repo": f"o/{GH_TOKEN}", "outcome": "review"}
         store.add_task(info, start, 9)
         store.note_burn(None, {"id": "b", "asked_at": start.isoformat(), "resets_at": reset.isoformat()}, now)
         got = self.ask("GET", "/metrics?days=365")[1]
-        self.assertEqual([len(got[k]) for k in ("weeks", "sessions", "models", "kinds", "burns")], [1] * 5)
+        self.assertEqual([len(got[k]) for k in ("weeks", "sessions", "models", "kinds", "burns", "tools")], [1] * 6)
         self.assertNotIn(GH_TOKEN, json.dumps(got))
         for days in ("8", "x", "-7"):
             self.assertEqual(self.ask("GET", f"/metrics?days={days}")[0], 400)

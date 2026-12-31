@@ -49,7 +49,7 @@ Contents: [How it works](#how-it-works) · [Safety model](#safety-model) · [Usi
 | Run history | `runner-data` branch | `RUN_LOG.md`, long research write-ups (`research/`), dream journals (`dreams/`). |
 | Runner | `runner/bin/runner.py` | Stdlib only. It makes every decision and every GitHub write. |
 | Task store | `runner/bin/tasks.py` | Every read and change of a task, in one place: GitHub issues, or a database on the server (see [Where tasks live](#where-tasks-live)). The runner loads it. |
-| Metrics | `runner/bin/metrics.py`, `dashboard_metrics.py` | What every run used and got done (see [Metrics](#metrics)). The runner loads the first; the second works out what the dashboard's page shows. |
+| Metrics | `runner/bin/metrics.py`, `tool_problems.py`, `dashboard_metrics.py` | What every run used and got done (see [Metrics](#metrics)). The runner loads the first two; the third works out what the dashboard's page shows. |
 | CLI adapters | `runner/bin/clis/` | How the runner starts an agent CLI and reads its output. Claude Code, and experimental ones for agy, Codex and OpenCode. |
 | Agent | `runner/container/` | A Podman image with a pinned Claude Code version. Disposable, one container per task. |
 | Schedule | `runner/systemd/` | A user timer every 15 min, all week. Each fire exits within seconds unless there is work. |
@@ -1164,6 +1164,7 @@ The dashboard's **Metrics** page (the chart icon at the top) shows the last 7, 3
 |---|---|
 | Totals | Finished tasks, opened PRs, agent time and estimated cost, compared with the same number of days before once those are recorded |
 | Problem points | The tasks that stopped before they were done (failed, or waiting for you), by why: how many, how many in the period before, the time and cost of their runs, and the newest one. Stops by a usage limit don't count. |
+| Tools agents couldn't use | Commands that the permission rules refused, or that aren't in the image: in how many runs, how often, in which repos, and the newest one. See below. |
 | Results over time | How tasks ended, per day (per week from 90 days on) |
 | Weekly usage | How much of the weekly limit was used, from reset to reset, with the burn window shaded. If Claude Code doesn't report that limit: the estimated cost per week. |
 | Tasks per session | Tasks finished in each 5-hour session in which Claude ran |
@@ -1179,6 +1180,14 @@ The dashboard's **Metrics** page (the chart icon at the top) shows the last 7, 3
 - Costs are Claude Code's estimates of what the tokens would cost at Anthropic's
   [API list prices](https://platform.claude.com/docs/en/about-claude/pricing). A subscription has a fixed price, so this
   isn't what you pay.
+- **Tools agents couldn't use** has two problems, each with its own fix:
+  - *Not allowed*: no rule allows the command. If an agent may run it with nobody watching, add it to the repo's
+    `allowed_tools` in `repos.toml`, such as `"Bash(docker compose *)"`. A refused command never starts, so it may
+    also be missing from the image. Commands that a `deny` rule refuses (`git push`, `gh`, `curl`) aren't listed.
+  - *Not installed*: the shell didn't find it. It has to go into the image (`runner/container/Containerfile`), unless
+    one of the [extras](#updating-claude-code-or-the-image) has it. `repos.toml` can't add a program.
+  - Only the start of a command is kept (`uvx actionlint`), and it is a good guess: a refusal of a long command doesn't
+    say which part was the reason. "Not clear which" is often a path outside `/work`. Chat isn't counted.
 - Proposals that only you can carry out (`needs-user`) aren't in the path to a merge. One bundled into another task's
   run counts with that run and PR.
 - "Refused by a check" is for tasks without a record of which check it was.
@@ -1192,6 +1201,7 @@ The dashboard's **Metrics** page (the chart icon at the top) shows the last 7, 3
 | `calls`, `call_models` | One start of Claude, chat and usage checks included: kind, repo, model asked for, time, outcome, estimated cost, the session burn it ran for, when its 5-hour and weekly limits reset; and the tokens per model that ran. `resumed`: the numbers can include the session's earlier runs. |
 | `tasks` | One finished task: kind, repo, outcome, link and time |
 | `call_ends` | How Claude Code said a run ended, and its number of turns |
+| `call_tools` | One command that a run couldn't use, why (`refused` or `missing`), and how many times |
 | `causes` | Why the runner refused what a task made, or couldn't clone its repo |
 | `limits` | How much of a usage limit was used, each time a run reported a change |
 | `burns` | One [session burn](#burning-one-session) |
@@ -1199,6 +1209,7 @@ The dashboard's **Metrics** page (the chart icon at the top) shows the last 7, 3
 
 - The first run with this version reads the older runs from `logs/` and `RUN_LOG.md`. Limits are there for the last 30
   days only, as they come from `stream.jsonl`. Older session burns, and the usage of runs that timed out, aren't known.
+- The commands that older runs couldn't use are read from their logs once, with the permission rules of now.
 - It doesn't need the task database, and it isn't backed up. If you delete it, the next run starts a new one and reads
   the logs again.
 - If it can't be written, the runner logs a warning and goes on.
@@ -1362,7 +1373,8 @@ ruff check . && ruff format --check . && mypy    # needs ruff and mypy (see .git
 2. Add `[repo."octo-owner/<name>"]` to `repos.toml`:
    - `setup_cmd` and `test_cmd`: copy them from the repo's CI, leaving out anything that needs Docker,
      browsers or services;
-   - `allowed_tools`: start from the Python or Node set listed at the top of `repos.toml`;
+   - `allowed_tools`: start from the Python or Node set listed at the top of `repos.toml`. After some runs, the
+     [Metrics](#metrics) page lists what agents tried and weren't allowed to use;
    - `priority`: optional, see [Repo priority](#repo-priority).
 3. Optional: check the test gate with a `--no-publish` run of a tiny code issue against that repo.
 
