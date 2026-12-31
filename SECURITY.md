@@ -10,7 +10,7 @@ Especially welcome are ways to:
 - start a task, or approve one, as someone who isn't the owner
 - read or change anything in the dashboard without its password
 
-The [safety model](docs/manual.md#safety-model) says what each guardrail is meant to do. That the agent can read its own
-CLI's login and the secrets of the MCP servers you give it is a known limit.
+The [safety model](docs/manual.md#safety-model) says what each guardrail is meant to do. Two known limits: the agent
+can read the secrets of the MCP servers you give it, and its own CLI's login unless that CLI is Claude Code.
 
 Until the first release, only the newest commit on `main` gets fixes.
