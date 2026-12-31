@@ -159,12 +159,8 @@ def _gh_check() -> Check:
     if p.returncode:
         return fail("the GitHub CLI (gh) is not installed", f"See {link}")
     found, need = _version(p.stdout), R.GH_MIN_VERSION
-    if found < need:
-        text = (
-            f"the GitHub CLI is older than {'.'.join(map(str, need))}, so tasks can't be moved between GitHub and here"
-        )
-        return warn(text, f"See {link}")
-    return ok(f"GitHub CLI {'.'.join(map(str, found))}")
+    note = "" if found >= need else f" (moving tasks between GitHub and here needs {'.'.join(map(str, need))})"
+    return ok(f"GitHub CLI {'.'.join(map(str, found))}{note}")
 
 
 def _podman_checks(need_gb: int) -> list[Check]:
@@ -338,7 +334,8 @@ def github_checks(s: Server, cfg: dict) -> list[Check]:
         elif found := s.repo_problem(name, private):
             out.append(fail(found, "Invite it as a collaborator with write access"))
     if len(out) == before:
-        out.append(ok(f"the bot can work on {len(names) - 1} repos and your queue repo"))
+        count = len(names) - 1
+        out.append(ok(f"the bot can work on {count} {'repo' if count == 1 else 'repos'} and your queue repo"))
     return out
 
 
@@ -782,7 +779,11 @@ class Setup:
 
     def first_files(self, owner: str, repo: str) -> None:
         s, example = self.s, APP / "examples/instance"
-        print("\nWhich repos may the agent work on? You can add more later, in repos.toml.")
+        print(
+            "\nWhich repos may the agent work on? You can add more later, in repos.toml.\n"
+            "The agent may only run commands that go with the ones you give for a repo. With none, it can write code but\n"
+            "not run it, and its PRs are untested."
+        )
         repos: dict[str, dict[str, str]] = {}
         while True:
             pattern = rf"(?:{R.REPO_PATTERN})?"

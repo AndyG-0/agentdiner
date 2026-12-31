@@ -3,9 +3,9 @@
 A self-hosted queue that lets a coding agent work through your GitHub tasks while you do something else. It runs the
 agent in a throwaway container, checks the result, and opens a pull request for you to review.
 
-**Status: in development, not ready to install.** The code comes from a private project that has run daily on one
-server. Your settings live in a private repo of your own, apart from the code. The setup command is new and the first
-release is still to come.
+**Status: early version.** It has run daily on one server, and the setup was tried on a clean Debian 13. Expect rough
+edges, and read what an update changes. So far only Claude Code is tested with a real plan. Your settings live in a
+private repo of your own, apart from the code.
 
 ## What it does
 
