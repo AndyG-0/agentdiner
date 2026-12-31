@@ -999,6 +999,13 @@ class TestPlanAndStartupTests(unittest.TestCase):
         self.assertIn("no test plan", runner.test_plan_section(None))
         self.assertTrue(runner.test_plan_section([]).startswith("## How to test this"))
 
+    def test_a_heading_the_runner_adds_itself(self):
+        for text in ("## What changed\n\nA fix.", "### what changed:\nA fix.", "A fix."):
+            self.assertEqual(runner.without_heading(text, "What changed"), "A fix.", text)
+        self.assertEqual(runner.without_heading("## What changed", "What changed"), "")
+        for text in ("## What changed in the API\n\nA fix.", "A fix.\n\n## What changed\n\nMore."):
+            self.assertEqual(runner.without_heading(text, "What changed"), text)
+
     def test_startup_note(self):
         self.assertEqual(runner.startup_note(["src/app.py", "README.md", "package.json", "Makefile.bak"]), "")
         for f in ["Containerfile", "backend/Dockerfile.dev", "compose.yaml", "deploy/docker-compose.prod.yml",

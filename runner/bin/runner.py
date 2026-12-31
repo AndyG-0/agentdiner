@@ -382,6 +382,11 @@ def valid_condensed(before: str, after: str, cap: int = MEMORY_MAX_BYTES) -> boo
     return any(ln.startswith("- ") for ln in body) and all(ln.startswith("- ") or ln in have for ln in body)
 
 
+def without_heading(text: str, heading: str) -> str:
+    """`text` without its first line if that is this heading, which the runner puts above it already."""
+    return re.sub(rf"\A#+[ \t]*{re.escape(heading)}[ \t]*:?[ \t]*(\n+|\Z)", "", text, flags=re.IGNORECASE)
+
+
 def test_plan_section(plan) -> str:
     """The "How to test this" section that leads a bot PR. `plan` is markdown text or a list of steps."""
     if isinstance(plan, list):
@@ -6225,13 +6230,13 @@ class Runner:
         tests_ok, tail = self.run_tests(task, mirror, ref, logdir)
         if tests_ok is False:
             return self.reject(task, logdir, f"the clean test re-run failed:\n\n```\n{tail[-3000:]}\n```", "tests")
-        pr_body = (result.get("pr_body") or summary or "").strip()
+        pr_body = without_heading((result.get("pr_body") or summary or "").strip(), "What changed")
         if issue:  # "Closes #N" would point at issue N of the target repo, not the queue issue
             pr_body = neutralize_closing_refs(pr_body, issue["number"], self.queue_repo, self.tasks.ref)
         src = self.tasks.source(issue["number"]) if issue else f"maintenance `{task.item.id}`"
         tested = {True: "passed in a clean re-run", None: "**untested** (no test_cmd in repos.toml)"}[tests_ok]
         pr_body += (f"\n\n---\n{MARKER}\nOpened by agent-queue from {src}. Tests: {tested}. "
-                    f"Commits: {commits}. @{self.owner}, please review; the bot never merges.")
+                    f"Commits: {commits}. @{self.owner}, please review.")
         pr_body = startup_note(files) + test_plan_section(result.get("test_plan")) + "## What changed\n\n" + pr_body
         if self.is_own(task.repo):
             pr_body = f"> [!WARNING]\n> {self.own_pr_warning(task.repo)}{guardrail_note(files)}\n\n" + pr_body

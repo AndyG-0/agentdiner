@@ -2,9 +2,9 @@
 
 How to use and run it.
 
-A queue of tasks for Claude, worked unattended by headless Claude Code on the server during
-the **last 48 hours before the weekly usage reset** (you set when that is), so leftover
-subscription capacity isn't wasted. When the queue is empty, the runner falls back to rotating
+A queue of tasks that a coding agent (Claude Code, unless you [set up another](#several-agent-clis)) works through
+unattended on your server. By default it starts new work only in the **last 48 hours before your weekly usage reset**,
+so leftover subscription capacity isn't wasted. When the queue is empty, the runner falls back to rotating
 maintenance (`MAINTENANCE.md`). When that is done too, it runs a weekly reflective "dream" pass.
 
 **Output is only `agent/*` branches, PRs, comments and `proposed` issues. The owner merges, except PRs within
@@ -126,7 +126,7 @@ window is closed.
 | Never on a default branch | The agent container has **no GitHub credential**. `runner.py` pushes from a trusted bare mirror with an explicit refspec, and `validate_push_ref()` allows only `agent/*` and the older `claude/*` (unit-tested; the second is for follow-ups on PRs from before the project was renamed). It never force-pushes. Without GitHub Pro there is no server-side branch protection, so this check is what stands in for it. |
 | Only the owner's tasks | An issue is executed only if `github.owner` wrote it or added `ready`/`run-now` last (checked via the API events, not the issue text; the bot re-adding `ready` after a usage limit doesn't count). Comments by others are dropped from the prompt. |
 | Prompt injection | Third-party text (Dependabot PRs, earlier bot output, web pages) is wrapped in `<untrusted>` blocks, and the system prompt says to treat it as data. Even a successful injection can't push, comment or read the bot token. |
-| Bot output can't trigger things | Every @mention in bot-posted text is broken except `@octo-owner`. That stops "@claude" from triggering webapp's Claude workflow, and stops the bot pinging strangers. |
+| Bot output can't trigger things | Every @mention in bot-posted text is broken except `@octo-owner`. That stops an "@claude" from starting a Claude workflow in one of your repos, and stops the bot pinging strangers. |
 | Only allowlisted repos | `repos.toml`. An issue naming any other repo gets a "blocked, setup needed" comment. |
 | No secrets or prod access | Rootless Podman. Only the task's checkout, `/out` and a read-only config dir are mounted. Real `.env` files are gitignored, so they're never in the agent's clone; deny rules cover `.env`, `.env.local`, `.env.production` and similar names, every other non-template `.env*` file found in the clone, keys, `curl`, `gh` and `git push`. Templates (`.env.example`, `.sample`, `.template`, `.dist`) are editable documentation; the runner refuses a diff that commits a real env file or adds a token-like value to a template. The runner is the `claude-runner` user, with no sudo. Inside the container the agent is the image's non-root `node` user, which `--userns=keep-id` maps to `claude-runner`. |
 | Planted git hooks | After the agent runs, the runner never runs git inside the agent's checkout. It fetches the branch into the mirror through a neutralised `upload-pack`. |
@@ -137,11 +137,11 @@ window is closed.
 | Self-generated work | Bot-filed issues are `proposed` and wait for the owner to relabel them `ready`, except low-risk ones, which the runner queues itself (see [Proposals](#proposals)). It trusts its own record of them (`state/auto-ready.json`), not the label, and only while the title and body are unchanged. Commenting on one only gets a read-only answer, with no labels changed. |
 | Chat on a task page | The agent that answers has a fresh clone mounted read-only, no credential and no access to `state/`. It can't change a label, a file or a PR: it writes one reply, and may ask for one of three buttons (**Start work**, **Queue it**, **Close**) to be shown, or for work to start because the owner said so. It doesn't decide that: a second Claude call without tools does, and it sees only the owner's new messages and which button was shown, never the task, the repo or the reply. The runner then checks again that the message is the owner's and that the task's text is unchanged. It trusts its own record of this (`chat_starts` in `state/tasks.db`), not the label it adds. A message can never approve a workflow change, add `allow-workflows`, or merge a PR. |
 | Memory | Only files on `main` under `memory/` reach the prompt. Lessons the bot proposes go into a `memory` PR. It takes effect when the owner merges it, or by itself once a separate Claude run has checked every line for planted instructions, secrets and wrong claims, and it stayed unchanged for 4 hours. `PREFERENCES.md`, and any other bot PR that touches `memory/`, always wait for the owner. Each file is capped at 6000 bytes (CI fails above it; the runner truncates). |
-| Public repos | Security findings go to this **private** repo as `proposed` issues, never into public PRs. |
+| Public repos | Security findings become `proposed` tasks in your private queue, never text in a public PR. |
 | MCP servers | Two are built in: Context7 and Playwright, both without a login (see [MCP servers](#mcp-servers)). Any other only if the owner adds it in the dashboard. Each is only for the repos and the kind of run chosen there. Independent reviews, proposal answers, the dream and the check of the owner's words never get one. `--strict-mcp-config` is always set, so a repo's own `.mcp.json` starts nothing. Keys and logins are stored encrypted. A run gets them in a folder in memory (`/mcp-auth`) that is deleted afterwards, never in a command line, the container's environment or the config file, and the dashboard can't show them. A login's refresh token never reaches the container. **The agent itself can read what is in that folder, though**, and a local server is third-party code next to the agent: see [MCP servers](#mcp-servers). |
 | Dashboard API | Changing anything needs the dashboard password. [Tokens](#the-api) for scripts only read, and only what their scopes cover; a new API route is closed to them until it is given a scope (unit-tested). |
 | Server load | Container caps (`--cpus 2 --memory 4g`; a chat reply runs next to it with 1 CPU and 2 GB), plus `Nice=15`, `IOSchedulingClass=idle` and `CPUWeight=20` on the unit. |
-| Subscription, not the API | Auth is `CLAUDE_CODE_OAUTH_TOKEN` from `claude setup-token`. `ANTHROPIC_API_KEY` is unset everywhere, because in `-p` mode it overrides the subscription. |
+| Subscription, not the API | Auth is `CLAUDE_CODE_OAUTH_TOKEN` from `claude setup-token`. An `ANTHROPIC_API_KEY` in the environment or in `claude.env` is never used, because in `-p` mode it overrides the subscription. Paying by key takes [its own setting, file and daily cap](#several-agent-clis). |
 
 ---
 
@@ -372,7 +372,7 @@ The bot rates each issue it proposes, and that decides who has to look at it:
 |---|---|
 | **Low risk** | Gets `ready` straight away and runs in the burn window. Remove `ready` or close it to stop it. |
 | **Medium or high risk** | Stays `proposed` until you add `ready` or `run-now`. |
-| **Something only you can do** | Labelled `needs-user`, with the steps. [List them](https://github.com/octo-owner/my-queue/issues?q=is%3Aopen+label%3Aneeds-user). |
+| **Something only you can do** | Labelled `needs-user`, with the steps. |
 
 The bot also gives each one a type, which becomes its `security`, `bug` or `chore` label (none for a feature) and sets
 its [place in the queue](#repo-priority). Findings from `security-scan` are always `security`.
@@ -406,8 +406,8 @@ plain code proposals are bundled: never an issue you wrote, `run-now`, `allow-wo
 anything the auto-queue check counts as risky (auth, secrets, migrations, workflows, Dockerfiles, ...). The bundled
 PR gets the usual risk rating, so a big one is less likely to auto-merge.
 
-The resulting PR goes through every usual check. Proposals filed before this existed have no rating, so they still
-wait for you. `[issues] auto_ready = false` in `config.toml` makes them all wait, including ones already queued.
+The resulting PR goes through every usual check. A proposal without a rating waits
+for you. `[issues] auto_ready = false` in `config.toml` makes them all wait, including ones already queued.
 
 ### When an issue closes
 
@@ -603,7 +603,7 @@ suite, release channels (edge, optional test, stable) with promotion and generat
 **Standards come before features:** a repo below the bar is brought up to it first.
 - **The scorecard.** Once a day the runner checks each repo's default branch against it, with plain file and config
   checks and no Claude run. It writes the table, and what happens next for each gap, to
-  [`STANDARDS.md` on the data branch](../../blob/runner-data/STANDARDS.md).
+  `STANDARDS.md` on the `runner-data` branch of your queue repo.
 - **Closing gaps.** Each item says how its gaps get closed:
   - `fix: pr`: one **standards uplift** PR (`agent/maint-standards-uplift-<date>`) closes every such gap at once,
     one commit per item. It runs before ready issues, and again `retry_hours` (6) after a run that left gaps;
@@ -647,7 +647,7 @@ Every repo ships through channels, and you pick the one you run:
   dispatches `promote.yml` with the workflow-scoped token, with no Claude run, follows the run, and closes the issue
   with the release link (or marks it `blocked` with the failed run). That token needs **Actions: write** on each repo
   (a fine-grained PAT; a classic one with `repo` and `workflow` scopes has it).
-- **This server** follows `main` of agent-queue by default. Put `[self] channel = "stable"` (or `"edge"`) in
+- **Your server** follows `main` of agent-queue by default. Put `[self] channel = "stable"` (or `"edge"`) in
   `local.toml` and `run-queue.sh` checks out that tag in `app/` instead, so the runner only changes when that channel is
   promoted. Your settings in `queue/` always follow `main`. agent-queue's
   `.github/workflows/edge.yml` moves `edge` after the tests pass on every push to `main`, and its **Promote** workflow
@@ -756,7 +756,7 @@ Each repo can also have one long-lived **edge copy** of its default branch, at a
   caps and egress rules as previews, and is never evicted or expired.
 - **Updates and rollback:** every 10 minutes the previewer pulls the `:edge` tags. When one moved, it restarts the
   stack on the new images. If an exposed service then fails its health check, it goes back to the last good images
-  and doesn't try the bad ones again. A rollback or failed update opens one issue here; the next healthy update
+  and doesn't try the bad ones again. A rollback or failed update opens one task in your queue; the next healthy update
   closes it. A new commit on the default branch redeploys the compose file, and the data is always kept.
 - **Turning it on:** `edge_ports = { frontend = 18000, backend = 18001 }` for the repo in `repos.toml` (one port per
   exposed service, from `[edge] ports`). `edge_profile` is `live` (keys in
@@ -808,7 +808,7 @@ the rules under [Labels](#labels) apply unchanged.
 | New task | The same forms as on GitHub. **Queue** adds `ready`; **Run now** adds `run-now` too and starts a run, [even during a pause](#run-one-task-during-a-pause). For a code task you also choose the kind of work, which adds the label `bug`, `security` or `chore` (a feature needs none). **Model** adds `model:opus` or `model:sonnet`. |
 | A task | [Talk with the agent](#talking-about-a-task), see each run and its activity, **Continue** (a new `ready`), **Run now** ([even during a pause](#run-one-task-during-a-pause)), edit, close, reopen, allow workflow changes, choose the model (both under **More**), and approve a held commit. |
 | PRs | See the bot's open PRs: which need you, which are ready, and which are still being tested. A dot marks those you haven't opened, here and on Home; **Updated** means new commits since you did. |
-| A PR | See the risk, checks, review, files and comments, and open the preview. **Comment**, **Hold** (adds `hold`) and **Merge**. Diffs are read on GitHub. |
+| A PR | See the risk, checks, review, files and comments, and open the preview. **Comment**, **Hold** (adds `cq:hold`) and **Merge**. Diffs are read on GitHub. |
 
 - Tasks, runs and PRs are marked with the sort of work: standards uplift, security fix, bug fix, feature, maintenance,
   research, new project or release. A code task without a type label counts as a feature.
@@ -843,7 +843,7 @@ answers, usually within a few minutes. It doesn't wait for the timer, the burn w
 - **PR comments** still work as [feedback on the PR](#pr-follow-ups).
 
 Settings are under `[chat]` in `config.toml`; `enabled = false` turns it off. It needs the `agent-chat` service, which
-`install-dashboard.sh` installs: run it again if the dashboard was set up before this existed. Until then the runner
+`install-dashboard.sh` installs: run it again if the service is missing. Until then the runner
 answers at its next sync.
 
 ### On your phone
@@ -851,7 +851,7 @@ answers at its next sync.
 Open the address in the browser, then use **Share > Add to Home Screen** (iPhone) or
 **menu > Add to home screen** (Android). It needs the home network or the VPN. Because the address is plain HTTP, it
 doesn't start offline and sends no notifications of its own ([ntfy](#notifications) does that), and Android may open it
-as an ordinary browser page. If you added it while it was at `/next/`, remove that icon and add it again.
+as an ordinary browser page.
 
 ### Changing the page
 
@@ -960,7 +960,7 @@ If nothing arrives, look for `notifier failed` in `logs/runner.log`. To send eve
 
 - **On GitHub** (GitHub notifications cover all of it):
   - issue comments, and PRs where you're the requested reviewer;
-  - [`RUN_LOG.md`](../../blob/runner-data/RUN_LOG.md), plus `research/` and `dreams/`, on the `runner-data` branch.
+  - `RUN_LOG.md`, plus `research/` and `dreams/`, on the `runner-data` branch of your queue repo.
 - **On the server** (`sudo machinectl shell claude-runner@`):
   - `journalctl --user -u agent-queue`, and `/srv/claude-runner/logs/runner.log`.
   - Per task, `/srv/claude-runner/logs/<date>/<task-id>/` holds (a chat reply's id starts with `c`, such as `c12-…`):
@@ -1083,9 +1083,19 @@ too. The queue never changes from the subscription to a key by itself.
 
 ### Codex, OpenCode and agy
 
+**The terms of each provider.** Read on 2026-12-30. This is no legal advice, and terms change: check them for your own
+plan. agent-queue starts the makers' own unmodified programs, for one person, with that person's login.
+
+| | What it says about unattended use with a subscription |
+|---|---|
+| Claude Code | Not mentioned. You may sign in to the unmodified program with your own subscription, but the limits "assume ordinary, individual usage", and nobody may route requests through a plan for other people. [Terms](https://code.claude.com/docs/en/legal-and-compliance). To be sure, use an [API key](#several-agent-clis) |
+| Codex | OpenAI recommends an API key for automation. It describes a ChatGPT login for trusted, private automation, and says not to use that "for public or open-source repositories". [Guide](https://learn.chatgpt.com/docs/auth/ci-cd-auth) |
+| agy | Headless use of the unmodified program is allowed. Using its login token in other software isn't, and neither is sharing a plan. [Terms](https://antigravity.google/terms), section 6. agent-queue keeps agy's login file between runs and gives it only to agy. Whether Google accepts that isn't settled |
+| OpenCode | It has no plan of its own: the terms of the provider you log in to count |
+
 **These three are experimental.** They were tried with the real programs (Codex 0.180.0, OpenCode 1.19.6, agy 1.6.6), but
 against a server that only pretends to be a model. Nobody has used them here with a real plan yet. Start with one
-unimportant public repo, and check your provider's terms for unattended use first.
+unimportant repo that the terms above allow.
 
 To turn one on:
 
@@ -1170,7 +1180,7 @@ The dashboard's **Metrics** page (the chart icon at the top) shows the last 7, 3
   isn't what you pay.
 - Proposals that only you can carry out (`needs-user`) aren't in the path to a merge. One bundled into another task's
   run counts with that run and PR.
-- "Refused by a check" is for tasks from before the runner kept which check it was.
+- "Refused by a check" is for tasks without a record of which check it was.
 - A resumed session can report its earlier runs again. The page leaves those out when no number is lower than before.
 - A task that a usage limit stopped counts once it is finished, in the session in which it finished.
 
@@ -1273,8 +1283,8 @@ in git.
 
 ## Where tasks live
 
-`[tasks] store` in `config.toml` picks one place. Only that one is read, never both. This repo
-uses `"local"`. A config without the setting means `"github"`, so nobody is switched by accident.
+`[tasks] store` in `config.toml` picks one place. Only that one is read, never both. The
+example config uses `"local"`. A config without the setting means `"github"`, so nobody is switched by accident.
 
 | | `"github"` | `"local"` (set in `config.toml`) |
 |---|---|---|
@@ -1333,13 +1343,14 @@ because a newer version has changed them since.
 | `run-queue.sh --no-publish --pr <owner/repo#N> --ignore-window` | A follow-up on one open bot PR (if it has feedback, failed CI or conflicts). Logs what it would push and comment. | No. It does use Claude capacity. |
 | `systemctl --user enable --now agent-queue.timer` | Turns on the schedule. | Yes |
 
-`run-queue.sh` lives at `/srv/claude-runner/app/runner/bin/run-queue.sh`. Use `octo-bot-playground` for experiments.
+`run-queue.sh` lives at `/srv/claude-runner/app/runner/bin/run-queue.sh`. Use a throwaway repo for experiments.
 
 Checks you can run on any machine, the same ones CI runs:
 
 ```sh
 python3 -m unittest discover -s runner/tests -v   # runner and validator unit tests
-python3 scripts/validate.py                       # config, repos, settings, prompts, issue forms, secrets
+python3 scripts/validate.py                       # the example instance, settings, prompts, secrets
+python3 scripts/validate.py --instance ~/my-queue # the same for your own
 shellcheck -S warning runner/bin/*.sh runner/container/*.sh scripts/*.sh
 ruff check . && ruff format --check . && mypy    # needs ruff and mypy (see .github/workflows/ci.yml for versions)
 ```
@@ -1469,7 +1480,7 @@ you add the repo to `repos.toml` with a `test_cmd`. Maintenance never runs on th
 `octo-owner`, and accept the email. Then invite the bot back as a collaborator and add the repo to `repos.toml`.
 Throwaway ones can stay where they are; the bot can't delete them, so delete them yourself as octo-bot.
 
-`octo-owner/octo-bot-playground` is for testing the runner itself (try a prompt change or a new label there), not for projects.
+A small throwaway repo in `repos.toml` is also useful for testing the runner itself, such as a prompt change or a new label.
 
 ## Changes to agent-queue itself
 
@@ -1510,7 +1521,7 @@ The format and type checks start from a baseline: `ruff.toml` lists the files no
 modules (`runner`, `previewer`, `validate`) whose type errors are still ignored. New files are always checked; take a
 file off its list once it passes.
 
-`scripts/validate.py` checks the things the unit tests don't see:
+`scripts/validate.py` checks the things the unit tests don't see, in the example instance or in yours (`--instance <folder>`):
 - `config.toml` and `repos.toml` parse, with the right keys and types. Unknown repo keys are errors, so a typo
   can't silently drop a setting.
 - No `allowed_tools` rule, in `repos.toml` or `[new_repos]`, allows `Bash(*)`, `gh`, `git push`, `git config`,
@@ -1525,13 +1536,13 @@ file off its list once it passes.
 
 The bot's own agent-queue PRs run the same checks as their clean test gate (`test_cmd` in `repos.toml`).
 
-**Making CI required.** GitHub only enforces branch rules on a private repo with GitHub Pro (about $4/month).
-Without it, CI still runs and shows on every PR, but nothing stops a red merge. With Pro, run
-`scripts/apply-rulesets.sh` once, as yourself, to apply `.github/rulesets/`:
-- `main`: changes go through a PR whose checks pass. Deletion and force pushes are blocked.
+**Making CI required.** This is for agent-queue's own repo, or your fork of it. GitHub enforces these rules on a public
+repo, and on a private one only with a paid plan. Without them, CI still runs and shows on every PR, but nothing stops a
+red merge. Run `scripts/apply-rulesets.sh <owner>/agent-queue` once, as yourself, to apply `.github/rulesets/`:
+- `main`: changes go through an approved PR whose checks pass. Deletion and force pushes are blocked.
   Admins (you) can bypass the rule, so you can still merge a red PR or push directly. The bot is a write
   collaborator, so it can't bypass; that makes "never on `main`" a server-side rule as well.
-- `runner-data`: no deletion and no force push. The bot's normal appends still work.
+- Release tags (`v*`): once made, they can't be moved or deleted, not even by you. The tags `edge` and `stable` move.
 
 ## Spikes (things the docs don't settle)
 

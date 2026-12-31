@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
-# Create or update the branch rulesets in .github/rulesets/*.json on the queue repo (needs GitHub Pro for a private
-# repo, and admin rights: run it as the owner, not the bot). Safe to re-run: a ruleset with the same name is updated.
-#   scripts/apply-rulesets.sh [owner/repo]
+# Create or update the rulesets in .github/rulesets/*.json on agent-queue's own repo, or a fork of it (free for a public
+# repo, a private one needs GitHub Pro). It needs admin rights: run it as the owner, not the bot. Safe to re-run: a
+# ruleset with the same name is updated.
+#   scripts/apply-rulesets.sh owner/repo
 set -euo pipefail
 repo=${1:?usage: apply-rulesets.sh owner/name}
 dir=$(cd "$(dirname "$0")/../.github/rulesets" && pwd)

@@ -42,7 +42,7 @@ loginctl enable-linger claude-preview
 ```
 
 Like `claude-runner`: no sudo, and no docker, wheel or other service groups. The subuid range must not overlap
-`claude-runner`'s (200000–265535 in the manual).
+`claude-runner`'s: compare them with `cat /etc/subuid`.
 
 ## 3. The spool (root)
 
@@ -96,7 +96,7 @@ table inet cq_preview {
     ip daddr SERVER_IP tcp dport 18000-18199 accept   # the previewer's own health checks
     ip daddr DNS_IP udp dport 53 accept               # delete if DNS isn't on the LAN
     ip daddr DNS_IP tcp dport 53 accept
-    ip daddr DEVICE_IP tcp dport { 80 } accept   # optional: the one LAN device previews may reach
+    ip daddr DEVICE_IP tcp dport { 80 } accept   # optional: a LAN device previews may reach; delete if there is none
     # ip daddr FEED_IP tcp dport FEED_PORT accept    # any other LAN service a live preview uses
     limit rate 10/minute log prefix "cq-preview drop: " level info   # what was blocked: journalctl -k -g cq-preview
     counter drop
@@ -149,8 +149,8 @@ After the next reboot, `systemctl status cq-preview-firewall` shows "active (exi
 Also check that preview containers can't reach services bound to the server's own loopback, after step 8. Pick a
 port the server listens on (`ss -ltnp`, e.g. SSH on 22), then as `claude-preview`:
 `podman run --rm docker.io/library/alpine nc -zv -w 3 host.containers.internal 22` should fail, while
-`nc -zv -w 3 127.0.0.1 22` from your own shell succeeds. If the container gets through, tell Claude which podman
-version you run.
+`nc -zv -w 3 127.0.0.1 22` from your own shell succeeds. If the container gets through, open an issue with
+your podman version.
 
 ## 6. Install the previewer (as claude-preview)
 
@@ -213,16 +213,16 @@ The next runner fire writes the address into the previewer's config:
 As `claude-runner`:
 
 ```sh
-/srv/claude-runner/app/runner/bin/run-queue.sh --preview octo-owner/media-app#140
+/srv/claude-runner/app/runner/bin/run-queue.sh --preview octo-owner/webapp#12
 ```
 
-That requests a preview of the PR that added media-app's contract, and posts a "Preview: queued" comment on it.
+Use a PR of yours from a repo with a `.preview/` contract. That requests its preview, and posts a "Preview: queued" comment on it.
 Then watch it (the first build takes several minutes on a small server):
 
 ```sh
 sudo machinectl shell claude-preview@
 journalctl --user -u claude-preview -f
-cat /srv/cq-spool/results/pv-octo-owner-media-app-140.json
+cat /srv/cq-spool/results/pv-octo-owner-webapp-12.json
 ```
 
 The PR comment changes to ✅ with the link at the next runner fire. From the phone (LAN or VPN), open
@@ -237,7 +237,7 @@ read them.
 ```sh
 sudo machinectl shell claude-preview@
 umask 077
-f=/srv/claude-preview/secrets/octo-owner__media-app.env      # <owner>__<name>.env
+f=/srv/claude-preview/secrets/octo-owner__webapp.env      # <owner>__<name>.env
 read -rsp 'TMDB key: ' v && echo && printf 'TMDB_API_KEY=%s\n' "$v" >> "$f"; unset v
 chmod 600 "$f"; cut -d= -f1 "$f"                           # names only
 ```
@@ -301,8 +301,7 @@ nothing listening means the port forwarder died; request the preview again (`run
 If a live preview half-works (a list loads but playback or a page doesn't), it is usually a LAN port the firewall
 blocks. Reproduce it, then `journalctl -k -g cq-preview --since -5min` shows each blocked `DST=` address and `DPT=`
 port. Add the ones you expect (some devices serve their list on one port and the content on another) to the
-`lan` chain and load the file again with `nft -f`. The template's log line came later; if your file lacks it, add it
-just above `counter drop`.
+`lan` chain and load the file again with `nft -f`.
 
 A live preview that is slow: playback transcodes video in software, since previews get no GPU. `service_cpus` and
 `service_memory` in `config.toml` are per-service ceilings; `top` as `claude-preview` shows whether ffmpeg sits at

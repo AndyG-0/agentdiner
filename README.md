@@ -25,7 +25,8 @@ release is still to come.
 | Claude Code | Works today |
 | Antigravity CLI (agy), Codex, OpenCode | Experimental: tried against a pretend model server only, not yet with a real plan. Off until you turn it on |
 
-You log in to each CLI yourself, with your own account. Check that the terms of your plan allow unattended use.
+You log in to each CLI yourself, with your own account. Check that the terms of your plan allow
+unattended use: the manual has [links and what we found](docs/manual.md#codex-opencode-and-agy).
 
 ## Safety
 

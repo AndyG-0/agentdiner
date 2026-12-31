@@ -18,7 +18,7 @@ How the gaps get closed depends on the items' `fix:` lines:
   approve. When a repo has any such gap, the runner files one `proposed` "Standards uplift" issue that
   lists every gap, workflow or not, and no separate uplift PR runs: relabel it `ready`
   and one run makes one PR, the workflow commit held for `approve-workflows`. Close the issue to say no.
-- `fix: owner`: only you can do it (a GitHub setting, or `repos.toml` in this repo). The scorecard says how.
+- `fix: owner`: only you can do it (a GitHub setting, or `repos.toml` in your queue repo). The scorecard says how.
 
 A gap you say no to is left alone for 90 days, and holds nothing back meanwhile: closing the bot's uplift PR or
 issue without merging it declines every gap it covered. A gap the bot failed to close twice stops holding work
@@ -138,8 +138,8 @@ fix: pr
 after: container
 
 A `.preview/` contract so every bot PR gets a running preview:
-`.preview/preview.toml` and `.preview/compose.yaml` that pass `python3 scripts/preview-lint.py <repo>` in the
-queue repo, a health endpoint for each exposed service, and a `seed` command that loads demo data when the app has
+`.preview/preview.toml` and `.preview/compose.yaml` that pass `python3 scripts/preview-lint.py <repo>` in
+agent-queue, a health endpoint for each exposed service, and a `seed` command that loads demo data when the app has
 data. The default `demo` profile uses only fake data and mocked outside services, with no secrets; passwords
 and keys the app needs go in `[generated]`.
 Then set `preview = true` for the repo in `repos.toml` (the owner).

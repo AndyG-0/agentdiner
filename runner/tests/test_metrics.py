@@ -133,10 +133,10 @@ class Prs(test_burn.Burn):
     def test_prs(self) -> None:
         self.prs = {"o/app": [self.pr(1), self.pr(2)], self.r.queue_repo: None}  # one can't be read
         self.r.safe_sync_metrics()
+        day = f"{self.now - dt.timedelta(days=1):%Y-%m-%d}"  # a day before this first look
         self.assertEqual(self.asked, [("o/app", None), (self.r.queue_repo, None)])
         self.later(minutes=59)
         self.assertEqual(len(self.asked), 2)
-        day = f"{self.now - dt.timedelta(days=1):%Y-%m-%d}"
         end = "2026-01-02T00:00:00Z"
         self.prs = {"o/app": [self.pr(1, "MERGED", end)]}
         self.later(minutes=1)
