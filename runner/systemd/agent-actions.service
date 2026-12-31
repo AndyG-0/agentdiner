@@ -1,5 +1,5 @@
 [Unit]
-Description=agentdiner PR actions (merge, hold and comment requests from the dashboard's PR pages)
+Description=agentdiner PR actions (requests from the dashboard's PR pages, and address rules from its Metrics page)
 After=network-online.target
 Wants=network-online.target
 

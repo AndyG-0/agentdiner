@@ -168,6 +168,8 @@ summary { cursor: pointer; min-height: 44px; padding: 10px 0; }
 .scroll th:last-child, .scroll td:last-child { padding-right: 0; }
 .scroll ~ .quiet { margin-top: 10px; }
 .latest { display: inline-block; max-width: 34ch; overflow: hidden; text-overflow: ellipsis; vertical-align: bottom; }
+.address { display: inline-block; max-width: 44ch; overflow: hidden; text-overflow: ellipsis; vertical-align: bottom; }
+.asked { margin: 12px 0 0 20px; font-size: 14px; overflow-wrap: anywhere; }
 @media (min-width: 820px) { .tiles { grid-template-columns: repeat(4, minmax(0, 1fr)); } }
 
 /* ---- what the agent does */

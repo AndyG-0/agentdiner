@@ -418,6 +418,14 @@ def pr_action(call: Call) -> dict:
     return call.dash.act_on_pr({**call.data, "repo": repo, "number": number})
 
 
+def list_rules(call: Call) -> dict:
+    return call.dash.local_desk().rules()
+
+
+def add_rule(call: Call) -> dict:
+    return call.dash.add_rule(call.data)
+
+
 def list_tokens(call: Call) -> dict:
     return {"tokens": call.api.tokens.listing(), "scopes": SCOPES}
 
@@ -486,6 +494,8 @@ ROUTES = (
     Route("GET", "/prs", "prs:read", list_prs),
     Route("GET", "/prs/{owner}/{repo}/{n}", "prs:read", get_pr),
     Route("POST", "/prs/{owner}/{repo}/{n}/actions", OWNER, pr_action),
+    Route("GET", "/egress/rules", OWNER, list_rules),
+    Route("POST", "/egress/rules", OWNER, add_rule),
     Route("GET", "/tokens", OWNER, list_tokens),
     Route("POST", "/tokens", OWNER, create_token, status=201, raw=True),
     Route("DELETE", "/tokens/{id}", OWNER, revoke_token),

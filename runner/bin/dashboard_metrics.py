@@ -13,6 +13,7 @@ from collections.abc import Callable, Iterable
 from pathlib import Path
 from zoneinfo import ZoneInfo
 
+import egress
 import metrics as M
 import names as N
 
@@ -20,6 +21,7 @@ DAYS = (7, 30, 90, 365)
 SESSION, WEEK = dt.timedelta(hours=5), dt.timedelta(days=7)
 SESSIONS_MAX = 60  # the newest ones
 TOOLS_MAX = 40  # the ones that the most runs couldn't use
+HOSTS_MAX = 100  # addresses, those that aren't on the list first
 WEEKS_DRAWN = 6  # the newest weeks come with their readings
 OUTCOMES = ("pr", "done", "blocked", "limit", "failed")
 PROBLEMS = ("blocked", "failed")  # the outcomes of a task that stopped before it was done
@@ -151,6 +153,7 @@ class Report:
         self.prs: list[dict] | None = None  # None: the runner hasn't read them yet
         self.proposals: list[dict] = []
         self.tool_rows: list[dict] | None = None  # None: the runner doesn't keep them yet
+        self.host_rows: list[dict] | None = None  # the same
         self.since: str | None = None
         if (Path(state) / M.DB_FILE).exists():
             with M.Metrics(state, readonly=True).db() as db:
@@ -205,6 +208,9 @@ class Report:
             self.proposals = [dict(r) for r in db.execute("SELECT * FROM proposals ORDER BY filed_at")]
         if version >= 3:
             self.tool_rows = [dict(r) for r in db.execute("SELECT * FROM call_tools")]
+        if version >= 4:
+            sql = "SELECT * FROM run_hosts WHERE at >= ? ORDER BY at, log, record"
+            self.host_rows = [dict(r) for r in db.execute(sql, (M.stamp(self.start),))]
 
     def recent(self, rows: list[dict]) -> list[dict]:
         return [r for r in rows if r["started_at"] >= M.stamp(self.start)]
@@ -235,6 +241,7 @@ class Report:
             "before": self.totals(self.before, self.start) if self.compare else None,
             "problems": self.problems(),
             "tools": self.tools(),
+            "addresses": self.addresses(),
             "results": self.results(),
             "fixes": self.fixes(),
             "reviews": self.reviews(),
@@ -319,6 +326,34 @@ class Report:
                 }
             )
         return sorted(out, key=lambda t: (-t["runs"], -t["times"], t["tool"], t["problem"]))[:TOOLS_MAX]
+
+    def addresses(self) -> list[dict] | None:
+        """What runs asked their egress gate for. `listed` is as the newest run had it: a rule may have been added."""
+        if self.host_rows is None:
+            return None
+        tasks = {t["log"]: t for t in self.tasks}
+        found: dict[tuple[str, int], list[dict]] = defaultdict(list)
+        for row in self.host_rows:
+            found[row["host"], row["port"]].append(row)
+        out = []
+        for (host, port), rows in found.items():
+            newest, lan = rows[-1], any(r["lan"] for r in rows)
+            last = tasks.get(newest["log"])  # none while it is still going, or for a chat
+            out.append(
+                {
+                    "host": host,
+                    "port": port,
+                    "listed": bool(newest["listed"]),
+                    "private": lan,
+                    "rule": "" if newest["listed"] else egress.suggestion(host, port, lan),
+                    "runs": len({r["log"] for r in rows}),
+                    "times": sum(r["times"] for r in rows),
+                    "failed": sum(r["failed"] for r in rows),
+                    "repos": sorted({r["repo"] for r in rows if r["repo"]}),
+                    "last": self.example(last) if last else {"at": newest["at"], "label": "", "url": ""},
+                }
+            )
+        return sorted(out, key=lambda a: (a["listed"], -a["runs"], -a["times"], a["host"], a["port"]))[:HOSTS_MAX]
 
     def use_of(self, tasks: list[dict]) -> dict:
         return self.use([c for log in dict.fromkeys(t["log"] for t in tasks) for c in self.of_log[log]])

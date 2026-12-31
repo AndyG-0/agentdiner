@@ -5,6 +5,7 @@ import json
 import subprocess
 import sys
 import tempfile
+import tomllib
 import unittest
 from pathlib import Path
 from typing import Any
@@ -13,6 +14,7 @@ from unittest import mock
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "bin"))
 import clis
 import egress as E
+import metrics as M
 import runner as R
 
 SEEN = {
@@ -42,6 +44,99 @@ class Rules(unittest.TestCase):
             self.assertIsNone(E.rule_problem(rule))
 
 
+CONFIG = """[claude]
+image = "x"  # [egress]
+
+[egress]
+# What runs may reach.
+mode = "log"
+allow = []
+
+[other]
+allow = ["x"]
+"""
+REPOS = '''[repo."octo-owner/webapp"]
+setup_cmd = """
+[repo."octo-owner/site"]
+echo a
+
+egress = []
+"""
+priority = 1  # first
+              # really
+
+# The next one.
+[repo."octo-owner/site"]
+egress = [
+    "a.example.com",  # needs ] this
+    "b.example.com"
+]
+'''
+
+
+class AddRule(unittest.TestCase):
+    def added(self, text: str, repo: str, rule: str = "new.example.com") -> list[str]:
+        """The lines that are new. All the others have to be there still."""
+        got, old = E.add_rule(text, repo, rule).splitlines(), text.splitlines()
+        self.assertEqual(E.add_rule("\n".join(got), repo, rule), "\n".join(got))  # again changes nothing
+        new = [line for line in got if line not in old]
+        self.assertLessEqual(len([line for line in old if line not in got]), 1)
+        return new
+
+    def test_config(self):
+        self.assertEqual(self.added(CONFIG, ""), ['allow = ["new.example.com"]'])
+        two = CONFIG.replace("allow = []", "allow = ['re:a[0-9]+',]  # why")
+        self.assertEqual(self.added(two, ""), ["allow = ['re:a[0-9]+', \"new.example.com\"]  # why"])
+        got = tomllib.loads(E.add_rule(CONFIG, "", r"re:cdn\d\.example\.com"))
+        self.assertEqual(got["egress"]["allow"], [r"re:cdn\d\.example\.com"])
+
+    def test_config_without_the_table_or_the_list(self):
+        self.assertEqual(self.added("[a]\nb = 1\n", ""), ["", "[egress]", 'allow = ["new.example.com"]'])
+        got = E.add_rule('[egress]\nmode = "log"\n\n[a]\n', "", "new.example.com")
+        self.assertEqual(got, '[egress]\nmode = "log"\nallow = ["new.example.com"]\n\n[a]\n')
+        self.assertEqual(E.add_rule("[egress]", "", "x.example.com"), '[egress]\nallow = ["x.example.com"]\n')
+
+    def test_a_repo_without_the_list(self):
+        got = E.add_rule(REPOS, "octo-owner/webapp", "new.example.com")
+        want = tomllib.loads(REPOS)["repo"]
+        want["octo-owner/webapp"]["egress"] = ["new.example.com"]
+        self.assertEqual(tomllib.loads(got)["repo"], want)  # not in the text that looks like a table
+        plain = '[repo."a/b"]\npriority = 1  # first\n              # really\n\n# The next one.\n[repo."a/c"]\n'
+        got = E.add_rule(plain, "a/b", "new.example.com")
+        self.assertIn('# really\negress = ["new.example.com"]\n\n# The next one.', got)
+
+    def test_a_list_of_several_lines(self):
+        got = tomllib.loads(E.add_rule(REPOS, "octo-owner/site", "new.example.com"))["repo"]
+        want = ["a.example.com", "b.example.com", "new.example.com"]
+        self.assertEqual(sorted(got["octo-owner/site"]["egress"]), want)
+        self.assertNotIn("egress", got["octo-owner/webapp"])
+        comma = REPOS.replace('"b.example.com"', '"b.example.com",')
+        self.assertEqual(self.added(comma, "octo-owner/site"), ['    "new.example.com",'])
+
+    def test_no_place(self):
+        for text, repo in (
+            (REPOS, "octo-owner/other"),
+            ('[repo]\n"a/b" = {}\n', "a/b"),
+            ('[egress]\nallow = "x"\n', ""),
+            ("egress = 1\n", ""),
+            ("[broken", ""),
+        ):
+            with self.assertRaises(ValueError, msg=text):
+                E.add_rule(text, repo, "new.example.com")
+
+    def test_suggestion(self):
+        for host, port, lan, rule in (
+            ("a.example.com", 443, False, "a.example.com"),
+            ("a.example.com", 80, False, "a.example.com"),
+            ("a.example.com", 8443, False, "a.example.com:8443"),
+            ("a.example.com", 443, True, ""),
+            ("203.0.113.7", 443, False, ""),
+            ("(not a host name)", 443, False, ""),
+            ("nas", 443, False, ""),
+        ):
+            self.assertEqual(E.suggestion(host, port, lan), rule)
+
+
 class Gate(unittest.TestCase):
     def setUp(self):
         tmp = tempfile.TemporaryDirectory()
@@ -57,6 +152,8 @@ class Gate(unittest.TestCase):
         self.addCleanup(patch.stop)
         r: Any = R.Runner.__new__(R.Runner)
         r.cfg = {"claude": {"image": "img"}, "egress": {"mode": "log"}}
+        r.readonly, r.state = False, self.home / "state"
+        r.state.mkdir()
         r.repos, r.work, r.args = {"o/app": {}}, self.home / "work", argparse.Namespace(dry_run=False)
         self.r = r
 
@@ -94,6 +191,11 @@ class Gate(unittest.TestCase):
         self.assertIn("--log-only", gate)
         self.assertIn("--read-only", gate)
         self.assertEqual(json.loads((self.logs / E.RECORD).read_text()), SEEN)
+        report = M.Metrics(self.r.state)
+        with report.db() as db:
+            rows = [dict(row) for row in db.execute("SELECT * FROM run_hosts ORDER BY host")]
+        self.assertEqual([(r["host"], r["repo"], r["times"]) for r in rows],
+                         [("nas.example.com", "o/app", 1), ("pypi.org", "o/app", 3)])  # fmt: skip
         after = self.podman[self.during :]
         self.assertEqual([c[:2] for c in after], [["stop", "--ignore"], ["network", "rm"]])
 

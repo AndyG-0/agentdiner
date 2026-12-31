@@ -282,6 +282,27 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/egress/rules": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** The addresses you asked to add to the settings */
+        get: operations["listEgressRules"];
+        put?: never;
+        /**
+         * Ask for a pull request on the settings repo that allows an address
+         * @description The runner opens it, or adds to the one that is still open. `GET /egress/rules` has the result.
+         */
+        post: operations["addEgressRule"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/tokens": {
         parameters: {
             query?: never;
@@ -1274,6 +1295,41 @@ export interface components {
             repos: string[];
             last: components["schemas"]["MetricsExample"];
         };
+        /** @description An address that runs asked for. */
+        MetricsAddress: {
+            host: string;
+            port: number;
+            /** @description The newest run that asked for it had it on its list. */
+            listed: boolean;
+            /** @description It is on a private network, not on the internet. */
+            private: boolean;
+            /** @description The rule that would add it. Empty: it is listed, or can't be added. */
+            rule: string;
+            runs: number;
+            times: number;
+            /** @description How many of those times there was no connection. */
+            failed: number;
+            repos: string[];
+            last: components["schemas"]["MetricsExample"];
+        };
+        EgressRules: {
+            /** @description What a rule can be for. */
+            repos: string[];
+            /** @description The newest first. */
+            requests: components["schemas"]["EgressRequest"][];
+        };
+        EgressRequest: {
+            /** @description `owner/name`. Empty: all repos. */
+            repo: string;
+            /** @description As in `config.toml` and `repos.toml`: a host (`api.example.com`), a domain with its subdomains (`.example.com`), either with a port, or `re:` and a regular expression. */
+            rule: string;
+            /** @enum {string} */
+            status: "pending" | "running" | "done" | "failed";
+            message: string;
+            /** @description The pull request. Empty: none. */
+            url: string;
+            created_at: string;
+        };
         /** @description What the queue used and got done */
         Metrics: {
             days: number;
@@ -1291,6 +1347,8 @@ export interface components {
             problems: components["schemas"]["MetricsProblems"];
             /** @description What runs couldn't use, the one that affected the most runs first. The first 40. null: the runner doesn't keep them yet. */
             tools: components["schemas"]["MetricsTool"][] | null;
+            /** @description What runs reached for on the network, those that aren't on the list first. The first 100. null: the runner doesn't keep them yet. */
+            addresses: components["schemas"]["MetricsAddress"][] | null;
             results: components["schemas"]["MetricsResult"][];
             fixes: components["schemas"]["MetricsFixes"];
             reviews: components["schemas"]["MetricsReviews"];
@@ -1863,6 +1921,57 @@ export interface operations {
                     force?: boolean;
                     /** @description For comment. */
                     text?: string;
+                };
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Message"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    listEgressRules: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["EgressRules"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    addEgressRule: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    /** @description `owner/name`. Empty: all repos. */
+                    repo: string;
+                    /** @description As in `config.toml` and `repos.toml`: a host (`api.example.com`), a domain with its subdomains (`.example.com`), either with a port, or `re:` and a regular expression. */
+                    rule: string;
                 };
             };
         };

@@ -304,6 +304,36 @@ class Reports(unittest.TestCase):
         self.assertEqual([(t["tool"], t["runs"], t["times"]) for t in got[1:]], [("psql", 1, 5), ("", 1, 1)])
         self.assertEqual(got[2]["last"], {"at": M.stamp(NOW - HOUR), "label": "", "url": ""})
 
+    def hosts(self, ago: float, *hosts: tuple, repo: str = "o/app", record: str = "egress.json") -> None:
+        keys = ("host", "port", "listed", "lan", "times", "failed")
+        seen = {"hosts": [dict(zip(keys, h, strict=True)) for h in hosts]}
+        self.store.add_hosts(f"d/{ago}", record, repo, seen, NOW - ago * HOUR)
+
+    def test_addresses(self) -> None:
+        self.call(9)
+        self.hosts(24 * 9, ("old.example.com", 443, False, False, 1, 0))  # before the period
+        self.hosts(9, ("cdn.example.com", 443, False, False, 2, 1), ("x.example.com", 8443, False, False, 1, 0))
+        self.hosts(9, ("cdn.example.com", 443, False, False, 1, 0), record="unit-egress.json")
+        self.hosts(5, ("cdn.example.com", 443, False, False, 1, 0), ("nas", 80, False, True, 9, 0), repo="o/web")
+        self.hosts(3, ("x.example.com", 8443, True, False, 1, 0), repo="")  # its rule was added meanwhile
+        self.task(5, id="i4-1", label="#4 New")
+        got = self.report()["addresses"]
+        last = {"at": M.stamp(NOW - 5 * HOUR), "label": "#4 New", "url": "#/task/4"}
+        want = {"host": "cdn.example.com", "port": 443, "listed": False, "private": False, "rule": "cdn.example.com"}
+        want |= {"runs": 2, "times": 4, "failed": 1, "repos": ["o/app", "o/web"], "last": last}
+        self.assertEqual(got[0], want)
+        self.assertEqual([(a["host"], a["listed"], a["rule"]) for a in got[1:]],
+                         [("nas", False, ""), ("x.example.com", True, "")])  # fmt: skip
+        self.assertEqual(got[2]["last"], {"at": M.stamp(NOW - 3 * HOUR), "label": "", "url": ""})
+
+    def test_a_file_of_version_3(self) -> None:
+        self.call(3)
+        self.assertEqual(self.report()["addresses"], [])
+        with self.store.change() as db:
+            db.execute("DROP TABLE run_hosts")
+            db.execute("PRAGMA user_version = 3")
+        self.assertIsNone(self.report()["addresses"])
+
     def test_a_file_of_version_2(self) -> None:
         self.call(3)
         self.assertEqual(self.report()["tools"], [])
@@ -316,7 +346,7 @@ class Reports(unittest.TestCase):
         self.call(3)
         self.task(4, "blocked")
         with self.store.change() as db:
-            for table in ("prs", "proposals", "causes", "call_ends", "call_tools"):
+            for table in ("prs", "proposals", "causes", "call_ends", "call_tools", "run_hosts"):
                 db.execute(f"DROP TABLE {table}")
             db.execute("PRAGMA user_version = 1")
         got = self.report()

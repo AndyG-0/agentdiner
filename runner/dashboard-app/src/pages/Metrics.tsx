@@ -1,6 +1,7 @@
 import {useState} from "react";
 import type {Schemas} from "../api/client";
 import {useMetrics} from "../api/queries";
+import {Addresses} from "../components/Addresses";
 import {Bars, type Colour, Columns, Figure, Table, WeekLines} from "../components/charts";
 import {SafeLink} from "../components/SafeLink";
 import {useTitle} from "../lib/hooks";
@@ -93,6 +94,7 @@ function Report({m}: {m: Metrics}) {
       <div className="grid">
         <Problems m={m} />
         <Tools tools={m.tools} />
+        <Addresses addresses={m.addresses} />
         <Results m={m} />
         <Weeks m={m} />
         <Sessions sessions={m.sessions} />

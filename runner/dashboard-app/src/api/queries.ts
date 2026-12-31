@@ -70,6 +70,14 @@ export const useMetrics = (days: Schemas["Metrics"]["days"]) => useQuery({
   placeholderData: keepPreviousData,
 });
 
+/** What was asked for with "Add to config". Only with local tasks: the requests are kept with them. */
+export const useEgressRules = (enabled: boolean) => useQuery({
+  queryKey: ["egress-rules"],
+  queryFn: ({signal}) => request("get", "/egress/rules", {}, signal),
+  enabled,
+  refetchInterval: ({state}) => state.data?.requests.some((r) => r.status === "pending" || r.status === "running") ? POLL : 60_000,
+});
+
 export const useTokens = () => useQuery({
   queryKey: ["tokens"],
   queryFn: ({signal}) => request("get", "/tokens", {}, signal),

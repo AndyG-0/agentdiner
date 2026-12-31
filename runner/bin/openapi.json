@@ -993,6 +993,76 @@
         }
       }
     },
+    "/egress/rules": {
+      "get": {
+        "operationId": "listEgressRules",
+        "summary": "The addresses you asked to add to the settings",
+        "x-scope": "owner",
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EgressRules"
+                }
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        }
+      },
+      "post": {
+        "operationId": "addEgressRule",
+        "summary": "Ask for a pull request on the settings repo that allows an address",
+        "description": "The runner opens it, or adds to the one that is still open. `GET /egress/rules` has the result.",
+        "x-scope": "owner",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "repo": {
+                    "type": "string",
+                    "description": "`owner/name`. Empty: all repos."
+                  },
+                  "rule": {
+                    "type": "string",
+                    "description": "As in `config.toml` and `repos.toml`: a host (`api.example.com`), a domain with its subdomains (`.example.com`), either with a port, or `re:` and a regular expression.",
+                    "minLength": 1,
+                    "maxLength": 200
+                  }
+                },
+                "required": [
+                  "repo",
+                  "rule"
+                ],
+                "additionalProperties": false
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Message"
+                }
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        }
+      }
+    },
     "/tokens": {
       "get": {
         "operationId": "listTokens",
@@ -4702,6 +4772,127 @@
         ],
         "additionalProperties": false
       },
+      "MetricsAddress": {
+        "type": "object",
+        "description": "An address that runs asked for.",
+        "properties": {
+          "host": {
+            "type": "string"
+          },
+          "port": {
+            "type": "integer"
+          },
+          "listed": {
+            "type": "boolean",
+            "description": "The newest run that asked for it had it on its list."
+          },
+          "private": {
+            "type": "boolean",
+            "description": "It is on a private network, not on the internet."
+          },
+          "rule": {
+            "type": "string",
+            "description": "The rule that would add it. Empty: it is listed, or can't be added."
+          },
+          "runs": {
+            "type": "integer"
+          },
+          "times": {
+            "type": "integer"
+          },
+          "failed": {
+            "type": "integer",
+            "description": "How many of those times there was no connection."
+          },
+          "repos": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "last": {
+            "$ref": "#/components/schemas/MetricsExample"
+          }
+        },
+        "required": [
+          "host",
+          "port",
+          "listed",
+          "private",
+          "rule",
+          "runs",
+          "times",
+          "failed",
+          "repos",
+          "last"
+        ],
+        "additionalProperties": false
+      },
+      "EgressRules": {
+        "type": "object",
+        "properties": {
+          "repos": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "What a rule can be for."
+          },
+          "requests": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/EgressRequest"
+            },
+            "description": "The newest first."
+          }
+        },
+        "required": [
+          "repos",
+          "requests"
+        ],
+        "additionalProperties": false
+      },
+      "EgressRequest": {
+        "type": "object",
+        "properties": {
+          "repo": {
+            "type": "string",
+            "description": "`owner/name`. Empty: all repos."
+          },
+          "rule": {
+            "type": "string",
+            "description": "As in `config.toml` and `repos.toml`: a host (`api.example.com`), a domain with its subdomains (`.example.com`), either with a port, or `re:` and a regular expression."
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "pending",
+              "running",
+              "done",
+              "failed"
+            ]
+          },
+          "message": {
+            "type": "string"
+          },
+          "url": {
+            "type": "string",
+            "description": "The pull request. Empty: none."
+          },
+          "created_at": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "repo",
+          "rule",
+          "status",
+          "message",
+          "url",
+          "created_at"
+        ],
+        "additionalProperties": false
+      },
       "Metrics": {
         "type": "object",
         "description": "What the queue used and got done",
@@ -4754,6 +4945,16 @@
               "$ref": "#/components/schemas/MetricsTool"
             },
             "description": "What runs couldn't use, the one that affected the most runs first. The first 40. null: the runner doesn't keep them yet."
+          },
+          "addresses": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "$ref": "#/components/schemas/MetricsAddress"
+            },
+            "description": "What runs reached for on the network, those that aren't on the list first. The first 100. null: the runner doesn't keep them yet."
           },
           "results": {
             "type": "array",
@@ -4849,6 +5050,7 @@
           "before",
           "problems",
           "tools",
+          "addresses",
           "results",
           "fixes",
           "reviews",

@@ -3710,6 +3710,8 @@ class Runner:
         out = [f"task {t['number']} is in progress" for t in local.find("number", label="in-progress")]
         out += [f"the {a['kind']} you asked for on {a['repo']}#{a['number']} isn't done yet"
                 for s in ("running", "pending") for a in local.pr_actions(status=s)]
+        out += [f"the address rule {r['rule']} you asked for isn't added yet"
+                for s in ("running", "pending") for r in local.rule_requests(status=s)]
         if chat := local.next_chat():
             out.append(f"your message on task {chat['number']} has no answer yet")
         out += [f"task {n} has a workflow commit waiting for your approval"
@@ -5667,7 +5669,18 @@ class Runner:
             else:
                 (logdir / (record or egress.RECORD)).write_text(json.dumps(seen, indent=1) + "\n")
                 log.info("%s egress: %s", name, egress.summary(seen))
+                self.note_hosts(logdir, record or egress.RECORD, repo, seen)
         shutil.rmtree(folder, ignore_errors=True)
+
+    def note_hosts(self, logdir: Path, record: str, repo: str | None, seen: dict) -> None:
+        """Keep which addresses a run asked for, for the Metrics page. Best effort, as note_call()."""
+        if self.readonly:
+            return
+        try:
+            load_metrics().Metrics(self.state).add_hosts(f"{logdir.parent.name}/{logdir.name}", record, repo or "", seen,
+                                                         utcnow())
+        except Exception as e:  # noqa: BLE001
+            log.warning("metrics: addresses not recorded: %s", str(e)[-300:])
 
     def stream_with_mcp(self, conf, run_id: str, *args):
         """stream_container, with the folder that holds the servers' secrets for as long as it runs."""
@@ -5735,8 +5748,8 @@ class Runner:
         return {**rules, "allow": [*rules["allow"], *(self.repo_cfg(repo) or {}).get("allowed_tools", [])]}
 
     def import_metrics(self) -> None:
-        """Once each: fill the metrics from the logs of the runs before they were kept, before their ends were, and
-        before the tools they couldn't use were."""
+        """Once each: fill the metrics from the logs of the runs before they were kept, before their ends were, before
+        the tools they couldn't use were, and before the addresses they asked for were."""
         if self.readonly:
             return
         try:
@@ -5749,6 +5762,8 @@ class Runner:
             if not metrics.tools_read():
                 n = metrics.read_tools(self.logs, self.tool_rules)
                 log.info("metrics: read from the logs that %d runs couldn't use a tool", n)
+            if not metrics.hosts_read():
+                log.info("metrics: read %d records of egress gates from the logs", metrics.read_hosts(self.logs))
         except Exception as e:  # noqa: BLE001  (the next run tries again)
             log.warning("metrics: old runs not read: %s", str(e)[-300:])
 
@@ -7293,7 +7308,77 @@ class Runner:
                     status, message = "failed", f"GitHub refused it: {str(e).strip()[-300:]}"
                 log.info("%s from the dashboard: %s", name, status)
                 self.tasks.finish_pr_action(action["id"], status, message)
+            self.rule_requests()
         return 0
+
+    def rule_requests(self) -> None:
+        """Do what the owner asked for with "Add to config" on the Metrics page."""
+        for left in self.tasks.rule_requests(status="running"):  # its process died
+            self.tasks.finish_rule_request(left["id"], "failed", "Interrupted. Look at the open PRs of the settings repo "
+                                           "before you try again.")
+        while asked := self.tasks.next_rule_request():
+            url = ""
+            try:
+                status, (message, url) = "done", self.propose_rule(asked)
+            except RunnerError as e:
+                status, message = "failed", str(e)
+            except Exception as e:  # noqa: BLE001  (GitHub said no, or can't be reached)
+                log.warning("address rule failed: %s", str(e)[-300:])
+                status, message = "failed", f"GitHub refused it: {str(e).strip()[-300:]}"
+            log.info("address rule %s from the dashboard: %s", asked["rule"], status)
+            self.tasks.finish_rule_request(asked["id"], status, message, url)
+
+    def propose_rule(self, asked: dict) -> tuple[str, str]:
+        """A PR on the settings repo that adds this egress rule, or a commit on the one that is still open. Returns what to
+        tell the owner, and its address. Everything is checked again: the request comes from a web page."""
+        import egress
+        rule, repo = asked["rule"], asked["repo"]
+        at = parse_time(asked["created_at"])
+        if not at or utcnow() - at > dt.timedelta(minutes=PR_ACTION_MAX_AGE_MIN):
+            raise RunnerError("This waited too long, so nothing was done. Try again.")
+        if (asked["actor"] or "").lower() != self.owner.lower():
+            raise RunnerError("Only the owner can ask for this.")
+        cfg = self.repo_cfg(repo) if repo else {}
+        if cfg is None or not cfg.get("enabled", True):
+            raise RunnerError(f"{repo} isn't an enabled repo in repos.toml.")
+        if problem := egress.rule_problem(rule):
+            raise RunnerError(problem)
+        q, path, scope = self.queue_repo, "repos.toml" if repo else "config.toml", repo or "all repos"
+        default = self.default_branch(q)
+        prs = self.gh_json("pr", "list", "-R", q, "--state", "open", "--author", self.bot,
+                           "--json", "number,url,headRefName", "--limit", "50") or []
+        prefix = f"{N.BRANCH_PREFIX}egress-"
+        open_pr = next((p for p in prs if p["headRefName"].startswith(prefix)), None)
+        branch = open_pr["headRefName"] if open_pr else f"{prefix}{utcnow():%Y%m%d-%H%M%S}"
+        validate_push_ref(branch, default)
+        base = branch if open_pr else self.gh("api", f"repos/{q}/git/ref/heads/{default}", "--jq", ".object.sha").strip()
+        cur = self.gh_json("api", f"repos/{q}/contents/{path}?ref={base}")
+        old = base64.b64decode(cur["content"]).decode("utf-8")
+        try:
+            new = egress.add_rule(old, repo, rule)
+        except ValueError as e:
+            raise RunnerError(f"{path} can't be changed automatically: {e}") from None
+        if new == old:
+            return ("It is already in the open PR." if open_pr else f"{path} has it already."), (open_pr or {}).get("url", "")
+        if not open_pr:
+            self.gh_write(f"create branch {q}:{branch}", "api", "-X", "POST", f"repos/{q}/git/refs",
+                          "-f", f"ref=refs/heads/{branch}", "-f", f"sha={base}")
+        self.gh_write(f"add an egress rule on {branch}", "api", "-X", "PUT", f"repos/{q}/contents/{path}",
+                      "-f", f"message=egress: allow {rule} for {scope}",
+                      "-f", f"content={base64.b64encode(new.encode()).decode()}", "-f", f"branch={branch}",
+                      "-f", f"sha={cur['sha']}")
+        what = f"`{rule}` for {scope} (`{path}`)"
+        if open_pr:
+            self.pr_comment(q, open_pr["number"], f"Added {what}.")
+            return "Added to the open PR. Merge it on GitHub.", open_pr["url"]
+        body = (f"{MARKER}\n@{self.owner} asked for this on the dashboard's Metrics page. It adds to what the agents' "
+                f"containers may reach:\n\n- {what}\n\nMore rules are added to this PR until it is merged or closed. "
+                f"It changes the settings, so only you can merge it, here on GitHub.")
+        url = self.gh_write(f"open egress PR {q} {branch}", "pr", "create", "-R", q, "--base", default, "--head", branch,
+                            "--title", "Egress: addresses the agents may reach", "--body-file", "-", input=body).strip()
+        if url:
+            self.request_review(q, url)
+        return "PR opened. Merge it on GitHub.", url
 
     def pr_action(self, action: dict) -> str:
         """Do one request; returns what to tell the owner. Everything is checked again on GitHub first: the request

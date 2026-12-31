@@ -1,6 +1,7 @@
 """Tests for the task store (runner/bin/tasks.py). Run: python3 -m unittest discover -s runner/tests"""
 
 import argparse
+import base64
 import datetime as dt
 import importlib.util
 import json
@@ -270,6 +271,108 @@ class LocalCase(unittest.TestCase):
         return tasks.LocalTasks(self.path, owner="owner", bot="bot", actor=actor, **kw)
 
 
+class RuleRequests(LocalCase):
+    """ "Add to config" on the Metrics page, and `runner.py --pr-actions` opening the PR."""
+
+    def setUp(self) -> None:
+        super().setUp()
+        self.files = {
+            "config.toml": '[egress]\nmode = "log"\nallow = []\n',
+            "repos.toml": '[repo."o/app"]\npriority = 1\n',
+        }
+        self.prs: list[dict] = []
+        self.writes: list[tuple] = []
+        self.read_at: list[str] = []
+        r: Any = runner.Runner.__new__(runner.Runner)
+        r.owner, r.bot, r.readonly, r.queue_repo, r.state = "owner", "bot", False, "owner/queue", self.state
+        r.cfg = {"tasks": {"store": "local"}}
+        r.repos, r.new_repos = {"o/app": {}, "o/off": {"enabled": False}, "o/new": {}}, {}
+        r._tasks = self.bot
+        tasks.use_store(self.state, "local")
+
+        def gh_json(*args: str, check_ok: bool = False) -> Any:
+            if args[0] == "pr":
+                return self.prs
+            path, _, ref = args[1].removeprefix("repos/owner/queue/contents/").partition("?ref=")
+            self.read_at.append(ref)
+            return {"content": base64.b64encode(self.files[path].encode()).decode(), "sha": f"blob-{path}"}
+
+        def gh_write(desc: str, *args: str, input: str | None = None, check: bool = True) -> str:
+            self.writes.append((args, input))
+            return "https://github.com/owner/queue/pull/3\n" if args[:2] == ("pr", "create") else ""
+
+        r.gh_json, r.gh_write, r.gh = gh_json, gh_write, lambda *a, **kw: "main-sha\n"
+        r.default_branch = lambda repo: "main"
+        r.request_review = r.pr_comment = mock.Mock()
+        self.r = r
+
+    def ask(self, rule: str, repo: str = "", by: Any = None) -> dict:
+        (by or self.owner).request_rule(repo, rule)
+        self.assertEqual(self.r.pr_actions(), 0)
+        return self.owner.rule_requests()[0]
+
+    def put(self) -> dict[str, str]:
+        """The fields of the last commit."""
+        args = next(a for a, _ in reversed(self.writes) if "PUT" in a)
+        got = dict(a.split("=", 1) for a in args if "=" in a)
+        return {**got, "path": args[3], "text": base64.b64decode(got["content"]).decode()}
+
+    def test_opens_a_pr(self) -> None:
+        got = self.ask("cdn.example.com")
+        self.assertEqual((got["status"], got["url"]), ("done", "https://github.com/owner/queue/pull/3"))
+        put = self.put()
+        self.assertEqual(put["text"], '[egress]\nmode = "log"\nallow = ["cdn.example.com"]\n')
+        self.assertEqual((put["path"], put["sha"]), ("repos/owner/queue/contents/config.toml", "blob-config.toml"))
+        self.assertTrue(put["branch"].startswith("agent/egress-"))
+        self.assertIn(f"ref=refs/heads/{put['branch']}", self.writes[0][0])
+        self.assertEqual(self.read_at, ["main-sha"])
+        args, body = self.writes[-1]
+        self.assertEqual((args[:2], args[args.index("--head") + 1]), (("pr", "create"), put["branch"]))
+        self.assertTrue(body.startswith(runner.MARKER))
+        self.assertIsNone(runner.auto_merge_category(put["branch"], None, "bot"))  # the owner merges it
+
+    def test_adds_to_the_open_pr(self) -> None:
+        self.prs = [{"number": 2, "url": "u2", "headRefName": "agent/12-fix"}]
+        self.prs.append({"number": 3, "url": "u3", "headRefName": "agent/egress-20261231-000000"})
+        got = self.ask("cdn.example.com", "o/app")
+        self.assertEqual((got["status"], got["url"]), ("done", "u3"))
+        self.assertEqual(self.put()["text"], '[repo."o/app"]\npriority = 1\negress = ["cdn.example.com"]\n')
+        self.assertEqual((len(self.writes), self.read_at), (1, ["agent/egress-20261231-000000"]))
+        self.r.pr_comment.assert_called_once()
+
+    def test_has_it_already(self) -> None:
+        self.files["config.toml"] = '[egress]\nallow = ["cdn.example.com"]\n'
+        self.assertEqual(self.ask("cdn.example.com")["message"], "config.toml has it already.")
+        self.assertEqual(self.writes, [])
+
+    def test_refused(self) -> None:
+        for rule, repo, say in (
+            ("192.0.2.7", "", "host name"),
+            ("cdn.example.com", "o/off", "enabled"),
+            ("cdn.example.com", "o/unknown", "enabled"),
+            ("cdn.example.com", "o/new", "can't be changed"),  # not in the file on GitHub
+        ):
+            got = self.ask(rule, repo)
+            self.assertEqual(got["status"], "failed")
+            self.assertIn(say, got["message"])
+        self.assertIn("Only the owner", self.ask("cdn.example.com", by=self.bot)["message"])
+        with mock.patch.object(tasks, "stamp", return_value="2020-01-01T00:00:00Z"):
+            self.owner.request_rule("", "cdn.example.com")
+        self.r.pr_actions()
+        self.assertIn("too long", self.owner.rule_requests()[0]["message"])
+        self.assertEqual(self.writes, [])
+
+    def test_github_says_no_and_interrupted(self) -> None:
+        self.r.gh_write = mock.Mock(side_effect=RuntimeError("HTTP 422"))
+        self.assertIn("HTTP 422", self.ask("cdn.example.com")["message"])
+        self.owner.request_rule("", "cdn.example.com")
+        with self.assertRaises(tasks.Conflict):
+            self.owner.request_rule("", "cdn.example.com")
+        self.assertIsNotNone(self.bot.next_rule_request())  # its process dies here
+        self.assertEqual(self.r.pr_actions(), 0)
+        self.assertIn("Interrupted", self.owner.rule_requests()[0]["message"])
+
+
 class PRRequests(LocalCase):
     """What the dashboard asks for on a project PR, and `runner.py --pr-actions` doing it."""
 
@@ -447,9 +550,10 @@ class PRRequests(LocalCase):
     def test_a_dry_run_reads_a_database_from_before(self) -> None:
         with sqlite3.connect(self.path) as db:
             db.executescript(
-                "DROP TABLE pr_comments; DROP TABLE pr_actions; UPDATE meta SET value = 1 WHERE key = 'schema'"
+                "DROP TABLE pr_comments; DROP TABLE pr_actions; DROP TABLE rule_requests; UPDATE meta SET value = 1 WHERE key = 'schema'"
             )
         self.assertEqual(self.store("bot", readonly=True).pr_comments("o/app", best_effort=True), {})
+        self.assertEqual(self.store("bot").rule_requests(), [])
         self.assertEqual(self.store("bot").pr_actions(), [])  # opened for writing: the tables are added
 
     def test_a_database_from_before_the_chat(self) -> None:

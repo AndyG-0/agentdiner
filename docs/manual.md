@@ -880,7 +880,7 @@ npm run check                                    # API types, typecheck, lint, t
 - **PR buttons** only store a request. The dashboard then starts `agent-actions`, a service that runs
   `runner.py --pr-actions`, checks the PR on GitHub again and does it with the bot's token. It doesn't wait for a
   running task. If the service can't start, the runner does it at its next sync. A merge or hold request older than 30
-  minutes is dropped.
+  minutes is dropped. *Add to config* on the Metrics page works the same way.
 - **Messages on a task** are stored the same way, and `agent-chat` (`runner.py --chat`) answers them, with its own lock
   next to `agentdiner`. It keeps each conversation's Claude session in `work/chats/<task>/` for 7 days. After that,
   or when the chat's rules or memory change, it starts a new session and reads the conversation from the database again. Work that a message asks for is stored too. The dashboard starts
@@ -1177,8 +1177,15 @@ it.
   (`"example.com:8443"`), or a regular expression for the whole host name (`'re:cdn[0-9]+\.example\.com'`, in single
   quotes). IP addresses are refused, so that those of your home network stay out of git.
 - **What it saw** is in `egress.json` in the run's log folder: host, port, how often, whether it is on the list, and
-  whether it is on a private network (`lan`). `runner.log` gets one line per run with the addresses that aren't on the
+  whether it is on a private network (`lan`). The [Metrics](#metrics) page adds them up. `runner.log` gets one line per run with the addresses that aren't on the
   list. The proxy sees host names, not what is sent, and no paths of `https://` addresses.
+- **To add an address,** open *Addresses agents asked for* on the dashboard's Metrics page:
+  - *Add to config* opens a pull request on your settings repo, for one repo or for all. Rules you add before you merge
+    it go into the same one. It changes the settings, so only you can merge it, on GitHub. It needs
+    [tasks on the server](#where-tasks-live).
+  - *Copy as TOML* gives the lines for all addresses that aren't on the list, to paste them yourself.
+  - Addresses on a private network can't be added there. An agent can be tricked into asking for an address, so add only
+    what the repo needs.
 - **Programs that ignore `HTTP_PROXY` and `HTTPS_PROXY` have no network**, such as `git` over SSH or a database client.
   If a repo needs one, set the mode to `"off"`.
 - **If the proxy can't start**, the run goes on with an ordinary network, and `runner.log` says why
@@ -1193,6 +1200,7 @@ The dashboard's **Metrics** page (the chart icon at the top) shows the last 7, 3
 | Totals | Finished tasks, opened PRs, agent time and estimated cost, compared with the same number of days before once those are recorded |
 | Problem points | The tasks that stopped before they were done (failed, or waiting for you), by why: how many, how many in the period before, the time and cost of their runs, and the newest one. Stops by a usage limit don't count. |
 | Tools agents couldn't use | Commands that the permission rules refused, or that aren't in the image: in how many runs, how often, in which repos, and the newest one. See below. |
+| Addresses agents asked for | What runs reached for on the network, those not on the list first: in how many runs, how often, in which repos, and the newest one. See [What a run may reach](#what-a-run-may-reach). |
 | Results over time | How tasks ended, per day (per week from 90 days on) |
 | Weekly usage | How much of the weekly limit was used, from reset to reset, with the burn window shaded. If Claude Code doesn't report that limit: the estimated cost per week. |
 | Tasks per session | Tasks finished in each 5-hour session in which Claude ran |
@@ -1230,6 +1238,7 @@ The dashboard's **Metrics** page (the chart icon at the top) shows the last 7, 3
 | `tasks` | One finished task: kind, repo, outcome, link and time |
 | `call_ends` | How Claude Code said a run ended, and its number of turns |
 | `call_tools` | One command that a run couldn't use, why (`refused` or `missing`), and how many times |
+| `run_hosts` | One address that a run asked for: host, port, whether its list had it, how many times, and how many of those failed |
 | `causes` | Why the runner refused what a task made, or couldn't clone its repo |
 | `limits` | How much of a usage limit was used, each time a run reported a change |
 | `burns` | One [session burn](#burning-one-session) |

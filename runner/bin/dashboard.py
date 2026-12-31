@@ -325,6 +325,7 @@ class Dashboard:
                     "tasks.py",
                     "metrics.py",
                     "tool_problems.py",
+                    "egress.py",
                     "dashboard_tasks.py",
                     "dashboard_metrics.py",
                     "mcp_servers.py",
@@ -504,6 +505,12 @@ class Dashboard:
             message += " The runner does it at its next sync."
         return {"message": message}
 
+    def add_rule(self, data: dict) -> dict:
+        message = self.writable_desk().add_rule(data)
+        if not self.start_helper(ACTIONS_SERVICE):
+            message += " The runner does it at its next sync."
+        return {"message": message}
+
     def pr(self, desk: T.Desk, repo: str, number: int) -> dict:
         view = desk.pr(repo, number)
         waiting = self.pr_waits(view, view.pop("todo", None) or {}, dt.datetime.now(dt.UTC))
@@ -612,7 +619,8 @@ class Dashboard:
             desk = self.desk()
             if not desk or self.store_problem():
                 return
-            if desk.store.pr_actions(status="pending", limit=1):
+            store = desk.store
+            if store.pr_actions(status="pending", limit=1) or store.rule_requests(status="pending", limit=1):
                 self.start_helper(ACTIONS_SERVICE)
             if desk.chat and desk.store.next_chat() and not self.probe.chat_wait(now, desk.store):
                 self.start_helper(CHAT_SERVICE)

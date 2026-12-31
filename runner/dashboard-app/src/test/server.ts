@@ -52,6 +52,10 @@ export const metrics = (some: Partial<Schemas["Metrics"]> = {}): Schemas["Metric
   tools: [
     {tool: "uvx actionlint", problem: "refused", runs: 4, times: 6, repos: ["me/app", "me/site"], last: {at: "2026-01-05T06:00:00Z", label: "#5 Fix the login", url: "#/task/5"}},
     {tool: "psql", problem: "missing", runs: 1, times: 2, repos: ["me/app"], last: {at: "2026-01-04T06:00:00Z", label: "", url: ""}}],
+  addresses: [
+    {host: "cdn.example.com", port: 443, listed: false, private: false, rule: "cdn.example.com", runs: 3, times: 9, failed: 0, repos: ["me/app"], last: {at: "2026-01-05T06:00:00Z", label: "#5 Fix the login", url: "#/task/5"}},
+    {host: "nas.example.com", port: 8080, listed: false, private: true, rule: "", runs: 1, times: 2, failed: 2, repos: [], last: {at: "2026-01-04T06:00:00Z", label: "", url: ""}},
+    {host: "pypi.org", port: 443, listed: true, private: false, rule: "", runs: 5, times: 40, failed: 0, repos: ["me/app", "me/site"], last: {at: "2026-01-05T06:00:00Z", label: "#5 Fix the login", url: "#/task/5"}}],
   results: [{day: "2026-01-05", pr: 7, done: 2, blocked: 1, limit: 0, failed: 2}],
   fixes: {reasons: [{reason: "ci", times: 3, prs: 2}], merged: 5, at_once: 3},
   reviews: {clean: 3, low: 0, medium: 1, high: 0},
