@@ -22,6 +22,10 @@ RUN corepack enable
 ENV COREPACK_ENABLE_DOWNLOAD_PROMPT=0 UV_LINK_MODE=copy
 
 RUN npm install -g "@anthropic-ai/claude-code@${CLAUDE_CODE_VERSION}" && npm cache clean --force
+# Its login is in its environment, which any command that it runs could read from /proc. Linux refuses that for a program
+# whose file can't be read, only run. (CLAUDE_CODE_SUBPROCESS_ENV_SCRUB=1 needs mounts that a rootless container refuses.)
+RUN bin="$(readlink -f "$(command -v claude)")" && chmod 711 "$bin" \
+ && setpriv --reuid=1000 --regid=1000 --clear-groups sh -c '! test -r "$1" && HOME=/tmp claude --version' sh "$bin"
 
 # The parts not everyone needs ([container] extras): "browser" is Playwright with Chromium, "blender" is Blender and cwebp.
 ARG EXTRAS="browser blender"

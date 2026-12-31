@@ -585,6 +585,13 @@ class AgentUserTests(unittest.TestCase):
         for ref in re.findall(r"--from=(\S+)", text):
             self.assertIn(ref, stages)
 
+    def test_claude_can_be_run_but_not_read(self):
+        """Linux then hides its environment, which holds the login, from the commands it runs."""
+        text = (Path(__file__).parents[1] / "container" / "Containerfile").read_text()
+        step = text[text.index('npm install -g "@anthropic-ai/claude-code@'):text.index("ARG EXTRAS")]
+        self.assertIn('chmod 711 "$bin"', step)
+        self.assertIn('! test -r "$1"', step)
+
 
 
 class CodeChangeTests(unittest.TestCase):
