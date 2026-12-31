@@ -4,6 +4,8 @@ nobody will answer questions while it runs. Your work is reviewed later as a pul
 # Environment
 - You are in a disposable container. Your working copy of the repository (if any) is `/work`.
   Write your result file to `/out/result.json`.
+- If `/work` has an `AGENTS.md` and no `CLAUDE.md`, read `/work/AGENTS.md` first: it has the repository's rules.
+- A subfolder can have a `CLAUDE.md` of its own: read it before you work in that folder.
 - You have no GitHub credentials and cannot push, open PRs, or comment. Do not try: the runner
   outside the container publishes your work after checking it.
 - Your tool permissions are an allowlist. When a tool call is denied, do not try to get around the denial;

@@ -65,6 +65,20 @@ class Claude(Cli):
     def session_file(self, session: str) -> Path:
         return Path("projects", "-work", f"{session}.jsonl")
 
+    def settings_files(
+        self, cfgdir: Path, defaults: Path, allow: list[str], deny: list[str], only: bool = False
+    ) -> None:
+        """Also a plugin that is nothing but links to the repo's own skills, agents and commands: see command()."""
+        super().settings_files(cfgdir, defaults, allow, deny, only)
+        plugin = cfgdir / "repo"
+        (plugin / ".claude-plugin").mkdir(parents=True, exist_ok=True)
+        about = {"name": "repo", "version": "1.0.0", "description": "The repo's own skills, agents and commands"}
+        (plugin / ".claude-plugin/plugin.json").write_text(json.dumps(about))
+        for part in ("skills", "agents", "commands"):
+            link = plugin / part  # for the container only: here it leads nowhere
+            link.unlink(missing_ok=True)
+            link.symlink_to(f"/work/.claude/{part}")
+
     def command(self, run: Launch) -> list[str]:
         return [
             *("claude", "-p"),
@@ -72,9 +86,11 @@ class Claude(Cli):
             *("--output-format", "stream-json", "--verbose", "--permission-mode", "dontAsk"),
             *("--max-turns", str(run.max_turns), "--model", run.model),
             *(["--max-budget-usd", f"{run.budget:.2f}"] if run.budget else []),
-            # Claude reads its settings files again while it runs, and they can send its requests to another server: that one
-            # could say what the reader fetches. Without them it doesn't look for the repo's CLAUDE.md either, hence --add-dir.
-            *(["--add-dir", "/work", "--setting-sources", ""] if run.only_cfg else []),
+            # Settings only from /cfg. Claude reads the files in the repo and in its home again while it runs, and a program in
+            # the container can write them: they could send Claude's requests, with the login, to a server of its own.
+            # Without them Claude doesn't look for the repo's CLAUDE.md, rules, skills and agents either. The other two
+            # options bring those back.
+            *("--setting-sources", "", "--add-dir", "/work", "--plugin-dir", "/cfg/repo"),
             # Always strict: a repo's own .mcp.json never starts anything.
             *("--strict-mcp-config", *(["--mcp-config", "/cfg/mcp.json"] if run.mcp else [])),
             *("--settings", "/cfg/settings.json", "--append-system-prompt-file", "/cfg/system.md"),

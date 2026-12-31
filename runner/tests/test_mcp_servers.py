@@ -274,7 +274,7 @@ class Containers(Folders):
 
     def container(self, cmd: list, name: str, timeout: float, stdin: str, stream: Path) -> tuple:
         mounts = {m.split(":")[1]: Path(m.split(":")[0]) for m in cmd if str(m).endswith(":ro,Z")}
-        self.cfg = {p.name: p.read_text() for p in mounts["/cfg"].iterdir()}
+        self.cfg = {p.name: p.read_text() for p in mounts["/cfg"].iterdir() if p.is_file()}
         folder = mounts.get("/mcp-auth")
         self.auth = {p.name: p.read_text() for p in folder.iterdir()} if folder else {}
         if folder:
