@@ -1,7 +1,7 @@
 import {useDeferredValue, useEffect, useState} from "react";
 import {Link, Outlet, useParams} from "react-router";
 import type {Schemas} from "../api/client";
-import {type TaskState, useTasks} from "../api/queries";
+import {type TaskState, useForms, useTasks} from "../api/queries";
 import {List, Pending, nothing} from "../components/bits";
 import {TaskItem} from "../components/items";
 import {useTitle, useWide} from "../lib/hooks";
@@ -47,8 +47,14 @@ function TaskList({current}: {current?: number}) {
   const query = useTasks(filters.state, useDebounced(filters.q, 250));
   const all = useDeferredValue(query.data?.tasks ?? []);
   const rows = all.filter((r) => r.status !== "proposal"); // they have their own page
-  const proposals = filters.q ? all.length - rows.length : 0;
+  // The page of proposals is linked if a search or a repo has some: a repo can have nothing else.
+  const proposals = filters.q || filters.repo
+    ? all.filter((r) => r.status === "proposal" && (!filters.repo || r.repo === filters.repo)).length : 0;
   const found = rows.filter((r) => KEYS.every((k) => !filters[k] || r[k] === filters[k]));
+  // Every enabled repo can be chosen, also one without a task in this list.
+  const repos = useForms().data?.repos ?? [];
+  const choices = (key: Key) =>
+    [...new Set([...(key === "repo" ? repos : []), ...rows.map((r) => r[key]), filters[key]])].filter(Boolean).sort();
   const more = query.data?.more ?? 0;
   useTitle(current ? undefined : "Tasks · agentdiner");
   return (
@@ -64,7 +70,7 @@ function TaskList({current}: {current?: number}) {
         {KEYS.map((key) => (
           <select key={key} aria-label={key === "effort" ? "type" : key} value={filters[key]} onChange={(e) => change({[key]: e.target.value})}>
             <option value="">{ANY[key]}</option>
-            {[...new Set([...rows.map((r) => r[key]), filters[key]])].filter(Boolean).sort().map((value) =>
+            {choices(key).map((value) =>
               <option key={value} value={value}>{nameOf(key, value)}</option>)}
           </select>
         ))}
