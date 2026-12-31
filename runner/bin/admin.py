@@ -118,7 +118,8 @@ def system_checks(need_gb: int) -> list[Check]:
     elif sh("loginctl", "show-user", user, "-p", "Linger", "--value").stdout.strip() != "yes":
         out.append(fail("the user's services stop when it logs out", f"As root: loginctl enable-linger {user}"))
     else:
-        out.append(ok("systemd runs this user's services"))
+        run = Path(os.environ.get("XDG_RUNTIME_DIR") or f"/run/user/{os.getuid()}")
+        out.append(_bus_check(run, user))
     missing = [f for f in ("/etc/subuid", "/etc/subgid") if not _has_ids(Path(f), user)]
     if missing:
         hint = f"As root: usermod --add-subuids 200000-265535 --add-subgids 200000-265535 {user}"
@@ -127,6 +128,18 @@ def system_checks(need_gb: int) -> list[Check]:
         out.append(fail("git is not installed"))
     out += [_gh_check(), *_podman_checks(need_gb)]
     return out
+
+
+def _bus_check(run: Path, user: str) -> Check:
+    """Podman starts containers through the user's D-Bus. It isn't there if its package came after the user's services
+    had started, and Podman then fails with `sd-bus call: Interactive authentication required`."""
+    if (run / "bus").exists():
+        return ok("systemd runs this user's services")
+    return fail(
+        f"{user} has no D-Bus session, so podman can't start containers",
+        "As root: install the package dbus-user-session (Debian, Ubuntu),\n"
+        f"then run `systemctl restart user@{os.getuid()}` and log in again",
+    )
 
 
 def _has_ids(file: Path, user: str) -> bool:

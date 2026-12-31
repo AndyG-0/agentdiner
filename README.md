@@ -44,6 +44,13 @@ The agent's image is built on your server. No image is published.
 
 ## Install
 
+Install what it needs. On Debian 13 or Ubuntu 26.04:
+
+```sh
+sudo apt update
+sudo apt install git gh podman systemd-container dbus-user-session
+```
+
 Give the runner a user of its own, one that can't become root, and log in as that user:
 
 ```sh

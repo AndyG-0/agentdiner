@@ -558,6 +558,14 @@ class SystemTests(unittest.TestCase):
     def test_a_check_never_breaks(self) -> None:
         self.assertTrue(A.system_checks(0))
 
+    def test_a_missing_dbus_session_is_named(self) -> None:
+        with tempfile.TemporaryDirectory() as run:
+            missing = A._bus_check(Path(run), "me")
+            self.assertEqual(missing.level, "fail")
+            self.assertIn("dbus-user-session", missing.hint)
+            (Path(run) / "bus").touch()
+            self.assertEqual(A._bus_check(Path(run), "me").level, "ok")
+
     def test_the_bots_account(self) -> None:
         head = "HTTP/2.0 200 OK\r\nX-Oauth-Scopes: repo, workflow\r\n\r\n"
         answer = subprocess.CompletedProcess([], 0, head + '{"login": "b", "id": 1}', "")
