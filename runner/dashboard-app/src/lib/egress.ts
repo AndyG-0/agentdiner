@@ -4,8 +4,9 @@ export type Address = Schemas["MetricsAddress"];
 
 const quote = (rule: string) => JSON.stringify(rule);
 
-/** An address as people write it: the port only if it isn't a usual one. */
-export const addressName = (a: Pick<Address, "host" | "port">) => a.port === 80 || a.port === 443 ? a.host : `${a.host}:${a.port}`;
+/** An address as people write it: the port only if it isn't a usual one, and before the path if there is one. */
+export const addressName = (a: Pick<Address, "host" | "port">) =>
+  a.port === 80 || a.port === 443 ? a.host : a.host.replace(/(?=\/)|$/, `:${a.port}`);
 
 /** The lines for the settings that allow these addresses: per repo, or for all of them if a run without a repo asked. */
 export function asToml(addresses: Address[]): string {

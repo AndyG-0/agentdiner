@@ -39,6 +39,48 @@ class Rules(unittest.TestCase):
         own = ["api.example.org", "mcp.example.com:443", "192.0.2.7:8123", ".example.net", "re:a+"]
         self.assertEqual(got[len(E.DEFAULT) :], own)
 
+    def test_a_part_of_github(self):
+        cfg = {"builtin": ["packages"], "allow": ["github:Octo-Owner/webapp"]}
+        got = E.rules(cfg, {"egress": ["read:github:octo-org"]}, (), {}, "octo-owner/site")
+        self.assertEqual([r for r in got if "/" not in r and not r.startswith("read:")], list(E.BUILTIN["packages"]))
+        for rule in (
+            "read:github.com/octo-owner/site.git",  # its own repo
+            "github.com/Octo-Owner/webapp",
+            "api.github.com/repos/Octo-Owner/webapp",
+            "read:raw.githubusercontent.com/octo-org",
+            "read:release-assets.githubusercontent.com",
+        ):
+            self.assertIn(rule, got)
+        self.assertFalse(any(map(E.looks_inside, E.rules({}, {}, (), {}, "octo-owner/site"))))
+
+    def test_rules_for_a_part_of_a_host(self):
+        for rule in (
+            "example.com/a/b/",
+            "example.com:8443/a",
+            ".example.com/a",
+            "read:example.com/@scope/x",
+            "github:octo-owner/webapp",
+            "read:github:octo-owner",
+            r"re:cdn\d\.example\.com/v\d+/.*",
+        ):
+            self.assertIsNone(E.rule_problem(rule), rule)
+        for rule in (
+            "example.com/",
+            "example.com//a",
+            "example.com/../a",
+            "example.com/a?b",
+            "example.com/%61",
+            "10.0.0.1/a",
+            "github:a/b/c",
+            "github:",
+            "github:a/..",
+            "read:",
+            "read:read:a.com",
+            "re:/a",
+            "re:a/(",
+        ):
+            self.assertIsNotNone(E.rule_problem(rule), rule)
+
     def test_built_in_rules_are_valid(self):
         for rule in [*E.DEFAULT, *(h for cli in clis.CLIS.values() for h in cli.hosts)]:
             self.assertIsNone(E.rule_problem(rule))
@@ -133,6 +175,10 @@ class AddRule(unittest.TestCase):
             ("203.0.113.7", 443, False, ""),
             ("(not a host name)", 443, False, ""),
             ("nas", 443, False, ""),
+            ("a.example.com/docs/x", 8443, False, "a.example.com:8443/docs/x"),
+            ("github.com/octo-owner/webapp.git", 443, False, "github:octo-owner/webapp"),
+            ("api.github.com/repos/octo-owner/webapp", 443, False, "github:octo-owner/webapp"),
+            ("github.com/login", 443, False, "github.com/login"),
         ):
             self.assertEqual(E.suggestion(host, port, lan), rule)
 
@@ -198,6 +244,21 @@ class Gate(unittest.TestCase):
                          [("nas.example.com", "o/app", 1), ("pypi.org", "o/app", 3)])  # fmt: skip
         after = self.podman[self.during :]
         self.assertEqual([c[:2] for c in after], [["stop", "--ignore"], ["network", "rm"]])
+
+    def test_certificates_only_if_a_rule_needs_them(self):
+        self.assertNotIn("NODE_EXTRA_CA_CERTS", " ".join(self.use()))
+        self.assertNotIn("--certs", next(c for c in self.podman if "-d" in c))
+        self.r.cfg["egress"]["allow"] = ["example.com/docs"]
+        self.podman.clear()
+        options = self.use()
+        gate = next(c for c in self.podman if "-d" in c)
+        self.assertIn("--certs", gate)
+        mounts = [a for a in options if a.endswith(f":{E.CERTS}:ro,z")]
+        self.assertEqual(len(mounts), 1)
+        self.assertIn(f"NODE_EXTRA_CA_CERTS={E.CERTS}/ca.crt", options)
+        folder = mounts[0].partition(":")[0]
+        self.assertIn(f"{folder}:/certs:z", gate)
+        self.assertFalse(Path(folder).exists())  # gone with the run
 
     def test_a_run_goes_on_without_a_gate_that_fails(self):
         for part in ("network create", "--log-only", "cq-1-check"):

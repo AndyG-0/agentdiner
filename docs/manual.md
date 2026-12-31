@@ -1170,15 +1170,38 @@ This covers the runs on tasks, the chat replies, and the part of the clean test 
 calls to Claude that have no tools (the usage check, and the check whether your words ask to start work) don't go through
 it.
 
-- **The list of a run:** a built-in part (npm, PyPI, GitHub and Playwright's browsers: `DEFAULT` in
+- **The list of a run:** a built-in part (npm, PyPI, GitHub and Playwright's browsers: `BUILTIN` in
   `runner/bin/egress.py`), the AI service of its CLI, the MCP servers it gets, `[egress] allow` in `config.toml`, and
   `egress` of the repo in `repos.toml`.
 - **A rule** is a host (`"api.example.com"`), a domain with its subdomains (`".example.com"`), either with a port
   (`"example.com:8443"`), or a regular expression for the whole host name (`'re:cdn[0-9]+\.example\.com'`, in single
   quotes). IP addresses are refused, so that those of your home network stay out of git.
+- **A rule for a part of a host:**
+
+  | Rule | Allows |
+  |---|---|
+  | `"example.com/docs"` | That path and what is under it. |
+  | `"github:octo-owner/webapp"` | One repo, wherever GitHub serves it: clones, the API, archives, single files, release downloads. |
+  | `"github:octo-owner"` | All repos of that owner. |
+  | `"read:example.com"` | Only reading (`GET`, and `git fetch`). `read:` also goes before the other forms. |
+  | `'re:cdn[0-9]+\.example\.com/v[0-9]+/.*'` | A regular expression for the host, and after the first `/` one for the whole path. |
+
+  A rule for the whole host wins over these. `read:` stops changes, not leaks: an address that is only read can still
+  carry data out.
+- **Not all of GitHub:** the built-in list allows all of it. `builtin = ["packages", "playwright"]` under `[egress]`
+  leaves its `"github"` part out. Then allow what the runs need, such as `"github:octo-owner"`. A run can always read its
+  own repo.
 - **What it saw** is in `egress.json` in the run's log folder: host, port, how often, whether it is on the list, and
-  whether it is on a private network (`lan`). The [Metrics](#metrics) page adds them up. `runner.log` gets one line per run with the addresses that aren't on the
-  list. The proxy sees host names, not what is sent, and no paths of `https://` addresses.
+  whether it is on a private network (`lan`). The [Metrics](#metrics) page adds them up. `runner.log` gets one line per
+  run with the addresses that aren't on the list.
+- **What the proxy can see:** host names only, not what is sent, unless a host has only rules for a part of it. It
+  decrypts the traffic of those hosts, and of no others: never that of the AI service, which is always allowed as a whole.
+  Of a request that isn't on the list, it writes down the start of the path. Nothing needs setting up: each run gets a
+  certificate authority of its own, which only its container trusts. The key never leaves the proxy's container, and is
+  gone when the run ends.
+- **What doesn't work with a host that is decrypted:** WebSockets, gRPC, and programs that bring their own list of
+  certificates (Java, some Rust programs). They count as `failed` in the run's `egress.json`. Use a rule for the
+  whole host instead.
 - **To add an address,** open *Addresses agents asked for* on the dashboard's Metrics page:
   - *Add to config* opens a pull request on your settings repo, for one repo or for all. Rules you add before you merge
     it go into the same one. It changes the settings, so only you can merge it, on GitHub. It needs

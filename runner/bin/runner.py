@@ -5654,7 +5654,7 @@ class Runner:
         folder = self.work / f"{name}-gate"
         with contextlib.ExitStack() as stack:
             try:
-                rules = egress.rules(cfg, self.repo_cfg(repo) or {} if repo else {}, cli.hosts, servers)
+                rules = egress.rules(cfg, self.repo_cfg(repo) or {} if repo else {}, cli.hosts, servers, repo or "")
                 options = stack.enter_context(egress.gate(
                     name, self.cfg["claude"]["image"], rules, folder,
                     f"--userns=keep-id:uid={AGENT_UID},gid={AGENT_UID}", (*cli.hosts, "github.com")[0], clean_env()))
