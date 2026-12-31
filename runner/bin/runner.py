@@ -3446,6 +3446,7 @@ APP_DIR = RUNNER_FILE.parent.parent.parent  # the checkout this code runs from: 
 NAMES_FILE = RUNNER_FILE.with_name("names.py")
 TASKS_FILE = RUNNER_FILE.with_name("tasks.py")
 METRICS_FILE = RUNNER_FILE.with_name("metrics.py")
+TOOLS_FILE = RUNNER_FILE.with_name("tool_problems.py")
 MCP_FILE = RUNNER_FILE.with_name("mcp_servers.py")
 MCP_PARTS = (MCP_FILE, RUNNER_FILE.with_name("mcp_oauth.py"), RUNNER_FILE.with_name("vault.py"))
 CLI_PARTS = tuple(sorted(RUNNER_FILE.with_name("clis").glob("*.py")))
@@ -3494,6 +3495,7 @@ LOADED_CODE_SHA = file_sha(RUNNER_FILE)  # the code this process runs: a pull th
 LOADED_NAMES_SHA = file_sha(NAMES_FILE)
 LOADED_TASKS_SHA = file_sha(TASKS_FILE)  # the same for the task store
 LOADED_METRICS_SHA = file_sha(METRICS_FILE)
+LOADED_TOOLS_SHA = file_sha(TOOLS_FILE)
 LOADED_MCP_SHA = [file_sha(f) for f in MCP_PARTS]
 LOADED_CLIS_SHA = [file_sha(f) for f in CLI_PARTS]
 
@@ -3523,6 +3525,12 @@ def load_metrics():
         spec.loader.exec_module(module)
         sys.modules["claude_queue_metrics"] = module
     return sys.modules["claude_queue_metrics"]
+
+
+def load_tool_problems():
+    """tool_problems.py, which metrics.py imports too."""
+    import tool_problems
+    return tool_problems
 
 
 def load_mcp():
@@ -5669,8 +5677,25 @@ class Runner:
         except Exception as e:  # noqa: BLE001
             log.warning("metrics: run not recorded: %s", str(e)[-300:])
 
+    @staticmethod
+    def tool_problems(cli, cfgdir: Path, stream: Path) -> dict:
+        """The commands that a run couldn't use, for the Metrics page. Best effort, as note_call()."""
+        try:
+            rules = json.loads((cfgdir / "settings.json").read_text())["permissions"]
+            mod = load_tool_problems()
+            return mod.find(cli.read(stream, mod.WORDS), rules)
+        except Exception as e:  # noqa: BLE001  (it reads what an agent wrote, and the task matters more)
+            log.warning("metrics: refused and missing tools not read: %s", str(e)[-300:])
+            return {}
+
+    def tool_rules(self, repo: str) -> dict:
+        """The permission rules of a run on this repo, without what its clone and the MCP servers add."""
+        rules = json.loads((self.app / SETTINGS_DEFAULTS).read_text())["permissions"]
+        return {**rules, "allow": [*rules["allow"], *(self.repo_cfg(repo) or {}).get("allowed_tools", [])]}
+
     def import_metrics(self) -> None:
-        """Once each: fill the metrics from the logs of the runs before they were kept, and before their ends were."""
+        """Once each: fill the metrics from the logs of the runs before they were kept, before their ends were, and
+        before the tools they couldn't use were."""
         if self.readonly:
             return
         try:
@@ -5680,6 +5705,9 @@ class Runner:
             if not metrics.ends_read():  # apart from the import: that may have been done before ends were kept
                 n = metrics.read_ends(self.logs, lambda out, err, result: load_clis().get().classify(0, False, out, err, result)[0])
                 log.info("metrics: read from the logs how %d runs of Claude ended", n)
+            if not metrics.tools_read():
+                n = metrics.read_tools(self.logs, self.tool_rules)
+                log.info("metrics: read from the logs that %d runs couldn't use a tool", n)
         except Exception as e:  # noqa: BLE001  (the next run tries again)
             log.warning("metrics: old runs not read: %s", str(e)[-300:])
 
@@ -5820,7 +5848,8 @@ class Runner:
             self.capture_usage(outdir)
         outcome, detail = cli.classify(code, timed_out, out, err, result)
         self.note_call(logdir, task.kind, task.repo, task.model, started, outcome, out, stream=logdir / STREAM_FILE,
-                       resumed=bool(task.resume), burn=task.burn or "", cli=cli.name)
+                       resumed=bool(task.resume), burn=task.burn or "", cli=cli.name,
+                       tools=self.tool_problems(cli, cfgdir, logdir / STREAM_FILE))
         if session:
             if outcome == "usage_limit" and task.burn and not self.readonly \
                     and self.keep_session(self.work / task.id / "session", session, home, BURN_SESSION_MAX):
@@ -9171,7 +9200,8 @@ class Runner:
         return any(loaded and now and now != loaded for loaded, now in (
             (LOADED_CODE_SHA, file_sha(RUNNER_FILE)), (LOADED_NAMES_SHA, file_sha(NAMES_FILE)),
             (LOADED_TASKS_SHA, file_sha(TASKS_FILE)),
-            (LOADED_METRICS_SHA, file_sha(METRICS_FILE)), *zip(LOADED_MCP_SHA, map(file_sha, MCP_PARTS)),
+            (LOADED_METRICS_SHA, file_sha(METRICS_FILE)), (LOADED_TOOLS_SHA, file_sha(TOOLS_FILE)),
+            *zip(LOADED_MCP_SHA, map(file_sha, MCP_PARTS)),
             *zip(LOADED_CLIS_SHA, map(file_sha, CLI_PARTS))))
 
     def open_pr_now(self, issue: dict) -> dict | None:

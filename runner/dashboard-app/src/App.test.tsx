@@ -708,6 +708,27 @@ describe("signed in", () => {
     await waitFor(() => expect(server.asked.filter((a) => a.path === "/metrics").at(-1)?.query).toEqual({days: "90"}));
   });
 
+  test("metrics: the tools that agents couldn't use", async () => {
+    const server = serve({"GET /status": status(), "GET /metrics": metrics()});
+    const {unmount} = open("#/metrics");
+    const table = within(await screen.findByRole("table", {name: "Tools agents couldn't use"}));
+    expect(table.getByText("uvx actionlint").closest("tr")!.textContent).toBe("uvx actionlintNot allowed46me/app, me/site#5 Fix the login");
+    expect(table.getByText("psql").closest("tr")!.textContent).toMatch(/^psqlNot installed12me\/app.+/);
+    expect(screen.getByText(/To allow it, add it to the repo's/)).toBeTruthy();
+    expect(screen.getByText(/it isn't in the agent's image/)).toBeTruthy();
+    unmount();
+    const [refused] = metrics().tools!;
+    server.routes["GET /metrics"] = metrics({tools: [{...refused!, tool: ""}]});
+    const second = open("#/metrics");
+    expect(await screen.findByText("Not clear which")).toBeTruthy();
+    expect(screen.queryByText(/it isn't in the agent's image/)).toBeNull();
+    second.unmount();
+    server.routes["GET /metrics"] = metrics({tools: null}); // the runner is still an older version
+    open("#/metrics");
+    expect(await screen.findByText("Problem points")).toBeTruthy();
+    expect(screen.queryByText("Tools agents couldn't use")).toBeNull();
+  });
+
   test("metrics without the weekly limit, and before the first run", async () => {
     const [week] = metrics().weeks;
     const server = serve({"GET /status": status(), "GET /metrics": metrics({weeks: [{...week!, used: null, points: []}], before: null})});

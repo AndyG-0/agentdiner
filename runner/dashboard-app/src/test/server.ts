@@ -49,6 +49,9 @@ export const metrics = (some: Partial<Schemas["Metrics"]> = {}): Schemas["Metric
   problems: {tasks: 12, stopped: 3, before: {tasks: 9, stopped: 1}, minutes: 80, cost: 9.5, causes: [
     {cause: "tests", tasks: 2, before: 0, minutes: 60, cost: 8, last: {at: "2026-01-05T06:00:00Z", label: "#5 Fix the login", url: "#/task/5"}},
     {cause: "question", tasks: 1, before: null, minutes: 20, cost: null, last: {at: "2026-01-04T06:00:00Z", label: "maint:deps", url: ""}}]},
+  tools: [
+    {tool: "uvx actionlint", problem: "refused", runs: 4, times: 6, repos: ["me/app", "me/site"], last: {at: "2026-01-05T06:00:00Z", label: "#5 Fix the login", url: "#/task/5"}},
+    {tool: "psql", problem: "missing", runs: 1, times: 2, repos: ["me/app"], last: {at: "2026-01-04T06:00:00Z", label: "", url: ""}}],
   results: [{day: "2026-01-05", pr: 7, done: 2, blocked: 1, limit: 0, failed: 2}],
   fixes: {reasons: [{reason: "ci", times: 3, prs: 2}], merged: 5, at_once: 3},
   reviews: {clean: 3, low: 0, medium: 1, high: 0},

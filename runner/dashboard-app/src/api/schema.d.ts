@@ -1196,7 +1196,7 @@ export interface components {
             cost: number | null;
             last: components["schemas"]["MetricsExample"];
         };
-        /** @description The newest task that a cause stopped */
+        /** @description The newest task that this is about */
         MetricsExample: {
             at: string;
             label: string;
@@ -1260,6 +1260,20 @@ export interface components {
             /** @description Estimate in USD at API list prices, not what you pay. null: no run reported one. */
             cost: number | null;
         };
+        /** @description A command that runs couldn't use */
+        MetricsTool: {
+            /** @description The start of the command, without its arguments. Empty: not clear what was refused. */
+            tool: string;
+            /**
+             * @description refused: by the permission rules. missing: not in the image.
+             * @enum {string}
+             */
+            problem: "refused" | "missing";
+            runs: number;
+            times: number;
+            repos: string[];
+            last: components["schemas"]["MetricsExample"];
+        };
         /** @description What the queue used and got done */
         Metrics: {
             days: number;
@@ -1275,6 +1289,8 @@ export interface components {
             /** @description The same number of days before. null: not all of them are known. */
             before: components["schemas"]["MetricsTotals"] | null;
             problems: components["schemas"]["MetricsProblems"];
+            /** @description What runs couldn't use, the one that affected the most runs first. The first 40. null: the runner doesn't keep them yet. */
+            tools: components["schemas"]["MetricsTool"][] | null;
             results: components["schemas"]["MetricsResult"][];
             fixes: components["schemas"]["MetricsFixes"];
             reviews: components["schemas"]["MetricsReviews"];

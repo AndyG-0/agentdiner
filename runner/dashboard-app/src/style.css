@@ -166,6 +166,7 @@ summary { cursor: pointer; min-height: 44px; padding: 10px 0; }
 .scroll thead th { border: 0; color: var(--quiet); font-weight: 400; font-size: 13px; }
 .scroll th:first-child, .scroll td:first-child { text-align: left; font-weight: 400; }
 .scroll th:last-child, .scroll td:last-child { padding-right: 0; }
+.scroll ~ .quiet { margin-top: 10px; }
 .latest { display: inline-block; max-width: 34ch; overflow: hidden; text-overflow: ellipsis; vertical-align: bottom; }
 @media (min-width: 820px) { .tiles { grid-template-columns: repeat(4, minmax(0, 1fr)); } }
 

@@ -18,17 +18,18 @@ import sqlite3
 import subprocess
 import sys
 import threading
-from collections.abc import Callable, Iterable, Iterator
+from collections.abc import Callable, Iterable, Iterator, Mapping
 from pathlib import Path
 from typing import Any, NamedTuple
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import clis  # noqa: E402  (next to this file)
+import tool_problems  # noqa: E402
 
 log = logging.getLogger("runner")
 
 DB_FILE = "metrics.db"  # in state/
-SCHEMA_VERSION = 2  # 2: call_ends, causes, prs and proposals
+SCHEMA_VERSION = 3  # 2: call_ends, causes, prs and proposals. 3: call_tools
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS calls (             -- one per start of Claude
@@ -62,6 +63,13 @@ CREATE TABLE IF NOT EXISTS call_ends (         -- how Claude Code said a call en
     call INTEGER PRIMARY KEY REFERENCES calls (id),
     turns INTEGER,                             -- NULL = not reported
     how TEXT NOT NULL                          -- success, error_max_turns, ...
+);
+CREATE TABLE IF NOT EXISTS call_tools (        -- the commands that a call couldn't run (tool_problems.py)
+    call INTEGER NOT NULL REFERENCES calls (id),
+    problem TEXT NOT NULL,                     -- refused (by the permission rules) or missing (not in the image)
+    tool TEXT NOT NULL,                        -- a short name, never the whole command; '' = not clear which
+    times INTEGER NOT NULL,
+    PRIMARY KEY (call, problem, tool)
 );
 CREATE TABLE IF NOT EXISTS tasks (             -- one per finished task, also those that never started Claude
     log TEXT NOT NULL,
@@ -315,9 +323,10 @@ class Metrics:
         week_reset: dt.datetime | None = None,
         imported: bool = False,
         cli: str = "",
+        tools: Mapping[tuple[str, str], int] | None = None,
     ) -> None:
         """Record one start of an agent CLI. `out`: its `result` message. The resets are used if its transcript has none.
-        The `limits` table is about Claude's: another CLI's aren't kept."""
+        The `limits` table is about Claude's: another CLI's aren't kept. `tools`: from tool_problems.find()."""
         final, limits = result(out), readings(stream, started, ended) if stream and not cli else []
 
         def reset(window: str, other: dt.datetime | None) -> str:
@@ -349,6 +358,7 @@ class Metrics:
                 if old["imported"]:  # the import read this folder just before the run itself got here
                     db.execute("DELETE FROM call_models WHERE call = ?", (old["id"],))
                     db.execute("DELETE FROM call_ends WHERE call = ?", (old["id"],))
+                    db.execute("DELETE FROM call_tools WHERE call = ?", (old["id"],))
                     db.execute("DELETE FROM calls WHERE id = ?", (old["id"],))
             marks = ", ".join(f":{k}" for k in row)
             call = db.execute(f"INSERT INTO calls ({', '.join(row)}) VALUES ({marks})", row).lastrowid
@@ -360,6 +370,7 @@ class Metrics:
                         (call, name, *tokens, number(used.get("costUSD"))),
                     )
             self._add_end(db, call, final)
+            self._add_tools(db, call, tools or {})
             db.executemany("INSERT OR IGNORE INTO limits VALUES (?, ?, ?, ?)", limits)
 
     @staticmethod
@@ -368,6 +379,11 @@ class Metrics:
             turns = number(final.get("num_turns"))
             how = str(final.get("subtype") or "")
             db.execute("INSERT OR REPLACE INTO call_ends VALUES (?, ?, ?)", (call, turns, how))
+
+    @staticmethod
+    def _add_tools(db: sqlite3.Connection, call: int | None, tools: Mapping[tuple[str, str], int]) -> None:
+        rows = [(call, problem, tool, times) for (problem, tool), times in tools.items()]
+        db.executemany("INSERT OR IGNORE INTO call_tools VALUES (?, ?, ?, ?)", rows)
 
     def add_task(self, info: dict, started: dt.datetime, minutes: float, cause: str = "") -> None:
         """Record a finished task. `info`: the data of its `task_finished` event. `cause`: see the table."""
@@ -523,6 +539,32 @@ class Metrics:
                 db.execute("UPDATE calls SET outcome = ? WHERE id = ?", (how, call))
                 self._add_end(db, call, final)
             db.execute("INSERT OR REPLACE INTO meta VALUES ('ends read', ?)", (stamp(dt.datetime.now(dt.UTC)),))
+        return len(found)
+
+    def tools_read(self) -> bool:
+        with self.db() as db:
+            return db.execute("SELECT 1 FROM meta WHERE key = 'tools read'").fetchone() is not None
+
+    def read_tools(self, logs: Path, rules: Callable[[str], dict]) -> int:
+        """Add from the logs which commands the tasks' calls couldn't run, from before that was kept. `rules`: a repo's
+        permission rules, as they are now: the ones of then aren't known. Returns how many calls had any."""
+        with self.db() as db:
+            calls = db.execute(
+                "SELECT id, log, repo FROM calls WHERE kind NOT IN ('chat', 'chat-start', 'usage-check') ORDER BY id"
+            ).fetchall()
+        found = []
+        for c in {c["log"]: c for c in calls}.values():  # a folder has the transcript of its last call
+            stream = logs / c["log"] / "stream.jsonl"
+            try:
+                messages = clis.of_run(stream.parent).read(stream, tool_problems.WORDS)
+                if tools := tool_problems.find(messages, rules(c["repo"])):
+                    found.append((c["id"], tools))
+            except (OSError, ValueError, LookupError, TypeError, AttributeError) as e:
+                log.warning("metrics: the tools of %s not read: %s", c["log"], str(e)[-200:])
+        with self.change() as db:
+            for call, tools in found:
+                self._add_tools(db, call, tools)
+            db.execute("INSERT OR REPLACE INTO meta VALUES ('tools read', ?)", (stamp(dt.datetime.now(dt.UTC)),))
         return len(found)
 
     def _import_call(self, file: Path, folder: str, info: dict, next_week: Callable) -> bool:
