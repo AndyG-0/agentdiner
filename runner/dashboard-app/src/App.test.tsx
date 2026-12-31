@@ -277,7 +277,7 @@ describe("signed in", () => {
     });
     setDraft("new", {type: "code", title: "", fields: {question: "left over"}});
     open("#/new");
-    await userEvent.type(await screen.findByLabelText("Repository"), "me/app");
+    await userEvent.selectOptions(await screen.findByLabelText(/^Repository/), "me/app");
     expect(screen.getByPlaceholderText("Sample task")).toBe(screen.getByLabelText("Task"));
     await userEvent.type(screen.getByLabelText("Task"), "Fix it");
     await userEvent.selectOptions(screen.getByLabelText(/^Kind of work/), "bug");
@@ -290,6 +290,49 @@ describe("signed in", () => {
     expect(server.posts().at(-1)?.body).toEqual({type: "code", title: "", effort: "bug", fields: {repo: "me/app", task: "Fix it"}, run_now: true});
     expect(window.location.hash).toBe("#/task/5");
     expect(getDraft("new")).toBeNull();
+  });
+
+  test("a new task's repository: from the list, another one, or a new name", async () => {
+    const repo = (required = true) => ({id: "repo", label: "Repository", kind: "repo", required, help: "", example: "owner/name"});
+    const server = serve({
+      "GET /status": status(), "POST /tasks": {number: 5, message: "Queued."}, "GET /tasks/5": detail(),
+      "GET /forms": {repos: ["me/app", "me/site"], forms: {
+        code: {label: "Code", help: "", fields: [repo()]}, research: {label: "Research", help: "", fields: [repo(false)]},
+        "new-repo": {label: "New project", help: "", fields: [repo()]},
+      }},
+    });
+    const select = () => screen.findByLabelText<HTMLSelectElement>(/^Repository/);
+    const other = () => screen.queryByRole<HTMLInputElement>("textbox", {name: "Another repository"});
+
+    setDraft("new", {type: "code", title: "", fields: {repo: "me/site"}});
+    const listed = open("#/new");
+    expect((await select()).value).toBe("me/site");
+    expect(other()).toBeNull();
+    listed.unmount();
+
+    setDraft("new", {type: "code", title: "", fields: {repo: "bot/tool"}});
+    open("#/new");
+    expect((await select()).selectedOptions[0]?.text).toBe("Another repository…");
+    expect(other()?.value).toBe("bot/tool");
+
+    await userEvent.selectOptions(await select(), "me/app");
+    expect(other()).toBeNull();
+    expect(getDraft("new")).toMatchObject({fields: {repo: "me/app"}});
+    await userEvent.selectOptions(await select(), "Another repository…");
+    await userEvent.click(await button("Queue"));
+    expect(server.posts()).toHaveLength(0); // it is required
+    await userEvent.type(other()!, "me/app2"); // on the way it matches a listed one
+    expect(other()?.value).toBe("me/app2");
+
+    await userEvent.click(screen.getByRole("radio", {name: "New project"}));
+    const name = await screen.findByRole<HTMLInputElement>("textbox", {name: "Repository"});
+    expect(name.value).toBe("me/app2");
+    await userEvent.click(screen.getByRole("radio", {name: "Research"}));
+    expect((await select()).required).toBe(false);
+    expect(other()?.required).toBe(false);
+    await userEvent.click(await button("Queue"));
+    expect(await screen.findByText("Queued.")).toBeTruthy();
+    expect(server.posts()[0]?.body).toMatchObject({type: "research", fields: {repo: "me/app2"}});
   });
 
   test("the model of a new task and of an open one", async () => {
