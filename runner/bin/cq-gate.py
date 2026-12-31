@@ -18,7 +18,8 @@
 For an agent run (egress.py) there is more: `--record FILE` writes down which hosts were asked for, whether the list has
 them, and whether they are on a private network. `--log-only` refuses nothing. `--public` connects only to addresses on
 the internet, whatever a name on the list points to; `--allow-lan HOST` is for a host that may be at home. `--open-web`
-(with `--public`) allows every host on the internet, on the list or not.
+(with `--public`) allows every host on the internet, on the list or not. `--allow-file FILE` has more rules, as a JSON
+list, and is read again all the time: what the owner allows while the run goes on.
 
 The services get HTTP(S)_PROXY pointing here. One that ignores the proxy has no way out at all: the internal network
 has no route. Standard library only; it runs on the stock Python image.
@@ -83,6 +84,35 @@ def parse_allow(entries: list[str]) -> list[Rule]:
             port = int(p)
         out.append(Rule(host, port, path.rstrip("/"), read))
     return out
+
+
+class MoreRules:
+    """The rules in a file that may change while the gate runs. `rules` is the list that every new request is checked
+    with: it is changed in place. A connection that is already open keeps what it had."""
+
+    def __init__(self, path: str, rules: list[Rule], inside: bool):
+        self.path, self.rules, self.own, self.inside = path, rules, list(rules), inside
+        self.last: str | None = None
+        self.look()
+
+    def look(self) -> None:
+        try:
+            text = Path(self.path).read_text(encoding="utf-8")
+            if text == self.last:
+                return
+            self.last = text
+            more = parse_allow([rule for rule in json.loads(text) if isinstance(rule, str)])
+        except (OSError, ValueError, TypeError) as e:  # the rules stay as they are
+            return log(f"can't read {self.path}: {e}")
+        # Without certificates in the guarded container, a part of a host can't be told from the rest of it.
+        usable = [rule for rule in more if self.inside or not (rule.path or rule.read)]
+        self.rules[:] = self.own + usable
+        log(f"allowed by the owner: {', '.join(rule.host + rule.path for rule in usable) or '(nothing)'}")
+
+    async def keep_looking(self) -> None:
+        while True:
+            await asyncio.sleep(1)
+            self.look()
 
 
 def for_host(host: str, port: int, rules: list[Rule]) -> list[Rule]:
@@ -657,6 +687,7 @@ async def main(argv: list[str]) -> int:
     ap.add_argument("--allow-lan", action="append", default=[], help="as --allow, and it may be on a private network")
     ap.add_argument("--public", action="store_true", help="connect only to addresses on the internet")
     ap.add_argument("--open-web", action="store_true", help="allow every host on the internet; needs --public")
+    ap.add_argument("--allow-file", default="", help="a JSON list of more rules, read again when it changes")
     ap.add_argument("--record", default="", help="a file for the addresses that were asked for")
     ap.add_argument("--certs", default="", help="a folder for the certificates that the guarded container is to trust")
     args = ap.parse_args(argv)
@@ -667,6 +698,7 @@ async def main(argv: list[str]) -> int:
         ap.error("a rule with a path or read: needs --certs")
     certs = Certificates(args.certs) if args.certs else None
     record = Record(args.record) if args.record else None
+    more = MoreRules(args.allow_file, rules, bool(certs)) if args.allow_file else None
     servers = [await asyncio.start_server(lambda r, w: handle_proxy(
         r, w, rules, args.log_only, record, certs, args.public, args.open_web), "0.0.0.0", args.proxy_port, limit=HEAD_MAX)]
     for f in args.forward:
@@ -677,7 +709,8 @@ async def main(argv: list[str]) -> int:
         log(f"forwarding :{listen} -> {host}:{port}")
     names = "every host on the internet" if args.open_web else ", ".join(args.allow + args.allow_lan) or "(nothing)"
     log(f"proxy on :{args.proxy_port}; allowed: {names}")
-    work = asyncio.gather(*(s.serve_forever() for s in servers), *([record.keep_saving()] if record else []))
+    work = asyncio.gather(*(s.serve_forever() for s in servers), *([record.keep_saving()] if record else []),
+                          *([more.keep_looking()] if more else []))
     if record:  # podman stop: write down the last second too
         asyncio.get_running_loop().add_signal_handler(signal.SIGTERM, work.cancel)
     try:

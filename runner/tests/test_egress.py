@@ -6,6 +6,7 @@ import subprocess
 import sys
 import tempfile
 import tomllib
+import time
 import unittest
 from pathlib import Path
 from typing import Any
@@ -16,6 +17,7 @@ import clis
 import egress as E
 import metrics as M
 import runner as R
+import tasks as T
 
 SEEN = {
     "hosts": [
@@ -207,6 +209,11 @@ class Gate(unittest.TestCase):
         r.repos, r.work, r.args = {"o/app": {}}, self.home / "work", argparse.Namespace(dry_run=False)
         self.r = r
 
+    def store(self, tasks: Any) -> None:
+        patch = mock.patch.object(R.Runner, "tasks", tasks)
+        patch.start()
+        self.addCleanup(patch.stop)
+
     def run_podman(self, cmd: list[str], **_: Any) -> subprocess.CompletedProcess:
         self.podman.append(cmd[1:])
         text = " ".join(cmd)
@@ -298,6 +305,62 @@ class Gate(unittest.TestCase):
         self.assertIn("--log-only", gate)
         self.assertFalse({"--public", "--open-web"} & set(gate))
 
+    def test_the_owner_allows_an_address_during_the_run(self):
+        path = self.home / "state" / T.DB_FILE
+        owner = T.LocalTasks(path, owner="Owner", bot="robot", actor="Owner", create=True)
+        self.store(T.LocalTasks(path, owner="Owner", bot="robot", actor="robot"))
+        n = owner.create("t", "")[0]
+        self.r.cfg["egress"]["mode"] = "block"
+        no = {"port": 443, "listed": False, "times": 1, "failed": 0, "refused": 1}
+        self.record = {"hosts": [{**no, "host": "a.example.com", "lan": False}, {**no, "host": "nas", "lan": True}]}
+
+        def until(what: Any) -> None:
+            end = time.monotonic() + 10
+            while not what() and time.monotonic() < end:
+                time.sleep(0.01)
+            self.assertTrue(what())
+
+        def run() -> Any:
+            return self.r.egress("cq-1", "o/app", clis.get(), {}, self.logs, number=n)
+
+        allowed = self.r.work / "cq-1-gate" / E.ALLOWED
+        with mock.patch.object(R, "EGRESS_ASKS_EVERY_S", 0.01):
+            with run():
+                self.assertIn(f"--allow-file=/record/{E.ALLOWED}", next(c for c in self.podman if "-d" in c))
+                self.assertEqual(json.loads(allowed.read_text()), [])
+                until(lambda: len(owner.egress_asks(n)) == 2)
+                for ask in owner.egress_asks(n):
+                    owner.decide_address(n, ask["id"], "allowed")
+                until(lambda: json.loads(allowed.read_text()) == ["a.example.com"])
+            with run():
+                self.assertEqual(json.loads(allowed.read_text()), ["a.example.com"])  # the next run starts with it
+
+    def test_which_task_a_run_is_for(self):
+        store = mock.Mock(kind="local")
+        self.store(store)
+        for want, more in (
+            (7, {"issue": {"number": 7}}),
+            (8, {"origin": {"number": 8}, "pr": {"headRefName": "agent/9-x"}}),
+            (9, {"pr": {"headRefName": "agent/9-x"}}),
+            (0, {"pr": {"headRefName": "agent/maint-deps-20261220"}}),
+            (0, {}),
+        ):
+            task = argparse.Namespace(**{"issue": None, "origin": None, "pr": None, **more})
+            self.assertEqual(self.r.task_number(task), want, more)
+        store.kind = "github"
+        self.assertEqual(self.r.task_number(argparse.Namespace(issue={"number": 7})), 0)
+
+    def test_what_the_owner_is_asked(self):
+        def host(name: str, port: int = 443, **more: Any) -> dict:
+            return {"host": name, "port": port, "listed": False, "lan": False, "refused": 1, **more}
+
+        got = E.asks({"hosts": [
+            host("a.example.com"), host("b.example.com", 8443), host("ok.example.com", refused=0),
+            host("listed.example.com", listed=True), host("home.example.com", listed=True, lan=True),
+        ]})  # fmt: skip
+        self.assertEqual([(name, lan) for name, lan, _ in got],
+                         [("a.example.com", False), ("b.example.com:8443", False), ("home.example.com", True)])  # fmt: skip
+
     def test_blocking_needs_its_gate(self):
         self.r.cfg["egress"]["mode"], self.fails = "block", "cq-1-check"
         with self.assertLogs("agentdiner", "WARNING"), self.assertRaisesRegex(R.RunnerError, "it broke"):
@@ -309,6 +372,8 @@ class Gate(unittest.TestCase):
         self.assertEqual(E.about({}, False) + E.about({"mode": "log"}, False), "")
         self.assertIn("403", E.about({"mode": "block"}, False))
         self.assertIn("private network", E.about({"mode": "block"}, True))
+        self.assertNotIn("The owner", E.about({"mode": "block"}, False))
+        self.assertIn("this task: a.example.com.", E.about({"mode": "block"}, False, ["a.example.com"], True))
         self.assertIn("{{network}}", (R.APP_DIR / "prompts/system.md").read_text())
 
     def test_what_was_refused(self):

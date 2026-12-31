@@ -370,6 +370,62 @@ class EgressRules(Local):
         self.assertEqual(self.desk.rules()["requests"], [])
 
 
+class RefusedAddresses(Local):
+    def setUp(self) -> None:
+        super().setUp()
+        self.n = self.add()
+        self.bot.note_refused(self.n, [("a.example.com", False), ("nas.example.lan", True), ("192.0.2.7", False)])
+
+    def shown(self) -> list[dict]:
+        return self.desk.view(self.n)["addresses"]
+
+    def decide(self, ask: int, choice: str) -> tuple[str, bool]:
+        return self.desk.decide(self.n, {"id": self.shown()[ask]["id"], "choice": choice})
+
+    def test_choices(self) -> None:
+        got = {a["address"]: a["choices"] for a in self.shown()}
+        self.assertEqual(got["a.example.com"], ["task", "repo", "all", "ignore"])
+        self.assertEqual(got["nas.example.lan"], ["ignore"])
+        self.assertEqual(got["192.0.2.7"], ["ignore"])  # there is no rule for it
+        self.desk.act(self.n, "close", {})
+        self.assertEqual(self.shown(), [])
+
+    def test_for_the_task(self) -> None:
+        self.assertEqual(self.decide(0, "task"), ("Allowed for this task.", False))
+        self.assertEqual(self.bot.allowed_addresses(self.n), ["a.example.com"])
+        self.assertEqual(self.bot.rule_requests(), [])
+        self.assertEqual(self.shown()[0]["choices"], ["undo"])
+        self.decide(0, "undo")
+        self.assertEqual(self.bot.allowed_addresses(self.n), [])
+
+    def test_always(self) -> None:
+        self.assertTrue(self.decide(0, "repo")[1])
+        self.decide(0, "undo")
+        self.decide(0, "all")
+        self.decide(0, "undo")
+        self.decide(0, "all")  # asked already
+        self.assertEqual([r["repo"] for r in self.bot.rule_requests()], ["", "Owner/app"])
+        self.assertEqual(self.bot.allowed_addresses(self.n), ["a.example.com"])
+
+    def test_a_blocked_task_goes_on(self) -> None:
+        self.finish(self.n, "blocked")
+        self.assertNotIn("queued", self.decide(1, "ignore")[0])
+        self.assertEqual(self.status(self.n), "blocked")
+        self.assertIn("queued again", self.decide(0, "task")[0])
+        self.assertIn("ready", self.labels(self.n))
+
+    def test_refused(self) -> None:
+        for data, code in (({}, 400), ({"id": True, "choice": "task"}, 400), ({"id": 1, "choice": 5}, 400),
+                           ({"id": 999, "choice": "task"}, 409)):  # fmt: skip
+            with self.assertRaises(T.Refused, msg=str(data)) as caught:
+                self.desk.decide(self.n, data)
+            self.assertEqual(caught.exception.code, code)
+        for choice in ("task", "all", "undo"):
+            with self.assertRaises(T.Refused):
+                self.decide(1, choice)
+        self.assertEqual(self.bot.allowed_addresses(self.n), [])
+
+
 class PRs(Local):
     KEY = ("Owner/app", 7)
 

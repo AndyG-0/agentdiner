@@ -103,6 +103,9 @@ main { margin-top: 10px; }
 .held { border-color: var(--amber); }
 .held ul { margin: 8px 0 12px 20px; }
 .card .held { margin-top: 14px; }
+.held ul.refused, .refused { margin: 12px 0 0; padding: 0; list-style: none; overflow-wrap: anywhere; }
+.refused li + li { margin-top: 14px; }
+.refused .bar { margin-top: 6px; }
 .card > .md, .card > .meta { margin-top: 12px; }
 .card > h1 + .meta { margin-top: 4px; }
 summary { cursor: pointer; min-height: 44px; padding: 10px 0; }

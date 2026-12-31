@@ -3455,6 +3455,7 @@ EGRESS_FILE = RUNNER_FILE.with_name("egress.py")
 MCP_FILE = RUNNER_FILE.with_name("mcp_servers.py")
 MCP_PARTS = (MCP_FILE, RUNNER_FILE.with_name("mcp_oauth.py"), RUNNER_FILE.with_name("vault.py"))
 CLI_PARTS = tuple(sorted(RUNNER_FILE.with_name("clis").glob("*.py")))
+EGRESS_ASKS_EVERY_S = 2  # how soon a refused address is on the task's page, and what the owner allows at the gate
 WEB_KINDS = ("research",)  # the tasks that may read every website when `[egress] mode` is "block"
 MCP_KINDS = ("code", "new-repo", "research", "maintenance", "followup")  # the tasks that get the owner's MCP servers
 
@@ -5644,11 +5645,11 @@ class Runner:
 
     @contextlib.contextmanager
     def egress(self, name: str, repo: str | None, cli, servers: dict, logdir: Path, record: str = "",
-               web: bool = False):
+               web: bool = False, number: int = 0):
         """The agent container's way out, for as long as it runs: podman's options for it (egress.py). Without
         `[egress] mode` there are none, and it has an ordinary network. The same if the gate can't be used while the mode
         is "log", as it refuses nothing then. With "block" the run doesn't start. `record`: the file in logdir for what
-        it saw. `web`: it may read all of the internet."""
+        it saw. `web`: it may read all of the internet. `number`: the task whose page shows what was refused."""
         cfg = self.cfg.get("egress") or {}
         if cfg.get("mode", "off") == "off" or self.args.dry_run:
             yield []
@@ -5656,6 +5657,7 @@ class Runner:
         import egress
         folder, block = self.work / f"{name}-gate", cfg.get("mode") == "block"
         rules = egress.rules(cfg, self.repo_cfg(repo) or {} if repo else {}, cli.hosts, repo or "")
+        number = number if block else 0
         with contextlib.ExitStack() as stack:
             options: list[str] = []
             for again in (True, False):
@@ -5663,7 +5665,10 @@ class Runner:
                     options = stack.enter_context(egress.gate(
                         name, self.cfg["claude"]["image"], rules, folder,
                         f"--userns=keep-id:uid={AGENT_UID},gid={AGENT_UID}", (*cli.hosts, "github.com")[0], clean_env(),
-                        lan=egress.lan_rules(cfg, servers), block=block, web=web))
+                        lan=egress.lan_rules(cfg, servers), block=block, web=web,
+                        allowed=self.allowed_rules(number) if number else None))
+                    if number:
+                        stack.enter_context(self.egress_asks(number, folder))
                     break
                 except (egress.EgressError, OSError) as e:
                     if not block:
@@ -5682,13 +5687,76 @@ class Runner:
                 (logdir / (record or egress.RECORD)).write_text(json.dumps(seen, indent=1) + "\n")
                 log.info("%s egress: %s", name, egress.summary(seen))
                 self.note_hosts(logdir, record or egress.RECORD, repo, seen)
+                if number:  # its last second
+                    self.note_refused(number, seen)
         shutil.rmtree(folder, ignore_errors=True)
+
+    def task_number(self, task: Task) -> int:
+        """The task on this server that a run is for: what the owner allows there counts for it. 0 if there is none."""
+        if self.tasks.kind != "local":
+            return 0
+        if about := task.issue or task.origin:
+            return int(about["number"])
+        kind, n = pr_origin((task.pr or {}).get("headRefName") or "")
+        return n if kind == "issue" and isinstance(n, int) else 0
+
+    def allowed_rules(self, number: int) -> list[str]:
+        """What the owner allowed for a task, as the gate wants it. Checked again: it began as an address that an agent
+        chose."""
+        import egress
+        try:
+            found = self.tasks.allowed_addresses(number) if number else []
+        except Exception as e:  # noqa: BLE001  (then the run has the usual list)
+            log.warning("task %s: what you allowed for it can't be read: %s", number, str(e)[-300:])
+            return []
+        return [rule for a in found if not egress.rule_problem(a) for rule in egress.expand(a)]
+
+    @contextlib.contextmanager
+    def egress_asks(self, number: int, folder: Path):
+        """While a run goes on: what its gate refuses goes to the task's page, and what the owner allows there goes to the
+        gate. Best effort: at worst, the owner sees less and nothing more is allowed."""
+        import egress
+        seen: list = []
+        rules, stop = self.allowed_rules(number), threading.Event()
+
+        def look() -> None:
+            nonlocal seen, rules
+            try:
+                if (found := egress.asks(egress.read(folder / egress.RECORD))) != seen:
+                    before = {name: times for name, _, times in seen}
+                    self.tasks.note_refused(number, [(name, lan) for name, lan, times in found if times != before.get(name)])
+                    seen = found
+                if (now := self.allowed_rules(number)) != rules:
+                    egress.write_allowed(folder, now)
+                    rules = now
+                    log.info("task %s: you allowed for it: %s", number, ", ".join(now) or "nothing")
+            except Exception as e:  # noqa: BLE001
+                log.warning("task %s: refused addresses not passed on: %s", number, str(e)[-300:])
+
+        def keep_looking() -> None:
+            while not stop.wait(EGRESS_ASKS_EVERY_S):
+                look()
+
+        thread = threading.Thread(target=keep_looking, daemon=True)
+        thread.start()
+        try:
+            yield
+        finally:
+            stop.set()
+            thread.join(30)
 
     @staticmethod
     def refused(record: Path) -> list[str]:
         """The addresses that a run asked for and didn't get."""
         import egress
         return egress.refused(egress.read(record))
+
+    def note_refused(self, number: int, record: dict) -> None:
+        import egress
+        try:
+            self.tasks.note_refused(number, [(name, lan) for name, lan, _ in egress.asks(record)])
+        except Exception as e:  # noqa: BLE001
+            log.warning("task %s: refused addresses not kept: %s", number, str(e)[-300:])
 
     def note_hosts(self, logdir: Path, record: str, repo: str | None, seen: dict) -> None:
         """Keep which addresses a run asked for, for the Metrics page. Best effort, as note_call()."""
@@ -5853,6 +5921,7 @@ class Runner:
                 raise RunnerError("no CLI may work on this")
             task.cli = choices[0]  # it says itself what is wrong
         import egress
+        number = self.task_number(task)
         cli, login, budget = self.adapter(task.cli)
         extra = (self.repo_cfg(task.repo) or {}).get("allowed_tools", [])
         read_at = utcnow()
@@ -5862,7 +5931,8 @@ class Runner:
                         {"owner": self.owner, "queue_repo": self.queue_repo,
                          "branch": task.branch or "(none: this task makes no commits)",
                          "mcp_servers": ", ".join(mcp.servers) or "none",
-                         "network": egress.about(self.cfg.get("egress") or {}, task.kind in WEB_KINDS),
+                         "network": egress.about(self.cfg.get("egress") or {}, task.kind in WEB_KINDS,
+                                                 self.allowed_rules(number), bool(number)),
                          "memory": memory_block(self.queue, task.repo)})
         (cfgdir / "system.md").write_text(system)
         (logdir / "prompt.md").write_text(system + "\n\n---\n\n" + prompt)
@@ -5898,7 +5968,8 @@ class Runner:
         try:
             if flag and flag.parent.is_dir():
                 flag.touch()  # the previewer defers image builds while the agent runs (one heavy job at a time)
-            with self.egress(name, task.repo, cli, mcp.servers, logdir, web=task.kind in WEB_KINDS) as net, \
+            with self.egress(name, task.repo, cli, mcp.servers, logdir, web=task.kind in WEB_KINDS,
+                             number=number) as net, \
                     cli.ready(self.secrets, cfgdir):
                 code, err, timed_out = self.stream_with_mcp(mcp, task.id, with_options(cmd, net), name,
                                                             self.cfg["limits"]["task_timeout_min"] * 60,
@@ -6005,7 +6076,8 @@ class Runner:
             cmd = self.podman_base(step) + [*options, "-v", f"{vdir}:/work:Z", "-v", f"{home}:/home/node:Z",
                                             "--workdir", "/work", self.cfg["claude"]["image"], "sh", "-c", script]
             with contextlib.nullcontext([]) if options else self.egress(
-                    step, task.repo, load_clis().get(task.cli), {}, logdir, f"{label}-egress.json") as net:
+                    step, task.repo, load_clis().get(task.cli), {}, logdir, f"{label}-egress.json",
+                    number=self.task_number(task)) as net:
                 code, out, err, timed_out = self.run_container(with_options(cmd, net), step,
                                                                max(1, deadline - time.monotonic()))
             text += out + err

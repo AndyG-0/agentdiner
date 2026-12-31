@@ -325,6 +325,17 @@ CREATE TABLE IF NOT EXISTS rule_requests (     -- egress rules the owner wants i
     created_at TEXT NOT NULL,
     finished_at TEXT
 );
+CREATE TABLE IF NOT EXISTS egress_asks (       -- addresses that a task's runs were refused, and what the owner said
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    number INTEGER NOT NULL,
+    address TEXT NOT NULL,                     -- the rule that allows it, if it can have one
+    private INTEGER NOT NULL DEFAULT 0,        -- on a private network: the owner can't allow it here
+    status TEXT NOT NULL DEFAULT 'open',       -- or allowed or ignored
+    actor TEXT NOT NULL DEFAULT '',            -- who decided
+    asked_at TEXT NOT NULL,                    -- the last time
+    decided_at TEXT,
+    UNIQUE (number, address)
+);
 CREATE TABLE IF NOT EXISTS pr_seen (           -- project PRs the owner opened in the dashboard
     repo TEXT NOT NULL,
     number INTEGER NOT NULL,
@@ -333,8 +344,9 @@ CREATE TABLE IF NOT EXISTS pr_seen (           -- project PRs the owner opened i
     PRIMARY KEY (repo, number)
 );
 """
-# 2: pr_comments and pr_actions. 3: chat_messages and chat_runs. 4: chat_starts. 5: pr_seen. 6: rule_requests
-SCHEMA_VERSION = 6
+# 2: pr_comments and pr_actions. 3: chat_messages and chat_runs. 4: chat_starts. 5: pr_seen. 6: rule_requests. 7: egress_asks
+SCHEMA_VERSION = 7
+EGRESS_ASKS_MAX = 50  # per task: an agent chooses the addresses
 PR_ACTIONS = ("comment", "hold", "unhold", "merge")
 CHAT_OFFERS = ("run_now", "queue", "close")  # buttons of the task page
 CHAT_STARTS = ("now", "queue")
@@ -983,6 +995,48 @@ class LocalTasks:
                 "UPDATE rule_requests SET status = ?, message = ?, url = ?, finished_at = ? WHERE id = ?",
                 (status, message, url, stamp(), request_id),
             )
+
+    # ---- addresses that a task's runs were refused ----------------------------------------------------
+    def note_refused(self, number: int, found: list[tuple[str, bool]]) -> None:
+        """(address, on a private network). What the owner decided about one stays, unless it turns out to be on a private
+        network: the gate only looks that up for a name that is allowed."""
+        if self.readonly or not found:
+            return
+        with self._change() as db:
+            known = {r[0] for r in db.execute("SELECT address FROM egress_asks WHERE number = ?", (number,))}
+            for address, private in found:
+                if address not in known and len(known) >= EGRESS_ASKS_MAX:
+                    continue
+                known.add(address)
+                db.execute(
+                    "INSERT INTO egress_asks (number, address, private, asked_at) VALUES (?, ?, ?, ?) "
+                    "ON CONFLICT (number, address) DO UPDATE SET private = max(private, excluded.private), "
+                    "asked_at = excluded.asked_at, "
+                    "status = CASE WHEN excluded.private AND status = 'allowed' THEN 'open' ELSE status END",
+                    (number, address, int(private), stamp()),
+                )
+
+    def egress_asks(self, number: int) -> list[dict]:
+        """In the order in which they came up."""
+        with self._db() as db:
+            return [dict(r) for r in db.execute("SELECT * FROM egress_asks WHERE number = ? ORDER BY id", (number,))]
+
+    def decide_address(self, number: int, ask_id: int, status: str) -> None:
+        if self.readonly or status not in ("open", "allowed", "ignored"):
+            raise ValueError(status)
+        with self._change() as db:
+            db.execute(
+                "UPDATE egress_asks SET status = ?, actor = ?, decided_at = ? WHERE number = ? AND id = ?",
+                (status, self.actor, stamp(), number, ask_id),
+            )
+
+    def allowed_addresses(self, number: int) -> list[str]:
+        """What the owner allowed for this task."""
+        return [
+            a["address"]
+            for a in self.egress_asks(number)
+            if a["status"] == "allowed" and not a["private"] and a["actor"].lower() == self.owner.lower()
+        ]
 
     # ---- backups -----------------------------------------------------------------------------------
     def backup(self, folder: Path, day: str, keep: int = 14) -> Path | None:

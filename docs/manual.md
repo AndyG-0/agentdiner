@@ -1171,6 +1171,17 @@ Start with `"log"`, and look at the Metrics page after about a week. Add what th
 To undo it, set `"log"` again. An agent is told in its instructions that there is a list. It names an address that it
 missed in its result, or asks you if the task can't go on without it.
 
+**Allowing an address while a task runs:** with `"block"`, the task's page lists what its runs were refused.
+
+| Button | What it does |
+|---|---|
+| Allow for this task | The run that is going on can use it within seconds. So can later runs of the task, their tests, and the review and follow-ups of its PR. If the task is blocked, it is queued again. |
+| Always for this repo, Always for all repos | The same, and it opens a pull request on your settings repo. |
+| Ignore | It stays refused, and the page stops asking. |
+
+Only you can do this, and *Undo* takes it back for the task. An address on a private network can't be allowed here. It
+needs [tasks on the server](#where-tasks-live).
+
 This covers the runs on tasks, the chat replies, and the part of the clean test re-run that has a network. Two short
 calls to Claude that have no tools (the usage check, and the check whether your words ask to start work) don't go through
 it.
