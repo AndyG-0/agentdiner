@@ -1,4 +1,4 @@
-import {useRef} from "react";
+import {useRef, useState} from "react";
 import {useNavigate} from "react-router";
 import {type Schemas, request} from "../api/client";
 import {useForms, useStatus} from "../api/queries";
@@ -69,7 +69,7 @@ export function NewTask() {
         </Field>}
         {form?.fields.map((f) => (
           <Field key={f.id} label={f.required ? f.label : `${f.label} (optional)`} help={f.help}>
-            <Control field={f} value={draft.fields[f.id] ?? ""}
+            <Control field={f} repos={type === "new-repo" ? null : repos} value={draft.fields[f.id] ?? ""}
               onChange={(value) => setDraft({...draft, fields: {...draft.fields, [f.id]: value}})} />
           </Field>
         ))}
@@ -82,7 +82,6 @@ export function NewTask() {
             <ModelOptions />
           </select>
         </Field>}
-        <datalist id="repos">{repos.map((r) => <option key={r} value={r} />)}</datalist>
         <div className="bar">
           <button className="primary" disabled={busy}>Queue</button>
           <button type="button" disabled={busy} onClick={() => void submit(true)}>{despitePause("Run now", status)}</button>
@@ -94,7 +93,10 @@ export function NewTask() {
   );
 }
 
-function Control({field: f, value, onChange}: {field: FormField; value: string; onChange: (value: string) => void}) {
+type ControlProps = {field: FormField; value: string; onChange: (value: string) => void};
+
+/** `repos`: what a repository is chosen from. Null: it is a new one, so its name is typed. */
+function Control({field: f, repos, value, onChange}: ControlProps & {repos: string[] | null}) {
   if (f.kind === "text") {
     return <textarea required={f.required} rows={f.required ? 7 : 3} value={value} placeholder={f.example}
       onChange={(e) => onChange(e.target.value)} />;
@@ -107,6 +109,33 @@ function Control({field: f, value, onChange}: {field: FormField; value: string; 
       </select>
     );
   }
-  return <input required={f.required} value={value} autoComplete="off" autoCapitalize="none" spellCheck={false}
-    placeholder={f.example} {...(f.kind === "repo" && {list: "repos"})} onChange={(e) => onChange(e.target.value)} />;
+  if (f.kind === "repo" && repos) return <RepoSelect field={f} repos={repos} value={value} onChange={onChange} />;
+  return <Line field={f} value={value} onChange={onChange} />;
+}
+
+const Line = ({field: f, value, onChange, label}: ControlProps & {label?: string}) =>
+  <input required={f.required} value={value} autoComplete="off" autoCapitalize="none" spellCheck={false}
+    placeholder={f.example} aria-label={label} onChange={(e) => onChange(e.target.value)} />;
+
+const OTHER = "other"; // no repo is called that: they all have a slash
+
+/** The enabled repos, and a text field for one that isn't listed, such as a repo in the bot's own account. */
+function RepoSelect({field: f, repos, value, onChange}: ControlProps & {repos: string[]}) {
+  const unlisted = value !== "" && !repos.includes(value);
+  const [typing, setTyping] = useState(unlisted); // stays on while the typed text is empty or matches a listed repo
+  const other = typing || unlisted;
+  return (
+    <>
+      <select required={f.required} value={other ? OTHER : value} onChange={(e) => {
+        const chosen = e.target.value;
+        setTyping(chosen === OTHER);
+        onChange(chosen === OTHER ? "" : chosen);
+      }}>
+        <option value="">{f.required ? "Choose" : "None"}</option>
+        {repos.map((r) => <option key={r}>{r}</option>)}
+        <option value={OTHER}>Another repository…</option>
+      </select>
+      {other && <Line field={f} value={value} onChange={onChange} label="Another repository" />}
+    </>
+  );
 }
