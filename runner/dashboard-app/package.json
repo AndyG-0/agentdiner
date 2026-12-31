@@ -1,5 +1,5 @@
 {
-  "name": "agent-queue-dashboard",
+  "name": "agentdiner-dashboard",
   "private": true,
   "type": "module",
   "engines": {"node": ">=24.15"},

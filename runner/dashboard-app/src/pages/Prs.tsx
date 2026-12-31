@@ -7,7 +7,7 @@ import {GROUPS} from "../lib/labels";
 export function Prs() {
   const query = usePrs();
   const prs = query.data?.prs ?? [];
-  useTitle("PRs · agent-queue");
+  useTitle("PRs · agentdiner");
   return (
     <div className="stack">
       <h1>PRs</h1>

@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Install the image and the units, as the runner's user. `agent-queue setup` runs this. Safe to re-run.
+# Install the image and the units, as the runner's user. `agentdiner setup` runs this. Safe to re-run.
 # Needs this repo checked out in <home>/app. Clones your instance (the private repo with your settings) to <home>/queue.
 # Usage: install.sh owner/my-queue [--enable-timer]
 set -euo pipefail
@@ -50,21 +50,21 @@ PY
 CLAUDE_RUNNER_HOME="$home" "$home/app/runner/bin/build-image.sh" --if-changed
 
 mkdir -p ~/.config/systemd/user
-sed "s#/srv/claude-runner#$home#g" "$home/app/runner/systemd/agent-queue.service" > ~/.config/systemd/user/agent-queue.service
-cp "$home/app/runner/systemd/agent-queue.timer" ~/.config/systemd/user/
+sed "s#/srv/claude-runner#$home#g" "$home/app/runner/systemd/agentdiner.service" > ~/.config/systemd/user/agentdiner.service
+cp "$home/app/runner/systemd/agentdiner.timer" ~/.config/systemd/user/
 systemctl --user daemon-reload
 # An install from before the rename has the same units as claude-queue. Only one timer may be on. The old unit files stay,
 # so that you can go back.
 old_timer=0
 if systemctl --user is-enabled --quiet claude-queue.timer 2>/dev/null; then old_timer=1; fi
-systemd-analyze --user verify ~/.config/systemd/user/agent-queue.service ~/.config/systemd/user/agent-queue.timer || true
+systemd-analyze --user verify ~/.config/systemd/user/agentdiner.service ~/.config/systemd/user/agentdiner.timer || true
 
 if [[ "${2:-}" == "--enable-timer" ]]; then
   (( old_timer )) && systemctl --user disable --now claude-queue.timer
-  systemctl --user enable --now agent-queue.timer
-  systemctl --user list-timers agent-queue.timer
+  systemctl --user enable --now agentdiner.timer
+  systemctl --user list-timers agentdiner.timer
 else
   echo "Installed. Try: $home/app/runner/bin/run-queue.sh --dry-run"
   (( old_timer )) && echo "claude-queue.timer is still on: turn it off first (systemctl --user disable --now claude-queue.timer)"
-  echo "Enable when ready: systemctl --user enable --now agent-queue.timer"
+  echo "Enable when ready: systemctl --user enable --now agentdiner.timer"
 fi

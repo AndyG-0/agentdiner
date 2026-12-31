@@ -1,7 +1,7 @@
 {
   "openapi": "3.1.0",
   "info": {
-    "title": "agent-queue dashboard",
+    "title": "agentdiner dashboard",
     "version": "1.0.0",
     "description": "Sign in with POST /session, or send a read-only token made by the owner, as `Authorization: Bearer <token>`. x-scope names what a token needs; `owner` means only a sign-in with the password will do. Every request except GET must carry the page's own Origin. All text from the server is untrusted: show it as text, never as HTML."
   },

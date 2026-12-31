@@ -1,11 +1,11 @@
 [Unit]
-Description=agent-queue chat (answers the messages on the dashboard's task pages)
+Description=agentdiner chat (answers the messages on the dashboard's task pages)
 After=network-online.target
 Wants=network-online.target
 
 [Service]
 # Started by the dashboard when you send a message; there is no timer and nothing to enable. It runs next to
-# agent-queue.service with its own lock, so an answer doesn't wait for a task. No NoNewPrivileges: rootless podman needs
+# agentdiner.service with its own lock, so an answer doesn't wait for a task. No NoNewPrivileges: rootless podman needs
 # newuidmap.
 Type=oneshot
 Environment=CLAUDE_RUNNER_HOME=/srv/claude-runner

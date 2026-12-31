@@ -260,7 +260,7 @@ class Metrics:
         with self.db() as db:
             version = db.execute("PRAGMA user_version").fetchone()[0]
         if version > SCHEMA_VERSION:
-            raise RuntimeError(f"{self.path} was written by a newer version of agent-queue")
+            raise RuntimeError(f"{self.path} was written by a newer version of agentdiner")
         if version < SCHEMA_VERSION:
             with self.change() as db:
                 for statement in SCHEMA.split(";\n"):  # executescript() would end the transaction

@@ -1,4 +1,4 @@
-"""`agent-queue` (runner/bin/admin.py): setup, doctor, update and rollback, with real checkouts and stand-ins for GitHub,
+"""`agentdiner` (runner/bin/admin.py): setup, doctor, update and rollback, with real checkouts and stand-ins for GitHub,
 systemd and podman."""
 
 import contextlib
@@ -216,25 +216,31 @@ class RollbackTests(Versions):
                 self.assertIn("a run is in progress", text)
 
     def test_the_units_follow_the_code(self) -> None:
-        for unit in ("agent-queue.service", "agent-dashboard.service"):
+        for unit in ("agentdiner.service", "agent-dashboard.service"):
             (self.s.units / unit).write_text(self.s.unit_text(unit))
-        self.assertIn(str(self.home), self.s.unit_text("agent-queue.service"))
+        self.assertIn(str(self.home), self.s.unit_text("agentdiner.service"))
         self.enabled = {"agent-dashboard.service"}
-        with open(self.sources["app"] / "runner/systemd/agent-queue.service", "a") as f:
+        with open(self.sources["app"] / "runner/systemd/agentdiner.service", "a") as f:
             f.write("# new\n")
         self.commit("app", "three")
         self.do("update")
         self.assertEqual(self.s.stale_units(), [])
-        self.assertTrue((self.s.units / "agent-queue.service").read_text().endswith("# new\n"))
-        self.assertFalse((self.s.units / "agent-queue.timer").exists())  # it wasn't installed
+        self.assertTrue((self.s.units / "agentdiner.service").read_text().endswith("# new\n"))
+        self.assertFalse((self.s.units / "agentdiner.timer").exists())  # it wasn't installed
         self.assertIn("daemon-reload", self.calls)
         self.assertIn("restart agent-dashboard.service", self.calls)
 
+    def test_back_to_a_version_from_before_a_rename(self) -> None:
+        """Its units have other names. The installed ones stay, and still start the code in <home>/app."""
+        (self.s.units / "agentdiner.service").write_text("installed\n")
+        (self.s.app / "runner/systemd/agentdiner.service").unlink()
+        self.assertEqual(self.s.stale_units(), [])
+
     def test_the_old_install(self) -> None:
         self.assertIn("no claude-queue.timer", self.do("rollback", "--old-install")[1])
-        for unit in ("agent-queue.timer", "agent-dashboard.service", *A.OLD_UNITS):
+        for unit in ("agentdiner.timer", "agent-dashboard.service", *A.OLD_UNITS):
             (self.s.units / unit).write_text("")
-        self.enabled = {"agent-queue.timer", "agent-dashboard.service"}
+        self.enabled = {"agentdiner.timer", "agent-dashboard.service"}
         code, text = self.do("rollback", "--old-install")
         self.assertEqual((code, self.enabled), (0, set(A.OLD_UNITS)), text)
 
@@ -305,7 +311,7 @@ class SetupTests(test_instance.Folders):
         self.scripts.append(" ".join([name, *args]))
         if name == "install.sh":
             self.s.units.mkdir(exist_ok=True)
-            (self.s.units / "agent-queue.timer").write_text("")
+            (self.s.units / "agentdiner.timer").write_text("")
         return int(name == self.failing)
 
     def setup_(self, *answers: str) -> tuple[int, str]:
@@ -357,7 +363,7 @@ class SetupTests(test_instance.Folders):
         self.assertTrue(A.R.pause_reason((self.home / "PAUSE").read_text(), A.dt.date(2099, 1, 1)))
         self.assertEqual(self.scripts[-1], "install.sh me/my-queue --enable-timer")
         self.assertIn("The queue is paused", text)
-        self.assertTrue((self.home / "user/.local/bin/agent-queue").is_symlink())
+        self.assertTrue((self.home / "user/.local/bin/agentdiner").is_symlink())
 
     def test_again(self) -> None:
         self.setup_(*self.ANSWERS, "")
@@ -498,7 +504,7 @@ class DoctorTests(test_instance.Folders):
         self.assertEqual(self.levels(A.store_checks(self.s, {})), ["fail"])
 
     def test_both_timers_on(self) -> None:
-        on = {"agent-queue.timer", "claude-queue.timer"}
+        on = {"agentdiner.timer", "claude-queue.timer"}
         with mock.patch.object(A.Server, "on", lambda _, unit: unit in on), mock.patch.object(A.Server, "systemctl"):
             A.Server.systemctl.return_value = "success"  # type: ignore[attr-defined]
             (self.home / "PAUSE").write_text("")

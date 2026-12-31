@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""agent-queue previewer: starts per-PR preview stacks on the server.
+"""agentdiner previewer: starts per-PR preview stacks on the server.
 
 Runs as the `claude-preview` user, which has no GitHub credential. The runner (`claude-runner`, which holds the bot
 token) talks to it only through files in the spool directory:

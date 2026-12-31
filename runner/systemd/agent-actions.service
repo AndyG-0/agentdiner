@@ -1,5 +1,5 @@
 [Unit]
-Description=agent-queue PR actions (merge, hold and comment requests from the dashboard's PR pages)
+Description=agentdiner PR actions (merge, hold and comment requests from the dashboard's PR pages)
 After=network-online.target
 Wants=network-online.target
 

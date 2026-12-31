@@ -1,6 +1,6 @@
 # CLAUDE.md
 
-How to work in agent-queue. What it does and how to operate it: [docs/manual.md](docs/manual.md). How the parts fit and which
+How to work in agentdiner. What it does and how to operate it: [docs/manual.md](docs/manual.md). How the parts fit and which
 lines not to cross: [ARCHITECTURE.md](ARCHITECTURE.md).
 
 ## Install, run, test

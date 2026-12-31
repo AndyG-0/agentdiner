@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
-# The command for the server: agent-queue setup | login | doctor | update | rollback. See runner/bin/admin.py.
+# The command for the server: agentdiner setup | login | doctor | update | rollback. See runner/bin/admin.py.
 set -euo pipefail
 here="$(cd "$(dirname "$(readlink -f "$0")")" && pwd)"
 python3 -c 'import sys; sys.exit(sys.version_info < (3, 11))' 2>/dev/null \
-  || { echo "agent-queue needs Python 3.11 or newer as python3" >&2; exit 1; }
+  || { echo "agentdiner needs Python 3.11 or newer as python3" >&2; exit 1; }
 exec python3 "$here/runner/bin/admin.py" "$@"

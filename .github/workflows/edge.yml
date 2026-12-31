@@ -1,7 +1,7 @@
 # Edge channel: the `release` item in STANDARDS.md, from docs/templates/edge-release.yml.
 #
 # Every push to main runs the unit tests and config validation (the same commands as ci.yml's tests job), then moves
-# the git tag `edge` to the commit. agent-queue ships no image (the server runs it from a git checkout), so the
+# the git tag `edge` to the commit. agentdiner ships no image (the server runs it from a git checkout), so the
 # template's `publish` job is left out and the `edge` tag is the channel: a server with `[self] channel = "edge"` in
 # local.toml checks that tag out (runner/bin/run-queue.sh). `stable` is promoted from it by promote.yml.
 # `contents: write` is the only write, only in the job that moves the tag, and only on push to main.

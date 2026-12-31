@@ -1,10 +1,10 @@
 #!/usr/bin/env python3
-"""Read agent-queue's data from the dashboard's API: one GET request, with a read-only token. Standard library only.
+"""Read agentdiner's data from the dashboard's API: one GET request, with a read-only token. Standard library only.
 
     cq-api.py /status
     cq-api.py '/tasks?state=all&q=memory'
 
-The address is in ~/.config/agent-queue/url and the token in the macOS Keychain (service agent-queue-api). The token
+The address is in ~/.config/agentdiner/url and the token in the macOS Keychain (service agentdiner-api). The token
 is never printed, and goes only to that address: no redirects, no proxy.
 """
 
@@ -18,10 +18,11 @@ import urllib.error
 import urllib.request
 from pathlib import Path
 
-URL_FILE = Path.home() / ".config" / "agent-queue" / "url"
-SERVICE = "agent-queue-api"
-OLD_URL_FILE = Path.home() / ".config" / "claude-queue" / "url"  # from before the rename: read when there is no new one
-OLD_SERVICE = "claude-queue-api"
+URL_FILE = Path.home() / ".config" / "agentdiner" / "url"
+SERVICE = "agentdiner-api"
+# from before the renames: read when there is no new one
+OLD_URL_FILES = tuple(Path.home() / ".config" / name / "url" for name in ("agent-queue", "claude-queue"))
+OLD_SERVICES = ("agent-queue-api", "claude-queue-api")
 PREFIX = "/api/v1"
 TIMEOUT_S = 20
 SETUP = 'See "Let Claude read the queue" in docs/manual.md.'
@@ -50,14 +51,11 @@ def base_url(text: str) -> str:
 
 
 def read_address() -> str:
-    try:
-        return URL_FILE.read_text()
-    except FileNotFoundError:
-        return OLD_URL_FILE.read_text()
+    return next((f for f in (URL_FILE, *OLD_URL_FILES) if f.exists()), URL_FILE).read_text()
 
 
 def read_token() -> str:
-    for service in (SERVICE, OLD_SERVICE):
+    for service in (SERVICE, *OLD_SERVICES):
         cmd = ["/usr/bin/security", "find-generic-password", "-s", service, "-w"]
         try:
             out = subprocess.run(cmd, capture_output=True, text=True, timeout=60)

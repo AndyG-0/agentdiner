@@ -1349,7 +1349,7 @@ class RunnerEdgeTests(unittest.TestCase):
         self.commit("entry='web'\n[expose.web]\nport=1\n")
         r = runner.Runner.__new__(runner.Runner)
         r.args = argparse.Namespace()
-        r.readonly, r.owner, r.queue_repo = False, "octo-owner", "octo-owner/agent-queue"
+        r.readonly, r.owner, r.queue_repo = False, "octo-owner", "octo-owner/agentdiner"
         r.queue = Path(__file__).parents[2]
         r.home = t
         r.work, r.state = t / "work", t / "state"
@@ -1365,7 +1365,7 @@ class RunnerEdgeTests(unittest.TestCase):
 
         def gh_write(desc, *a, input=None, check=True):
             self.writes.append((desc, a, input))
-            return "https://github.com/octo-owner/agent-queue/issues/91" if a[:2] == ("issue", "create") else ""
+            return "https://github.com/octo-owner/agentdiner/issues/91" if a[:2] == ("issue", "create") else ""
         r.gh_write = gh_write
         r.comment = lambda n, body: self.writes.append(("comment", n, body))
         self.r = r

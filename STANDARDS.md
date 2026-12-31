@@ -139,7 +139,7 @@ after: container
 
 A `.preview/` contract so every bot PR gets a running preview:
 `.preview/preview.toml` and `.preview/compose.yaml` that pass `python3 scripts/preview-lint.py <repo>` in
-agent-queue, a health endpoint for each exposed service, and a `seed` command that loads demo data when the app has
+agentdiner, a health endpoint for each exposed service, and a `seed` command that loads demo data when the app has
 data. The default `demo` profile uses only fake data and mocked outside services, with no secrets; passwords
 and keys the app needs go in `[generated]`.
 Then set `preview = true` for the repo in `repos.toml` (the owner).

@@ -366,7 +366,7 @@ class LocalTasks:
                     db.executescript(SCHEMA)
                     db.execute("INSERT OR REPLACE INTO meta VALUES ('schema', ?)", (str(SCHEMA_VERSION),))
             if self._version(db) > SCHEMA_VERSION:
-                raise RuntimeError(f"{self.path} was written by a newer version of agent-queue")
+                raise RuntimeError(f"{self.path} was written by a newer version of agentdiner")
 
     @staticmethod
     def _version(db: sqlite3.Connection) -> int:

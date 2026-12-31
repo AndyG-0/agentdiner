@@ -50,7 +50,7 @@ function TaskList({current}: {current?: number}) {
   const proposals = filters.q ? all.length - rows.length : 0;
   const found = rows.filter((r) => KEYS.every((k) => !filters[k] || r[k] === filters[k]));
   const more = query.data?.more ?? 0;
-  useTitle(current ? undefined : "Tasks · agent-queue");
+  useTitle(current ? undefined : "Tasks · agentdiner");
   return (
     <section className="card">
       <h1>Tasks</h1>

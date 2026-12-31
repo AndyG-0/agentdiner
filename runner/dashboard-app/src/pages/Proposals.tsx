@@ -10,7 +10,7 @@ export function Proposals() {
   const query = useTasks("open");
   const [picked, setPicked] = useState<ReadonlySet<number>>(new Set());
   const {busy, said, send} = useSend();
-  useTitle("Proposals · agent-queue");
+  useTitle("Proposals · agentdiner");
 
   const rows = (query.data?.tasks ?? []).filter((t) => t.status === "proposal");
   const chosen = rows.map((r) => r.number).filter((n) => picked.has(n)); // the others are gone meanwhile

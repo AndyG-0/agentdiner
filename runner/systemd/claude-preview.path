@@ -1,5 +1,5 @@
 [Unit]
-Description=Run the agent-queue previewer when the runner drops a request in the spool
+Description=Run the agentdiner previewer when the runner drops a request in the spool
 
 [Path]
 PathChanged=/srv/cq-spool/requests

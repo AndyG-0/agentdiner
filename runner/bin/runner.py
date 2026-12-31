@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""agent-queue runner.
+"""agentdiner runner.
 
 Works a GitHub-Issues queue with headless Claude Code (`claude -p`) running inside a rootless Podman
 container, during the last hours before the weekly usage reset. Python 3.11+ standard library only.
@@ -62,7 +62,7 @@ STATE_LABELS = ("ready", "in-progress", "review", "blocked", "done")
 ALLOW_WORKFLOWS = "allow-workflows"      # owner label: may change .github/workflows/ (or the repo's allow_workflows)
 WORKFLOW_REVIEW = "workflow-review"      # runner label: a workflow change is held for the owner's review
 APPROVE_WORKFLOWS = "approve-workflows"  # owner label: push the held commit (only if it is unchanged)
-# Labels on the bot's PRs in the project repos (the queue issue keeps STATE_LABELS). `agent-queue` tells them apart
+# Labels on the bot's PRs in the project repos (the queue issue keeps STATE_LABELS). `agentdiner` tells them apart
 # from Dependabot's at a glance; the source label says what started the PR; the state label mirrors the Confidence
 # comment: still being checked, ready for the owner, needs the owner, or stuck on a server-side e2e problem.
 BOT_PR_LABEL = N.NAME
@@ -71,17 +71,17 @@ PR_TESTING, PR_REVIEW, PR_BLOCKED, PR_E2E_STUCK = "cq:testing", "review", "block
 PR_STATE_LABELS = (PR_TESTING, PR_REVIEW, PR_BLOCKED, PR_E2E_STUCK)
 PREVIEW_KEEP = "preview"  # owner label on a PR: bring its preview back and keep it up (pinned) until removed
 PR_LABEL_DEFS = {  # name: (color, description). Created in each project repo the first time the runner needs them.
-    BOT_PR_LABEL: ("5319e7", "Opened by agent-queue (not Dependabot)"),
-    "cq:issue": ("c5def5", "agent-queue: from a queue issue"),
-    "cq:maint": ("ededed", "agent-queue: from a maintenance run"),
-    PR_TESTING: ("fbca04", "agent-queue: checks still running (tests, review, e2e)"),
-    PR_REVIEW: ("1d76db", "agent-queue: every check passed; ready for your review"),
-    PR_BLOCKED: ("b60205", "agent-queue: a check failed and the bot stopped; needs you"),
-    PR_E2E_STUCK: ("d93f0b", "agent-queue: e2e could not run (server side), even after a retry"),
+    BOT_PR_LABEL: ("5319e7", "Opened by agentdiner (not Dependabot)"),
+    "cq:issue": ("c5def5", "agentdiner: from a queue issue"),
+    "cq:maint": ("ededed", "agentdiner: from a maintenance run"),
+    PR_TESTING: ("fbca04", "agentdiner: checks still running (tests, review, e2e)"),
+    PR_REVIEW: ("1d76db", "agentdiner: every check passed; ready for your review"),
+    PR_BLOCKED: ("b60205", "agentdiner: a check failed and the bot stopped; needs you"),
+    PR_E2E_STUCK: ("d93f0b", "agentdiner: e2e could not run (server side), even after a retry"),
     PREVIEW_KEEP: ("0e8a16", "Bring this PR's preview back and keep it up until the label is removed"),
-    "risk:low": ("0e8a16", "agent-queue risk: docs, tests, lock files or a small tested change"),
-    "risk:med": ("fbca04", "agent-queue risk: worth a normal review"),
-    "risk:high": ("b60205", "agent-queue risk: auth, data, infra, CI or a big change; read it closely"),
+    "risk:low": ("0e8a16", "agentdiner risk: docs, tests, lock files or a small tested change"),
+    "risk:med": ("fbca04", "agentdiner risk: worth a normal review"),
+    "risk:high": ("b60205", "agentdiner risk: auth, data, infra, CI or a big change; read it closely"),
     "cq:hold": ("5319e7", "Never merge this PR automatically"),
 }
 WORKFLOW_DIR = ".github/workflows/"
@@ -545,7 +545,7 @@ DEFAULT_REF_GUARD = re.compile(
 
 def release_trigger_ok(code: str, default_branch: str) -> bool:
     """A release workflow: runs only on a push to the default branch and/or of tags, and/or on `workflow_dispatch`
-    (the promote button, and agent-queue's release issues). The one place job-token writes are allowed."""
+    (the promote button, and agentdiner's release issues). The one place job-token writes are allowed."""
     trig = workflow_triggers(code)
     if not trig or not set(trig) <= {"push", "workflow_dispatch"}:
         return False
@@ -1400,7 +1400,7 @@ def review_next(st: dict, head: str, findings: list[dict], fixes_left: int,
 
 
 def ci_summary(rollup: list[dict] | None) -> tuple[str, str]:
-    """(icon, text) for GitHub CI in the Confidence comment. agent-queue's own statuses have their own rows."""
+    """(icon, text) for GitHub CI in the Confidence comment. agentdiner's own statuses have their own rows."""
     rollup = [c for c in rollup or [] if not str(c.get("context") or c.get("name") or "").startswith(f"{N.NAME}/")]
     failed, pending = check_summary(rollup)
     if failed:
@@ -1713,7 +1713,7 @@ def confidence_comment(head: str, rows: list[tuple[str, str, str]], draft: bool,
     lines += brief or []
     lines += ["", "| | Gate | Result |", "|---|---|---|"]
     lines += [f"| {i} | {g} | {t.replace('|', '/')} |" for i, g, t in rows]
-    lines += ["", "_Updated by agent-queue on every run. ➖ means the row holds nothing up._"]
+    lines += ["", "_Updated by agentdiner on every run. ➖ means the row holds nothing up._"]
     return "\n".join(lines)
 
 
@@ -2157,7 +2157,7 @@ def pr_state_label(rows: list[tuple[str, str, str]], draft: bool) -> str | None:
 
 def pr_label_changes(current: list[str], branch: str, state: str | None,
                      risk: str | None = None) -> tuple[list[str], list[str]]:
-    """(add, remove) to bring a bot PR's labels to: agent-queue, its source label, `state` (if not None) and its
+    """(add, remove) to bring a bot PR's labels to: agentdiner, its source label, `state` (if not None) and its
     risk label (if given)."""
     have = set(current)
     want = ({BOT_PR_LABEL} if not have & set(N.OLD_NAMES) else set()) | ({pr_source_label(branch)} - {None})
@@ -2601,7 +2601,7 @@ def digest_body(prs: dict[str, dict], waiting: list[str], now: dt.datetime,
     if waiting:
         out += ["", "### Queue issues waiting for open PRs to be merged", ""] + [f"- {w}" for w in waiting]
     out += triage_lines(proposals or {})
-    out += ["", "_Edited in place by agent-queue on every run; one comment a day lists what changed. Risk comes from "
+    out += ["", "_Edited in place by agentdiner on every run; one comment a day lists what changed. Risk comes from "
             "the files a PR touches, its size and the independent review._"]
     return "\n".join(out)
 
@@ -3423,7 +3423,7 @@ NO_AGENT = ("blocked-setup", "workflow-push", "followup-stop")  # the kinds of t
 BURN_FILE = "session-burn.json"      # the dashboard's "Burn this session", while it is on: see burn_in_force()
 USAGE_CHECK_FILE = "usage-check.json"  # the dashboard's "Refresh" for the Claude usage: see usage_check()
 LAST_PULL_FILE = "last-pull"         # when the checkouts were last updated (also written by run-queue.sh)
-APP_PIN_FILE = "app-pin"             # the commit that `agent-queue rollback` holds the app at (run-queue.sh)
+APP_PIN_FILE = "app-pin"             # the commit that `agentdiner rollback` holds the app at (run-queue.sh)
 STREAM_KEEP_DAYS = 30
 RUNNER_FILE = Path(__file__).resolve()
 APP_DIR = RUNNER_FILE.parent.parent.parent  # the checkout this code runs from: <home>/app on a server
@@ -4002,7 +4002,7 @@ class Runner:
 
     def set_cooldown(self, kind: str, now: dt.datetime, cli: str = "") -> None:
         """No run on this CLI until its limit resets. kind: session, weekly, cap (the daily spend cap), or login: that has
-        ended, and is tried again every hour (`agent-queue login` ends the wait)."""
+        ended, and is tried again every hour (`agentdiner login` ends the wait)."""
         if kind == "weekly":
             until = self.reset_at(now, cli)[0]
         elif kind == "cap":
@@ -4018,7 +4018,7 @@ class Runner:
         self.write_json(self.state_file("cooldown.json", cli), {"until": until.isoformat(), "reason": reason})
 
     def login_ended(self, cli: str) -> None:
-        """Tell the owner, once: `agent-queue login` deletes the file that says it was so already."""
+        """Tell the owner, once: `agentdiner login` deletes the file that says it was so already."""
         adapter = load_clis().get(cli)
         log.warning("%s needs a new login. %s", adapter.label, adapter.login_help(self.secrets))
         if self.read_json(self.state_file("cooldown.json", cli), {}).get("reason") == load_clis().routing.LOGIN_ENDED:
@@ -6235,7 +6235,7 @@ class Runner:
             pr_body = neutralize_closing_refs(pr_body, issue["number"], self.queue_repo, self.tasks.ref)
         src = self.tasks.source(issue["number"]) if issue else f"maintenance `{task.item.id}`"
         tested = {True: "passed in a clean re-run", None: "**untested** (no test_cmd in repos.toml)"}[tests_ok]
-        pr_body += (f"\n\n---\n{MARKER}\nOpened by agent-queue from {src}. Tests: {tested}. "
+        pr_body += (f"\n\n---\n{MARKER}\nOpened by agentdiner from {src}. Tests: {tested}. "
                     f"Commits: {commits}. @{self.owner}, please review.")
         pr_body = startup_note(files) + test_plan_section(result.get("test_plan")) + "## What changed\n\n" + pr_body
         if self.is_own(task.repo):
@@ -7846,7 +7846,7 @@ class Runner:
                            only=True)
         (cfgdir / "system.md").write_text(rules)
         (logdir / "prompt.md").write_text(rules + "\n\n---\n\n" + prompt)
-        # Not cq-…: agent-queue.service removes those when a run of its own ends.
+        # Not cq-…: agentdiner.service removes those when a run of its own ends.
         container, model = f"cqchat-{run_id}", self.chat_model(name)
         cmd = self.podman_base(container, CHAT_CPUS, CHAT_MEMORY) + [
             *login, *self.mcp_run_args(mcp, run_id),
@@ -8957,7 +8957,7 @@ class Runner:
             return (f"### `{s.id}`: {s.title}\n\nThe check found ({row[s.id][0]}): {row[s.id][1]}.\n\n{s.text}{tpl}")
 
         def body(templates: bool) -> str:
-            return (f"{MARKER}\n{UPLIFT_MARK}{repo}::{','.join(s.id for s in covered)} -->\nProposed by agent-queue "
+            return (f"{MARKER}\n{UPLIFT_MARK}{repo}::{','.join(s.id for s in covered)} -->\nProposed by agentdiner "
                     f"from the standards scorecard (repo: `{repo}`). Not worked on until {self.owner} relabels it "
                     f"`ready`.\n\nrepo: {repo}\n\nBring `{repo}` up to standard in **one PR**: close every gap "
                     f"below ({ids}), in this order, fitted to how the repo already works. New feature work for "

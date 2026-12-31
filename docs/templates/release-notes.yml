@@ -1,4 +1,4 @@
-# Release notes: the `release-notes` item in agent-queue's STANDARDS.md. Copy to .github/release.yml.
+# Release notes: the `release-notes` item in agentdiner's STANDARDS.md. Copy to .github/release.yml.
 # GitHub's generated release notes (used by scripts/release.sh) group the merged PRs by these labels.
 # The same labels pick the version bump: `breaking` major, `feature`/`enhancement` minor, anything else patch.
 changelog:

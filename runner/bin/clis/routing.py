@@ -34,7 +34,7 @@ WINDOW_KEYS = {"reset", "hours", "reserve_pct", "session_limit_cooldown_min"}
 SETTINGS = {"order", "kinds"}  # the keys of [cli] that aren't a CLI
 CLAUDE = "claude"
 LOGIN_ENDED = "its login has ended"  # the reason of a cooldown that isn't about a limit
-IMAGE = "localhost/agent-queue-agent:latest"  # built on this machine (build-image.sh)
+IMAGE = "localhost/agentdiner-agent:latest"  # built on this machine (build-image.sh)
 EXTRAS = ("browser", "blender")  # the parts of the image that can be left out: see EXTRAS in the Containerfile
 
 

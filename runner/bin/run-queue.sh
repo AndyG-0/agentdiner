@@ -2,8 +2,8 @@
 # Entry point for systemd (and for manual runs). Updates both checkouts, <home>/queue (your settings and PAUSE file, from
 # its branch) and <home>/app (this code, from main or the `[self] channel` tag), then runs runner.py. Every argument is
 # passed through, e.g. --dry-run.
-# --update-only: stop after the updates, and fail if one failed (`agent-queue update`).
-# <home>/state/app-pin holds the code at one commit, until `agent-queue update` removes it (`agent-queue rollback`).
+# --update-only: stop after the updates, and fail if one failed (`agentdiner update`).
+# <home>/state/app-pin holds the code at one commit, until `agentdiner update` removes it (`agentdiner rollback`).
 # Wrapped in main() so that a `git pull` that changes this file can't corrupt the running bash.
 main() {
   set -euo pipefail

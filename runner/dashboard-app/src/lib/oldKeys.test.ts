@@ -10,7 +10,15 @@ it("keeps the sign-in and the unsent texts from before the rename", () => {
   adoptOldKeys();
   expect(getToken()).toBe("mine");
   expect(getDraft("new")).toBe("half a task");
-  expect(Object.keys(localStorage).sort()).toEqual(["agent-queue-draft:new", "agent-queue-token", "someone-else"]);
+  expect(Object.keys(localStorage).sort()).toEqual(["agentdiner-draft:new", "agentdiner-token", "someone-else"]);
+});
+
+it("prefers what the latest of the earlier names kept", () => {
+  localStorage.setItem("claude-queue-token", "older");
+  localStorage.setItem("agent-queue-token", "newer");
+  adoptOldKeys();
+  expect(getToken()).toBe("newer");
+  expect(Object.keys(localStorage)).toEqual(["agentdiner-token"]);
 });
 
 it("doesn't replace anything newer", () => {

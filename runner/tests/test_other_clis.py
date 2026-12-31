@@ -254,7 +254,7 @@ class Login(Others):
             self.assertIn("API key", cli.login_problem(self.secrets, api_key=True))
             self.file(cli.name).unlink()
             self.assertIn("missing", cli.login_problem(self.secrets))
-            self.assertIn(f"agent-queue login {cli.name}", cli.login_help(self.secrets))
+            self.assertIn(f"agentdiner login {cli.name}", cli.login_help(self.secrets))
             with self.assertRaises(clis.LoginError), self.run_(cli):
                 pass
 

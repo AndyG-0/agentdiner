@@ -15,7 +15,7 @@ body:
   - type: textarea
     id: doctor
     attributes:
-      label: Output of `agent-queue doctor --public`
+      label: Output of `agentdiner doctor --public`
       description: It hides the names and addresses from your settings. Read it before you post it all the same.
       render: text
     validations:

@@ -1,7 +1,7 @@
 {
-  "name": "agent-queue",
+  "name": "agentdiner",
   "short_name": "Queue",
-  "description": "What the agent-queue runner is doing, and its tasks and PRs.",
+  "description": "What the agentdiner runner is doing, and its tasks and PRs.",
   "start_url": "./",
   "scope": "./",
   "display": "standalone",

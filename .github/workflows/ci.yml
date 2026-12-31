@@ -1,4 +1,4 @@
-# CI for agent-queue itself: unit tests, config validation, Python lint/format/types and shell/workflow lint.
+# CI for agentdiner itself: unit tests, config validation, Python lint/format/types and shell/workflow lint.
 # Runs on every PR (yours and the bot's agent/* PRs) and on pushes to main. It uses no secrets and only reads the repo.
 # The job names below ("tests (3.11)", "tests (3.13)", "frontend", "lint", "secrets") are the required checks in .github/rulesets/main.json.
 name: CI
@@ -106,9 +106,9 @@ jobs:
       - name: mypy (types; baseline in mypy.ini)
         run: mypy
       - name: Bash syntax
-        run: for f in agent-queue runner/bin/*.sh runner/container/*.sh scripts/*.sh docs/templates/*.sh; do bash -n "$f" || exit 1; done
+        run: for f in agentdiner runner/bin/*.sh runner/container/*.sh scripts/*.sh docs/templates/*.sh; do bash -n "$f" || exit 1; done
       - name: shellcheck
-        run: shellcheck --severity=warning agent-queue runner/bin/*.sh runner/container/*.sh scripts/*.sh docs/templates/*.sh
+        run: shellcheck --severity=warning agentdiner runner/bin/*.sh runner/container/*.sh scripts/*.sh docs/templates/*.sh
       - name: actionlint
         run: |
           curl -fsSL -o actionlint.tar.gz \
@@ -122,11 +122,11 @@ jobs:
         run: |
           # Checks the unit files' syntax. ExecStart paths exist only on the server, so a missing-binary error is
           # expected here and ignored; any other message about these units fails the job.
-          out=$(systemd-analyze verify --man=no runner/systemd/agent-queue.service runner/systemd/agent-queue.timer \
+          out=$(systemd-analyze verify --man=no runner/systemd/agentdiner.service runner/systemd/agentdiner.timer \
             runner/systemd/claude-preview.service runner/systemd/claude-preview.path runner/systemd/claude-preview.timer \
             runner/systemd/agent-dashboard.service runner/systemd/agent-actions.service \
             runner/systemd/agent-chat.service 2>&1 || true)
           echo "$out"
           # Only lines about our units count (the runner VM's own units add unrelated warnings).
-          rest=$(grep -e 'agent-queue\.' -e 'claude-preview\.' -e 'agent-dashboard\.' -e 'agent-actions\.' -e 'agent-chat\.' <<<"$out" | grep -v -e 'is not executable' -e 'Unit .* not found' || true)
+          rest=$(grep -e 'agentdiner\.' -e 'claude-preview\.' -e 'agent-dashboard\.' -e 'agent-actions\.' -e 'agent-chat\.' <<<"$out" | grep -v -e 'is not executable' -e 'Unit .* not found' || true)
           if [ -n "$rest" ]; then echo "::error::systemd-analyze verify reported problems"; exit 1; fi

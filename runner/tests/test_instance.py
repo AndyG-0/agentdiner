@@ -15,13 +15,13 @@ ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "runner" / "bin"))
 import runner  # noqa: E402
 
-APP, INSTANCE = "someone/agent-queue", "octo-owner/queue"
+APP, INSTANCE = "someone/agentdiner", "octo-owner/queue"
 OWNER_FILES = (
     "prompts/system.md",
     "prompts/task-code.md",
     "runner/bin/runner.py",
     "runner/container/settings.json",
-    "runner/systemd/agent-queue.service",
+    "runner/systemd/agentdiner.service",
     "scripts/validate.py",
     ".github/workflows/ci.yml",
     "MAINTENANCE.md",
@@ -92,16 +92,16 @@ class SettingsTests(Folders):
 class GuardrailTests(Folders):
     def test_github_repo(self) -> None:
         for url in (
-            "https://github.com/Someone/Agent-Queue.git",
-            "https://github.com/someone/agent-queue",
-            "https://token@github.com/someone/agent-queue.git/",
-            "git@github.com:someone/agent-queue.git",
-            "ssh://git@github.com/someone/agent-queue.git",
+            "https://github.com/Someone/AgentDiner.git",
+            "https://github.com/someone/agentdiner",
+            "https://token@github.com/someone/agentdiner.git/",
+            "git@github.com:someone/agentdiner.git",
+            "ssh://git@github.com/someone/agentdiner.git",
         ):
             self.assertEqual(runner.github_repo(url + "\n"), APP, url)
         for url in (
             "",
-            "/srv/git/agent-queue.git",
+            "/srv/git/agentdiner.git",
             "https://example.com/github.com/a/b",
             "https://github.com.evil.io/a/b",
         ):
@@ -110,7 +110,7 @@ class GuardrailTests(Folders):
     def test_both_repos_are_protected(self) -> None:
         r = self.runner()
         for path in OWNER_FILES:
-            for repo in (APP, "Someone/Agent-Queue", INSTANCE, "Octo-Owner/Queue"):
+            for repo in (APP, "Someone/AgentDiner", INSTANCE, "Octo-Owner/Queue"):
                 self.assertTrue(r.owner_only(repo, path), (repo, path))
             self.assertFalse(r.owner_only("octo-owner/webapp", path), path)
         for repo in (APP, INSTANCE):
@@ -121,7 +121,7 @@ class GuardrailTests(Folders):
         self.assertEqual(r.app_repos, {APP, "octo-owner/fork"})
 
     def test_the_setting_counts_when_the_origin_is_not_on_github(self) -> None:
-        r = self.runner(CONFIG + f'[self]\nrepo = "{APP}"\n', origin="/srv/git/agent-queue.git")
+        r = self.runner(CONFIG + f'[self]\nrepo = "{APP}"\n', origin="/srv/git/agentdiner.git")
         self.assertTrue(r.owner_only(APP, "runner/bin/runner.py"))
 
     def test_an_unknown_origin_is_said(self) -> None:

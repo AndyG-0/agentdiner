@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Create or refresh the agent-queue label set. Safe to re-run.
+# Create or refresh the agentdiner label set. Safe to re-run.
 # Usage: scripts/create-labels.sh owner/my-queue
 set -euo pipefail
 repo="${1:?usage: $0 owner/my-queue}"

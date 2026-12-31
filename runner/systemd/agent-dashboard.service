@@ -1,5 +1,5 @@
 [Unit]
-Description=agent-queue dashboard (web page on the LAN: what the runner is doing, and a few controls)
+Description=agentdiner dashboard (web page on the LAN: what the runner is doing, and a few controls)
 After=network-online.target
 Wants=network-online.target
 # Keep trying while the LAN address isn't up yet after a boot.

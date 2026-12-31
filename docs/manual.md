@@ -13,7 +13,7 @@ the risk level set for their kind of work, which [merge themselves](#reviewing-f
 Contents: [How it works](#how-it-works) · [Safety model](#safety-model) · [Using it](#using-it) ·
 [PR follow-ups](#pr-follow-ups) · [Maintenance and dream](#maintenance-and-dream) · [Memory](#memory) · [Previews](#previews) · [Dashboard](#dashboard) · [Logs](#reading-logs) · [Configuration](#configuration) ·
 [Operating it](#operating-it) · [Server setup](#server-setup-one-time) · [New repos](#new-project-repos) ·
-[Changing agent-queue](#changes-to-agent-queue-itself) ·
+[Changing agentdiner](#changes-to-agentdiner-itself) ·
 [Open questions](#spikes-things-the-docs-dont-settle)
 
 ---
@@ -45,7 +45,7 @@ Contents: [How it works](#how-it-works) · [Safety model](#safety-model) · [Usi
 |---|---|---|
 | Queue | A database on the server, or issues in your private queue repo (see [Where tasks live](#where-tasks-live)) | One task per entry, called an issue in this manual. Labels carry the state. |
 | Settings, allowlist, memory | `main` of your private queue repo (the *instance*), in `queue/` on the server | Edited by the owner on GitHub. The server pulls before every run and between tasks. |
-| Code, prompts, default maintenance items and standards | agent-queue, in `app/` on the server | The same for everyone. It follows `main` or a release channel (see [Changes to the code](#changes-to-agent-queue-itself)). |
+| Code, prompts, default maintenance items and standards | agentdiner, in `app/` on the server | The same for everyone. It follows `main` or a release channel (see [Changes to the code](#changes-to-agentdiner-itself)). |
 | Run history | `runner-data` branch | `RUN_LOG.md`, long research write-ups (`research/`), dream journals (`dreams/`). |
 | Runner | `runner/bin/runner.py` | Stdlib only. It makes every decision and every GitHub write. |
 | Task store | `runner/bin/tasks.py` | Every read and change of a task, in one place: GitHub issues, or a database on the server (see [Where tasks live](#where-tasks-live)). The runner loads it. |
@@ -186,7 +186,7 @@ checks, ready for you, merged. It shows where the work is without opening the PR
 
 | Label | Meaning |
 |---|---|
-| `agent-queue` | Opened by this bot, so it is easy to tell apart from Dependabot and your own PRs in the PR list. Filter with `label:agent-queue`. |
+| `agentdiner` | Opened by this bot, so it is easy to tell apart from Dependabot and your own PRs in the PR list. Filter with `label:agentdiner`. |
 | `cq:issue` / `cq:maint` | Where it came from: a queue issue, or a maintenance item (`MAINTENANCE.md`). |
 | `cq:testing` | Not ready yet: tests, CI, the independent review or the e2e run are still going, or a failure is still being fixed automatically. |
 | `review` | Ready for you: everything on the [Confidence comment](#the-confidence-comment-and-the-independent-review) passed, e2e included. |
@@ -262,8 +262,8 @@ issues you write.
 | Commit a `PAUSE` file to `main` (works from the phone; see `PAUSE.example`) | No new task starts, except one you [start with `run-now`](#run-one-task-during-a-pause), and the current one finishes. Open PRs [are still finished](#what-a-pause-still-does), unless the file has the line `mode: stop`. `until: YYYY-MM-DD` makes it expire by itself, e.g. to skip a heavy week. A session burn goes on: press **Stop burn**. |
 | `touch /srv/claude-runner/PAUSE` on the server | Same, local. |
 | **Stop burn** on the dashboard | Ends a session burn. The current task finishes. |
-| `systemctl --user stop agent-queue` (as `claude-runner`) | Kills the run **and** the agent container immediately. That issue is marked `blocked` on the next run. |
-| `systemctl --user disable --now agent-queue.timer` | Turns it off entirely. |
+| `systemctl --user stop agentdiner` (as `claude-runner`) | Kills the run **and** the agent container immediately. That issue is marked `blocked` on the next run. |
+| `systemctl --user disable --now agentdiner.timer` | Turns it off entirely. |
 
 ### What a pause still does
 
@@ -533,7 +533,7 @@ The goal: you read closely only what's risky, and the rest takes a minute or mer
   - it has a clean independent review of its head commit (docs-only PRs skip the review, but never for `memory/`);
   - it was pushed by the runner;
   - it doesn't change `runner/`, `prompts/`, `scripts/`, `.github/`, `config.toml`, `repos.toml` or `MAINTENANCE.md`
-    in agent-queue or in your queue repo: merging those changes the runner itself, so you always do it;
+    in agentdiner or in your queue repo: merging those changes the runner itself, so you always do it;
   - it doesn't change your queue repo's `memory/`, unless it is the memory PR and changes only lessons;
   - it has stayed unchanged, with no comment from you, for `[automerge] quiet_hours` (24; 48 for medium, 72 for high;
     `quiet_hours_memory`, 4, for the memory PR).
@@ -647,9 +647,9 @@ Every repo ships through channels, and you pick the one you run:
   dispatches `promote.yml` with the workflow-scoped token, with no Claude run, follows the run, and closes the issue
   with the release link (or marks it `blocked` with the failed run). That token needs **Actions: write** on each repo
   (a fine-grained PAT; a classic one with `repo` and `workflow` scopes has it).
-- **Your server** follows `main` of agent-queue by default. Put `[self] channel = "stable"` (or `"edge"`) in
+- **Your server** follows `main` of agentdiner by default. Put `[self] channel = "stable"` (or `"edge"`) in
   `local.toml` and `run-queue.sh` checks out that tag in `app/` instead, so the runner only changes when that channel is
-  promoted. Your settings in `queue/` always follow `main`. agent-queue's
+  promoted. Your settings in `queue/` always follow `main`. agentdiner's
   `.github/workflows/edge.yml` moves `edge` after the tests pass on every push to `main`, and its **Promote** workflow
   (`channel=stable`) releases the `edge` commit as `vX.Y.Z` and moves `stable`. It has no test channel and no image.
 
@@ -713,7 +713,7 @@ e.g. `http://<server-ip>:18100/`, reachable on the LAN or over the VPN.
   `/srv/cq-spool/`. Every compose file is checked first (`lint_preview()`), and gets the runner's ports and caps.
 - At most `max_previews` (2) at once. Builds run **one at a time, in order**: every waiting PR says "queued, N
   ahead". A new build stops the oldest running stack. Its e2e result is kept, so every PR still gets its
-  `agent-queue/preview-e2e` status. Torn down when the PR closes, or after `ttl_days` (5). A build waits for
+  `agentdiner/preview-e2e` status. Torn down when the PR closes, or after `ttl_days` (5). A build waits for
   the running agent task for at most `max_defer_min` (20), then runs next to it. Results reach the PR at the next
   sync: when a run starts and ends, and between tasks (`[issues] sync_minutes`). One previewer run
   starts no new build after `run_budget_min` (30); the rest wait for the next run.
@@ -727,7 +727,7 @@ e.g. `http://<server-ip>:18100/`, reachable on the LAN or over the VPN.
   preview-only keys kept on the server, mounted as files). `preview_profile` in `repos.toml` sets the default; label
   a PR `preview:demo` or `preview:live` to override it. Automated tests only ever use `demo`.
 - E2E gate: a repo whose contract names an `e2e` service gets its tests run against the demo preview after the
-  seed. The result is in the PR comment and a `agent-queue/preview-e2e` commit status; a failure starts a
+  seed. The result is in the PR comment and an `agentdiner/preview-e2e` commit status; a failure starts a
   follow-up like failing CI. 
 - E2E in GitHub Actions instead: `e2e_ci = "<check name>"` in `repos.toml` names the repo's own e2e job. On a commit
   where that job ran, it is the gate, and the preview is only there for you to look at: a preview that is queued,
@@ -788,7 +788,7 @@ the password (this signs every device out and ends all [API tokens](#the-api)), 
 | Button | What it does |
 |---|---|
 | Pause / Stop everything / Resume | Creates or removes `/srv/claude-runner/PAUSE`. [Pause](#what-a-pause-still-does) still finishes open PRs. The current task finishes first. A `PAUSE` file in your queue repo is shown, but only you can remove it, on GitHub. |
-| Check for work | Starts `agent-queue.service` instead of waiting for the timer. The burn window still applies. Not shown while everything is stopped. |
+| Check for work | Starts `agentdiner.service` instead of waiting for the timer. The burn window still applies. Not shown while everything is stopped. |
 | Burn this session / Stop burn | Runs tasks until the current Claude session resets, [whatever the pause and the window say](#burning-one-session). |
 | Refresh (under Claude usage) | Makes one tiny Claude call on the server that reports both limits, even while paused. It starts a 5-hour session if none is active. |
 | Clear cooldown | Ends the cooldown of every CLI by deleting its file, such as `state/cooldown.json` for Claude. If a CLI is still at its limit, the next task sets it again. |
@@ -880,9 +880,9 @@ npm run check                                    # API types, typecheck, lint, t
   running task. If the service can't start, the runner does it at its next sync. A merge or hold request older than 30
   minutes is dropped.
 - **Messages on a task** are stored the same way, and `agent-chat` (`runner.py --chat`) answers them, with its own lock
-  next to `agent-queue`. It keeps each conversation's Claude session in `work/chats/<task>/` for 7 days. After that,
+  next to `agentdiner`. It keeps each conversation's Claude session in `work/chats/<task>/` for 7 days. After that,
   or when the chat's rules or memory change, it starts a new session and reads the conversation from the database again. Work that a message asks for is stored too. The dashboard starts
-  `agent-queue` when the time to undo it is over; a run that is going on takes it up after its task.
+  `agentdiner` when the time to undo it is over; a run that is going on takes it up after its task.
 - **Security:** it listens only on the LAN address and needs the password for everything but the empty page. Five
   wrong passwords block an address for 15 minutes. Sign-in lasts 30 days and is kept in the page's own storage, not in
   a cookie, because a cookie would also be sent to the PR previews on the same address. Everything written on the task
@@ -926,8 +926,8 @@ answer questions like "why didn't this PR merge?" from the API. It only sends GE
 
 1. In **Settings**, make a token named `claude-code` with all four scopes.
 2. Store it in the Keychain. The command asks for it, so it stays out of your shell history:
-   `security add-generic-password -a "$USER" -s agent-queue-api -w`
-3. Save the address: `mkdir -p ~/.config/agent-queue && echo 'http://<server-ip>:18080' > ~/.config/agent-queue/url`
+   `security add-generic-password -a "$USER" -s agentdiner-api -w`
+3. Save the address: `mkdir -p ~/.config/agentdiner && echo 'http://<server-ip>:18080' > ~/.config/agentdiner/url`
 
 To end its access, revoke the token in **Settings**.
 
@@ -962,7 +962,7 @@ If nothing arrives, look for `notifier failed` in `logs/runner.log`. To send eve
   - issue comments, and PRs where you're the requested reviewer;
   - `RUN_LOG.md`, plus `research/` and `dreams/`, on the `runner-data` branch of your queue repo.
 - **On the server** (`sudo machinectl shell claude-runner@`):
-  - `journalctl --user -u agent-queue`, and `/srv/claude-runner/logs/runner.log`.
+  - `journalctl --user -u agentdiner`, and `/srv/claude-runner/logs/runner.log`.
   - Per task, `/srv/claude-runner/logs/<date>/<task-id>/` holds (a chat reply's id starts with `c`, such as `c12-…`):
     - `prompt.md`: exactly what Claude saw;
     - `podman-cmd.txt`;
@@ -990,7 +990,7 @@ If nothing arrives, look for `notifier failed` in `logs/runner.log`. To send eve
 Useful one-liners:
 ```
 python3 -m json.tool /srv/claude-runner/logs/*/<task-id>/claude.json | less   # task ids look like i12-202612160427
-systemctl --user list-timers agent-queue.timer          # next fire
+systemctl --user list-timers agentdiner.timer          # next fire
 ```
 
 ---
@@ -1002,15 +1002,15 @@ Two checkouts on the server make up the runner:
 | Folder | Repo | What it holds |
 |---|---|---|
 | `/srv/claude-runner/queue` | Your private queue repo, the *instance* | `config.toml`, `repos.toml`, `memory/`, the `PAUSE` and `BURN_NOW` files. Start from [`examples/instance/`](../examples/instance/). |
-| `/srv/claude-runner/app` | agent-queue | The code, the prompts, and the default `MAINTENANCE.md` and `STANDARDS.md` |
+| `/srv/claude-runner/app` | agentdiner | The code, the prompts, and the default `MAINTENANCE.md` and `STANDARDS.md` |
 
 You edit the instance on GitHub (from the phone if you like). The server pulls its `main` before every run and between
 tasks, so an edit takes effect within one task.
 
 - **Your own maintenance items or standards:** put a `MAINTENANCE.md` or `STANDARDS.md` in the instance. It replaces the
   default file as a whole, so copy that one first if you want to keep some of its items. A standard's templates come from
-  agent-queue, or from the instance if agent-queue has no such file.
-- **Code and prompts come only from agent-queue.** A `runner/` or `prompts/` folder in the instance is ignored.
+  agentdiner, or from the instance if agentdiner has no such file.
+- **Code and prompts come only from agentdiner.** A `runner/` or `prompts/` folder in the instance is ignored.
 
 | File | What's in it |
 |---|---|
@@ -1084,13 +1084,13 @@ too. The queue never changes from the subscription to a key by itself.
 ### Codex, OpenCode and agy
 
 **The terms of each provider.** Read on 2026-12-30. This is no legal advice, and terms change: check them for your own
-plan. agent-queue starts the makers' own unmodified programs, for one person, with that person's login.
+plan. agentdiner starts the makers' own unmodified programs, for one person, with that person's login.
 
 | | What it says about unattended use with a subscription |
 |---|---|
 | Claude Code | Not mentioned. You may sign in to the unmodified program with your own subscription, but the limits "assume ordinary, individual usage", and nobody may route requests through a plan for other people. [Terms](https://code.claude.com/docs/en/legal-and-compliance). To be sure, use an [API key](#several-agent-clis) |
 | Codex | OpenAI recommends an API key for automation. It describes a ChatGPT login for trusted, private automation, and says not to use that "for public or open-source repositories". [Guide](https://learn.chatgpt.com/docs/auth/ci-cd-auth) |
-| agy | Headless use of the unmodified program is allowed. Using its login token in other software isn't, and neither is sharing a plan. [Terms](https://antigravity.google/terms), section 6. agent-queue keeps agy's login file between runs and gives it only to agy. Whether Google accepts that isn't settled |
+| agy | Headless use of the unmodified program is allowed. Using its login token in other software isn't, and neither is sharing a plan. [Terms](https://antigravity.google/terms), section 6. agentdiner keeps agy's login file between runs and gives it only to agy. Whether Google accepts that isn't settled |
 | OpenCode | It has no plan of its own: the terms of the provider you log in to count |
 
 **These three are experimental.** They were tried with the real programs (Codex 0.180.0, OpenCode 1.19.6, agy 1.6.6), but
@@ -1100,15 +1100,15 @@ unimportant repo that the terms above allow.
 To turn one on:
 
 1. Add its section to `config.toml`, with a `version` and a `model`. The example config has all three.
-2. On the server, as the runner's user, run `agent-queue login codex` (or `opencode`, `agy`). That adds the CLI to the
-   agent image and starts its own login. It shows an address that you can open in any browser. agent-queue only keeps the
+2. On the server, as the runner's user, run `agentdiner login codex` (or `opencode`, `agy`). That adds the CLI to the
+   agent image and starts its own login. It shows an address that you can open in any browser. agentdiner only keeps the
    file that the CLI saves, in `secrets/<name>/login.json`.
 3. Add its name to `[cli] order`, or to `cli` of one repo.
 
 **The login.** These CLIs renew their login while they work, so each does one task at a time and the renewed file is taken
 back after a run. Don't copy the login from another computer: once one of the two renews it, the other may stop working.
 When a login has ended, you get one "needs you" [notification](#notifications), the dashboard says so, and the work moves to
-the next CLI. The queue tries again every hour, and at once after `agent-queue login <name>`.
+the next CLI. The queue tries again every hour, and at once after `agentdiner login <name>`.
 
 **What the agent can reach.** As with Claude Code, the agent can read the login of the CLI it runs on, but not those of
 the others. Here it can also be used to get new logins for a long time, so it is worth more to a thief than Claude's token.
@@ -1323,11 +1323,11 @@ Run these as the runner's user.
 
 | Command | What it does |
 |---|---|
-| `agent-queue doctor` | Checks the server, the settings, access to GitHub, the logins, the image, the databases and the services, and says what to do about each problem. It changes nothing. Exit code 1 if something fails. |
-| `agent-queue doctor --public` | The same for a public bug report: accounts, repos and addresses from your settings are replaced. Read it before you post it. |
-| `agent-queue update` | Updates now instead of before the next run, rebuilds the image if needed, and installs changed systemd units. `--then-hold` stays at that version afterwards. |
-| `agent-queue rollback` | Goes back to the version that ran before, or to a tag or commit you name, and holds the code there (`state/app-pin`). Your settings still update. `agent-queue update` ends the hold. |
-| `agent-queue rollback --old-install` | Only for a server that ran claude-queue before: turns its old services on again and the new ones off. |
+| `agentdiner doctor` | Checks the server, the settings, access to GitHub, the logins, the image, the databases and the services, and says what to do about each problem. It changes nothing. Exit code 1 if something fails. |
+| `agentdiner doctor --public` | The same for a public bug report: accounts, repos and addresses from your settings are replaced. Read it before you post it. |
+| `agentdiner update` | Updates now instead of before the next run, rebuilds the image if needed, and installs changed systemd units. `--then-hold` stays at that version afterwards. |
+| `agentdiner rollback` | Goes back to the version that ran before, or to a tag or commit you name, and holds the code there (`state/app-pin`). Your settings still update. `agentdiner update` ends the hold. |
+| `agentdiner rollback --old-install` | Only for a server that ran claude-queue before: turns its old services on again and the new ones off. |
 
 Update and rollback refuse while a run is in progress. A rollback also refuses a version that can't read the databases,
 because a newer version has changed them since.
@@ -1341,7 +1341,7 @@ because a newer version has changed them since.
 | `run-queue.sh --no-publish --task <N> --ignore-window` | Runs Claude on issue N for real. Logs every "would push / would open PR". | No. It does use Claude capacity. |
 | `run-queue.sh --once --task <N> --ignore-window` | One real task, end to end. | Yes |
 | `run-queue.sh --no-publish --pr <owner/repo#N> --ignore-window` | A follow-up on one open bot PR (if it has feedback, failed CI or conflicts). Logs what it would push and comment. | No. It does use Claude capacity. |
-| `systemctl --user enable --now agent-queue.timer` | Turns on the schedule. | Yes |
+| `systemctl --user enable --now agentdiner.timer` | Turns on the schedule. | Yes |
 
 `run-queue.sh` lives at `/srv/claude-runner/app/runner/bin/run-queue.sh`. Use a throwaway repo for experiments.
 
@@ -1367,7 +1367,7 @@ ruff check . && ruff format --check . && mypy    # needs ruff and mypy (see .git
 
 ### Updating Claude Code or the image
 
-1. Change `version` in `[cli.claude]` in `config.toml`. An update of agent-queue can also change `runner/container/`.
+1. Change `version` in `[cli.claude]` in `config.toml`. An update of agentdiner can also change `runner/container/`.
 2. Nothing else to do: `run-queue.sh` rebuilds the image when those change (`state/image.hash`). To force it:
    `/srv/claude-runner/app/runner/bin/build-image.sh`.
 3. Do a `--no-publish` test run. New Claude Code versions sometimes change flags or defaults.
@@ -1386,21 +1386,21 @@ wants it needs `Bash(blender *)` in its `allowed_tools`.
 | Credential | Lifetime | Renew with |
 |---|---|---|
 | Claude token (`secrets/claude.env`) | 1 year | Run `claude setup-token` on your own computer, then on the server: `read -rsp 'Token: ' t && printf 'CLAUDE_CODE_OAUTH_TOKEN=%s\n' "$t" > claude.env && unset t` |
-| Bot PAT (`secrets/gh-bot.env`) | As set when created | Signed in as octo-bot: create a new classic PAT with `repo` scope only, and replace `GH_TOKEN=` in the file. Or delete the file and run `agent-queue setup`. |
+| Bot PAT (`secrets/gh-bot.env`) | As set when created | Signed in as octo-bot: create a new classic PAT with `repo` scope only, and replace `GH_TOKEN=` in the file. Or delete the file and run `agentdiner setup`. |
 | Workflow PAT (`secrets/gh-bot-workflow.env`) | As set when created | The same, with `repo` and `workflow` scopes. Give it a short expiry: it is used only for approved workflow pushes. |
 
 ### Troubleshooting
 
 | Symptom | Check |
 |---|---|
-| Anything | `agent-queue doctor` names most problems and how to fix them. |
+| Anything | `agentdiner doctor` names most problems and how to fix them. |
 | Nothing ever runs | `run-queue.sh --dry-run`: the gate line says why (window, PAUSE, cooldown). `systemctl --user list-timers` shows whether the timer is on. |
 | An issue is ignored | The dry run lists the reason: not written or relabelled by you, another state label, or the repo isn't in `repos.toml`. |
-| Every task fails right away | `claude.stderr`: an expired Claude token or an image problem. Run the smoke test: `podman run --rm --env-file secrets/claude.env localhost/agent-queue-agent:latest claude -p "Reply with just: ok"`. |
+| Every task fails right away | `claude.stderr`: an expired Claude token or an image problem. Run the smoke test: `podman run --rm --env-file secrets/claude.env localhost/agentdiner-agent:latest claude -p "Reply with just: ok"`. |
 | PRs never appear, the issue goes `blocked` | `verify.log` in the task's log dir: the clean test re-run failed. Fix `setup_cmd`/`test_cmd`. |
 | Claude can't run a command | `permission_denials` in `claude.json`. Add the rule to that repo's `allowed_tools`. |
 | "GitHub rate limit: waiting until …" in the log | Nothing to do. The runner waits and tries again: until the reset for the hourly limit, otherwise a minute at first and twice as long each time, for up to 65 minutes (3 for the dashboard's PR buttons). |
-| An MCP server didn't connect | Settings in the dashboard shows the last status. For a local one, start its command by hand in the agent's image: `podman run --rm -it localhost/agent-queue-agent:latest <command>`. |
+| An MCP server didn't connect | Settings in the dashboard shows the last status. For a local one, start its command by hand in the agent's image: `podman run --rm -it localhost/agentdiner-agent:latest <command>`. |
 | MCP secrets can't be saved or read | `echo ok \| systemd-creds encrypt --user --name=t - - \| systemd-creds decrypt --user --name=t - -` as `claude-runner` must print `ok`. It needs systemd 256 or newer (`systemctl --version`). |
 | Stuck "cooldown" | `cat state/cooldown.json` (another CLI than Claude: `cooldown-<name>.json`). Deleting it is safe. |
 | The dashboard doesn't open | `journalctl --user -u agent-dashboard`. No password or address: run `install-dashboard.sh`. Otherwise check the firewall for port 18080. |
@@ -1410,7 +1410,7 @@ wants it needs `Bash(blender *)` in its `allowed_tools`.
 
 ## Server setup (one time)
 
-`agent-queue setup` does most of this. You need root once, for the user.
+`agentdiner setup` does most of this. You need root once, for the user.
 
 **1. Server user** (as root). Install git, the GitHub CLI and Podman first.
 ```
@@ -1426,8 +1426,8 @@ setup says that the user has no range in `/etc/subuid`, it shows the command for
 **2. Setup** (as that user):
 ```
 cd /srv/agent-runner
-git clone https://github.com/AndyG-0/agent-queue.git app
-app/agent-queue setup
+git clone https://github.com/AndyG-0/agentdiner.git app
+app/agentdiner setup
 ```
 It goes through these steps, and you can stop and run it again at any time:
 
@@ -1441,12 +1441,12 @@ It goes through these steps, and you can stop and run it again at any time:
 | The rest | Setup builds the image, installs the units, shows a dry run, and turns on the timer with the queue paused (`<home>/PAUSE`). |
 
 Then work through [Testing](#testing-from-safest-to-real), and press **Resume** in the dashboard last. Setup also links the
-command to `~/.local/bin/agent-queue`.
+command to `~/.local/bin/agentdiner`.
 
 **3. More secrets** (optional, in `<home>/secrets/`, dir mode 700, files mode 600). Setup writes `gh-bot.env`
 (`GH_TOKEN=<bot PAT>`), and you write `claude.env` (`CLAUDE_CODE_OAUTH_TOKEN=<token>`, never with an `ANTHROPIC_API_KEY`).
 - `claude-api.env`: to pay by API key instead, see [Several agent CLIs](#several-agent-clis).
-- `codex/`, `opencode/`, `agy/`: written by `agent-queue login <name>`, see
+- `codex/`, `opencode/`, `agy/`: written by `agentdiner login <name>`, see
   [Codex, OpenCode and agy](#codex-opencode-and-agy).
 - `ntfy.env`: see [Notifications](#notifications).
 - `mcp.cred` and `mcp-oauth.cred`: written by the dashboard and the runner, encrypted, with the keys and logins of the
@@ -1482,13 +1482,13 @@ Throwaway ones can stay where they are; the bot can't delete them, so delete the
 
 A small throwaway repo in `repos.toml` is also useful for testing the runner itself, such as a prompt change or a new label.
 
-## Changes to agent-queue itself
+## Changes to agentdiner itself
 
-Two repos decide what the runner does: agent-queue (or your fork of it) and your queue repo. Put either in `repos.toml`
-to queue changes to it like any other: file a Code task with `repo: octo-owner/agent-queue`. The tests of agent-queue are
+Two repos decide what the runner does: agentdiner (or your fork of it) and your queue repo. Put either in `repos.toml`
+to queue changes to it like any other: file a Code task with `repo: octo-owner/agentdiner`. The tests of agentdiner are
 the runner unit tests and `scripts/validate.py`.
 
-Merging such a PR **deploys it**: the server pulls your queue repo's `main` before every run, and agent-queue's `main` or
+Merging such a PR **deploys it**: the server pulls your queue repo's `main` before every run, and agentdiner's `main` or
 [release channel](#release-channels). So every PR of the bot in either repo carries a warning banner, and names any changed file under `runner/`, `.github/`, `prompts/system.md`, `config.toml`, `repos.toml` or
 `scripts/validate.py`, the files that define what the bot may do. Review those diffs as you would a change to a sudoers file.
 
@@ -1503,7 +1503,7 @@ What deploys by itself after a merge:
 | `runner.py`, prompts, `MAINTENANCE.md`, `config.toml`, `repos.toml`, `settings.json` | At the next run (within 15 min) |
 | `runner/container/` or the version of Claude Code | `run-queue.sh` rebuilds the image before the next run (takes a few minutes; a failed build keeps the old image) |
 | `runner/bin/dashboard.py`, `runner/bin/api.py`, `runner/bin/mcp_servers.py`, `runner/bin/mcp_oauth.py`, `runner/bin/vault.py`, `runner/bin/clis/`, `runner/bin/dashboard-ui/` | Once the server has pulled it (at the next run); the dashboard restarts itself |
-| `runner/systemd/*` | **Not automatic**: run `agent-queue update` on the server |
+| `runner/systemd/*` | **Not automatic**: run `agentdiner update` on the server |
 
 ### CI and branch rules
 
@@ -1534,11 +1534,11 @@ file off its list once it passes.
 - Issue forms are valid.
 - No committed file looks like a secret or a token.
 
-The bot's own agent-queue PRs run the same checks as their clean test gate (`test_cmd` in `repos.toml`).
+The bot's own agentdiner PRs run the same checks as their clean test gate (`test_cmd` in `repos.toml`).
 
-**Making CI required.** This is for agent-queue's own repo, or your fork of it. GitHub enforces these rules on a public
+**Making CI required.** This is for agentdiner's own repo, or your fork of it. GitHub enforces these rules on a public
 repo, and on a private one only with a paid plan. Without them, CI still runs and shows on every PR, but nothing stops a
-red merge. Run `scripts/apply-rulesets.sh <owner>/agent-queue` once, as yourself, to apply `.github/rulesets/`:
+red merge. Run `scripts/apply-rulesets.sh <owner>/agentdiner` once, as yourself, to apply `.github/rulesets/`:
 - `main`: changes go through an approved PR whose checks pass. Deletion and force pushes are blocked.
   Admins (you) can bypass the rule, so you can still merge a red PR or push directly. The bot is a write
   collaborator, so it can't bypass; that makes "never on `main`" a server-side rule as well.

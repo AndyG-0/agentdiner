@@ -80,7 +80,7 @@ class RequestTests(unittest.TestCase):
         out, err = io.StringIO(), io.StringIO()
         with (
             mock.patch.object(cq, "URL_FILE", self.url),
-            mock.patch.object(cq, "OLD_URL_FILE", self.old_url),
+            mock.patch.object(cq, "OLD_URL_FILES", (self.old_url,)),
             mock.patch.object(cq.subprocess, "run", return_value=done),
             contextlib.redirect_stdout(out),
             contextlib.redirect_stderr(err),
@@ -101,17 +101,18 @@ class RequestTests(unittest.TestCase):
         self.assertEqual(len(self.seen), 1)
         self.assertIn("HTTP 403", self.call("/denied")[2])
 
-    def test_the_setup_from_before_the_rename_still_works(self):
+    def test_the_setup_from_before_the_renames_still_works(self):
         self.url.rename(self.old_url)
         none, old = mock.Mock(returncode=44, stdout=""), mock.Mock(returncode=0, stdout=f"{TOKEN}\n")
         with (
             mock.patch.object(cq, "URL_FILE", self.url),
-            mock.patch.object(cq, "OLD_URL_FILE", self.old_url),
-            mock.patch.object(cq.subprocess, "run", side_effect=[none, old]) as run,
+            mock.patch.object(cq, "OLD_URL_FILES", (self.old_url,)),
+            mock.patch.object(cq.subprocess, "run", side_effect=[none, none, old]) as run,
             contextlib.redirect_stdout(io.StringIO()),
         ):
             self.assertEqual(cq.main(["/status"]), 0)
-        self.assertEqual([c.args[0][3] for c in run.call_args_list], ["agent-queue-api", "claude-queue-api"])
+        services = [c.args[0][3] for c in run.call_args_list]
+        self.assertEqual(services, ["agentdiner-api", "agent-queue-api", "claude-queue-api"])
         self.assertEqual(len(self.seen), 1)
 
     def test_missing_setup_is_explained(self):

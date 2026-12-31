@@ -16,7 +16,7 @@ const Part = ({title, count = 0, half, children}: {title: string; count?: number
 export function Home() {
   const {data: s} = useStatus();
   const working = s?.mode === "working";
-  useTitle(s && (working ? `● ${describe(s)[0]}` : `${describe(s)[0]} · agent-queue`));
+  useTitle(s && (working ? `● ${describe(s)[0]}` : `${describe(s)[0]} · agentdiner`));
   if (!s) return null;
 
   const local = s.store === "local", running = cliName(s.task?.cli, s.clis);

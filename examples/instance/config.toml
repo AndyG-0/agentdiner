@@ -7,9 +7,9 @@ queue_repo = "octo-owner/my-queue"  # your private repo with these files
 data_branch = "runner-data"      # RUN_LOG.md and research/ live here, never on main
 
 [self]
-# The repo agent-queue's own code comes from. The runner reads it from the checkout in <home>/app, so set this only if
+# The repo agentdiner's own code comes from. The runner reads it from the checkout in <home>/app, so set this only if
 # that isn't a clone of the GitHub repo you merge changes in. PRs there that change the runner wait for you to merge them.
-# repo = "octo-owner/agent-queue"
+# repo = "octo-owner/agentdiner"
 
 [limits]
 max_turns = 150                  # passed to claude --max-turns, per task
@@ -60,7 +60,7 @@ proposal = "sonnet"              # answers to your comments on a proposal
 memory = "sonnet"                # condensing a memory file that got too long
 
 # Other CLIs, experimental so far (manual, "Codex, OpenCode and agy"). To use one: take the # away, run
-# `agent-queue login <name>` on the server, and add the name to `order` above. The versions are the ones it was tried with.
+# `agentdiner login <name>` on the server, and add the name to `order` above. The versions are the ones it was tried with.
 # [cli.codex]
 # version = "0.180.0"
 # model = ""                     # a model name as Codex shows it under /model
@@ -74,7 +74,7 @@ memory = "sonnet"                # condensing a memory file that got too long
 # model = ""                     # like "Gemini 3.1 Pro (High)", as agy shows it under /model
 
 [container]
-image = "localhost/agent-queue-agent:latest"  # built on this machine
+image = "localhost/agentdiner-agent:latest"  # built on this machine
 extras = []                      # optional parts, which make the image larger: "browser" (Playwright with Chromium, for
                                  # UI work and e2e tests), "blender" (Blender and cwebp, about 1 GB). Unset = both.
 cpus = "2"
@@ -122,7 +122,7 @@ max_issues = 10                  # up to this many ready bot proposals for one r
 # longer: quiet_hours_medium and quiet_hours_high default to 2x and 3x quiet_hours.
 # A PR merges only when it is all green (e2e included), has a clean independent review of its head commit, is within
 # its risk level, and nothing changed and you didn't comment for `quiet_hours`. `cq:hold` stops it.
-# PRs that change the runner, its prompts or its config, here or in agent-queue, always wait for you.
+# PRs that change the runner, its prompts or its config, here or in agentdiner, always wait for you.
 quiet_hours = 24
 quiet_hours_memory = 4           # memory PRs (lessons): counted from the last lesson added, and only after a review
 method = "squash"                # squash, merge or rebase (passed to `gh pr merge`)

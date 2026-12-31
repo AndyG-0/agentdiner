@@ -102,7 +102,7 @@ For each of the others, check out its branch (`origin/dependabot/...` in your cl
   with the package manager if the lock file conflicts), and run the tests again on the combined result.
 - Fails because the upgrade needs code changes you can make safely and confidently: bring it in the same way,
   then apply the fix and commit.
-- A bump in `runner/dashboard-app` of agent-queue itself also needs the build, or CI fails: run `npm ci --ignore-scripts`
+- A bump in `runner/dashboard-app` of agentdiner itself also needs the build, or CI fails: run `npm ci --ignore-scripts`
   and `npm run check` there, and commit `runner/bin/dashboard-ui/dist/` with it.
 - Take at most 10 bumps, patch and minor first. Leave a major-version bump out of the combined PR if it fails
   or needs more than a small fix; list it in `proposed_issues`.

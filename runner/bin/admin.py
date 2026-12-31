@@ -1,4 +1,4 @@
-"""`agent-queue`: set up, check, update and roll back a server. Runs as the runner's own user. Stdlib only.
+"""`agentdiner`: set up, check, update and roll back a server. Runs as the runner's own user. Stdlib only.
 
 setup     asks what it needs and installs everything. Safe to run again: it goes on where it stopped.
 doctor    checks the installation and says what to do about each problem.
@@ -41,7 +41,7 @@ import tasks  # noqa: E402
 R: Any = _runner  # not type-checked yet (mypy.ini)
 APP = Path(__file__).resolve().parents[2]
 UNIT_HOME = "/srv/claude-runner"  # the home that the files in runner/systemd/ are written for
-UNITS = ("agent-queue.service", "agent-queue.timer")
+UNITS = ("agentdiner.service", "agentdiner.timer")
 DASHBOARD_UNITS = ("agent-dashboard.service", "agent-actions.service", "agent-chat.service")
 OLD_UNITS = ("claude-queue.timer", "claude-dashboard.service")  # from before the rename
 POWERFUL_GROUPS = {"root", "sudo", "wheel", "admin", "docker", "lxd", "libvirt"}
@@ -293,7 +293,9 @@ class Server:
         return [
             u
             for u in (*UNITS, *DASHBOARD_UNITS)
-            if (self.units / u).exists() and (self.units / u).read_text() != self.unit_text(u)
+            if (self.units / u).exists()
+            and (self.app / "runner/systemd" / u).exists()  # not in a version from before the rename
+            and (self.units / u).read_text() != self.unit_text(u)
         ]
 
     def refresh(self) -> None:
@@ -310,7 +312,7 @@ class Server:
 # ---- doctor ---------------------------------------------------------------------------------------------------------
 def secret_checks(s: Server) -> list[Check]:
     if not s.secrets.is_dir():
-        return [fail(f"{s.secrets} is missing", "Run: agent-queue setup")]
+        return [fail(f"{s.secrets} is missing", "Run: agentdiner setup")]
     loose = [p for p in (s.secrets, *s.secrets.glob("*.env")) if p.stat().st_mode & 0o077]
     out = [fail(f"others can read {p}", f"Run: chmod {700 if p.is_dir() else 600} {p}") for p in loose]
     return out or [ok("only this user can read the secrets")]
@@ -319,7 +321,7 @@ def secret_checks(s: Server) -> list[Check]:
 def github_checks(s: Server, cfg: dict) -> list[Check]:
     bot = cfg.get("github", {}).get("bot", "")
     if not s.token():
-        return [fail(f"no GH_TOKEN in {s.secrets / 'gh-bot.env'}", "Run: agent-queue setup")]
+        return [fail(f"no GH_TOKEN in {s.secrets / 'gh-bot.env'}", "Run: agentdiner setup")]
     account, scopes, problem = s.bot_account(s.token())
     if problem:
         return [fail("GitHub doesn't accept the bot's token", problem)]
@@ -332,7 +334,7 @@ def github_checks(s: Server, cfg: dict) -> list[Check]:
     invited = s.invitations()
     for name, private in names.items():
         if name.lower() in invited:
-            out.append(fail(f"the bot hasn't accepted the invitation to {name}", "Run: agent-queue setup"))
+            out.append(fail(f"the bot hasn't accepted the invitation to {name}", "Run: agentdiner setup"))
         elif found := s.repo_problem(name, private):
             out.append(fail(found, "Invite it as a collaborator with write access"))
     if len(out) == before:
@@ -368,11 +370,11 @@ def login_checks(s: Server, cfg: dict) -> list[Check]:
 def code_checks(s: Server, cfg: dict) -> list[Check]:
     head, pin = s.commit(), s.pinned()
     if not head:
-        return [fail(f"{s.app} is not a git checkout", "Clone agent-queue there")]
+        return [fail(f"{s.app} is not a git checkout", "Clone agentdiner there")]
     channel = cfg.get("self", {}).get("channel", "main")
     out = [ok(f"code: {s.describe(head)}, channel {channel}")]
     if pin:
-        out.append(warn("the code is held at this version", "To get updates again: agent-queue update"))
+        out.append(warn("the code is held at this version", "To get updates again: agentdiner update"))
         if head != pin:
             out.append(fail(f"the code should be held at {pin[:12]}, but isn't there"))
     if sh("git", "-C", s.app, "status", "--porcelain", "--untracked-files=no").stdout.strip():
@@ -380,7 +382,7 @@ def code_checks(s: Server, cfg: dict) -> list[Check]:
         out.append(warn(f"files in {s.app} were changed", hint))
     last = s.state / R.LAST_PULL_FILE
     if last.exists() and dt.datetime.now().timestamp() - last.stat().st_mtime > 86400:
-        out.append(warn("no update worked for more than a day", "See: journalctl --user -u agent-queue"))
+        out.append(warn("no update worked for more than a day", "See: journalctl --user -u agentdiner"))
     return out
 
 
@@ -396,32 +398,32 @@ def config_checks(s: Server) -> list[Check]:
 def image_check(s: Server) -> Check:
     p = sh("bash", APP / "runner/bin/build-image.sh", "--check", env=R.clean_env(**s.env))
     if p.returncode == 3:
-        hint = "The next run builds it. To do it now: agent-queue update"
+        hint = "The next run builds it. To do it now: agentdiner update"
         return warn("the agent's image is missing or out of date", hint)
     return fail("can't check the agent's image", p.stderr.strip()[-300:]) if p.returncode else ok("the agent's image")
 
 
 def service_checks(s: Server) -> list[Check]:
     out = []
-    timer, dashboard = s.on("agent-queue.timer"), s.on("agent-dashboard.service")
+    timer, dashboard = s.on("agentdiner.timer"), s.on("agent-dashboard.service")
     old = [u for u in OLD_UNITS if s.on(u)]
     if old:
         text = f"{' and '.join(old)} from before the rename still on"
         out.append(fail(text, f"Run: systemctl --user disable --now {' '.join(old)}") if timer else warn(text))
     if stale := s.stale_units():
-        out.append(warn(f"not the current version of: {', '.join(stale)}", "Run: agent-queue update"))
+        out.append(warn(f"not the current version of: {', '.join(stale)}", "Run: agentdiner update"))
     if timer:
         out.append(ok("the timer is on"))
     else:
-        out.append(warn("the timer is off: nothing runs", "Run: systemctl --user enable --now agent-queue.timer"))
+        out.append(warn("the timer is off: nothing runs", "Run: systemctl --user enable --now agentdiner.timer"))
     if not dashboard:
         out.append(warn("the dashboard is not installed", f"Run: {s.app}/runner/bin/install-dashboard.sh"))
     elif s.systemctl("is-active", "agent-dashboard.service") != "active":
         out.append(fail("the dashboard isn't running", "See: journalctl --user -u agent-dashboard"))
     else:
         out.append(ok("the dashboard runs"))
-    if (result := s.systemctl("show", "agent-queue.service", "-p", "Result", "--value")) not in ("", "success"):
-        out.append(fail(f"the last run ended with: {result}", "See: journalctl --user -u agent-queue"))
+    if (result := s.systemctl("show", "agentdiner.service", "-p", "Result", "--value")) not in ("", "success"):
+        out.append(fail(f"the last run ended with: {result}", "See: journalctl --user -u agentdiner"))
     today = dt.datetime.now(dt.UTC).date()
     for file in (s.home / "PAUSE", s.queue / "PAUSE"):
         if file.exists() and (why := R.pause_reason(file.read_text(), today)):
@@ -472,7 +474,7 @@ def doctor(s: Server, public: bool = False) -> int:
     checks = system_checks(LOW_DISK_GB)
     cfg: dict = {}
     if not s.state.is_dir() or not (s.queue / "config.toml").exists():
-        checks.append(fail(f"agent-queue is not set up in {s.home}", "Run: agent-queue setup"))
+        checks.append(fail(f"agentdiner is not set up in {s.home}", "Run: agentdiner setup"))
     else:
         parts: list[Callable[[], list[Check]]] = [
             lambda: config_checks(s),
@@ -522,9 +524,9 @@ def update(s: Server, hold: bool = False) -> int:
             s.pin.write_text(after + "\n")
     print(f"{'Updated to' if after != before else 'Already at the newest version:'} {s.describe(after)}")
     if after != before:
-        print("To go back: agent-queue rollback")
+        print("To go back: agentdiner rollback")
     if hold:
-        print("It stays at this version until the next `agent-queue update`.")
+        print("It stays at this version until the next `agentdiner update`.")
     print()
     return doctor(s)
 
@@ -556,7 +558,7 @@ def newer_data(s: Server, commit: str) -> str | None:
 def rollback(s: Server, ref: str = "") -> int:
     if s.pinned() and not ref:
         raise Stop(
-            "the code is already held at an earlier version. To go further back, name it: agent-queue rollback <ref>"
+            "the code is already held at an earlier version. To go further back, name it: agentdiner rollback <ref>"
         )
     if ref.startswith("-"):
         raise Stop(f"{ref} is not a version")
@@ -565,7 +567,7 @@ def rollback(s: Server, ref: str = "") -> int:
     commit = s.commit(ref) if ref else last_version(s)
     if not commit:
         raise Stop(
-            f"there is no version {ref}" if ref else "no earlier version is known. Name one: agent-queue rollback <ref>"
+            f"there is no version {ref}" if ref else "no earlier version is known. Name one: agentdiner rollback <ref>"
         )
     if "app-pin" not in sh("git", "-C", s.app, "show", f"{commit}:runner/bin/run-queue.sh").stdout:
         raise Stop("that version can't be held: it would update itself at the next run")
@@ -577,7 +579,7 @@ def rollback(s: Server, ref: str = "") -> int:
             s.pin.unlink()
             raise Stop("nothing was rolled back: see above")
         s.refresh()
-    print(f"Back at {s.describe(commit)}. It stays there until the next `agent-queue update`.\n")
+    print(f"Back at {s.describe(commit)}. It stays there until the next `agentdiner update`.\n")
     return doctor(s)
 
 
@@ -587,7 +589,7 @@ def old_install(s: Server) -> int:
     if not (s.units / timer).exists():
         raise Stop(f"there is no {timer} on this server to go back to")
     with s.idle():
-        new = [u for u in ("agent-queue.timer", "agent-dashboard.service") if (s.units / u).exists()]
+        new = [u for u in ("agentdiner.timer", "agent-dashboard.service") if (s.units / u).exists()]
         if new:
             s.systemctl("disable", "--now", *new)
         for unit in OLD_UNITS:
@@ -595,7 +597,7 @@ def old_install(s: Server) -> int:
                 s.systemctl("enable", "--now", unit)
     if not s.on(timer):
         raise Stop(f"{timer} didn't start: see systemctl --user status {timer}")
-    print("The old installation runs again. To return: agent-queue setup")
+    print("The old installation runs again. To return: agentdiner setup")
     return 0
 
 
@@ -698,7 +700,7 @@ class Setup:
         for name in ("secrets", "mirrors", "work", "logs", "state"):
             (s.home / name).mkdir(exist_ok=True)
         s.secrets.chmod(0o700)
-        first = not (s.units / "agent-queue.timer").exists()
+        first = not (s.units / "agentdiner.timer").exists()
         self.bot_login()
         if (s.queue / "config.toml").exists():
             step("Your settings")
@@ -726,10 +728,10 @@ class Setup:
         step("The bot's GitHub account")
         if not s.token():
             print(
-                "agent-queue works with a second GitHub account of yours, the bot. Its pushes and comments are then not\n"
+                "agentdiner works with a second GitHub account of yours, the bot. Its pushes and comments are then not\n"
                 "yours, and it reaches only the repos you invite it to. Create it on github.com if you have none yet.\n"
                 "Signed in as the bot, make a classic token with only the `repo` scope:\n"
-                "  https://github.com/settings/tokens/new?scopes=repo&description=agent-queue"
+                "  https://github.com/settings/tokens/new?scopes=repo&description=agentdiner"
             )
         token = s.token()
         while True:
@@ -827,7 +829,7 @@ class Setup:
         email = f"{self.bot['id']}+{self.bot['login']}@users.noreply.github.com"
         who = ["-c", f"user.name={self.bot['login']}", "-c", f"user.email={email}"]
         s.git(s.queue, "add", "--all")
-        p = s.git(s.queue, *who, "commit", "--quiet", "-m", "First settings, written by agent-queue setup")
+        p = s.git(s.queue, *who, "commit", "--quiet", "-m", "First settings, written by agentdiner setup")
         if p.returncode:
             raise Stop(f"can't commit the settings in {s.queue}: {(p.stderr or p.stdout).strip()[-300:]}")
         self.push()
@@ -863,7 +865,7 @@ class Setup:
         channel = "stable" if stable else "main"
         local.write_text(
             f"# Only for this server, not in git.\n[preview]\nhost = {toml(host)}\n\n"
-            f"[self]\nchannel = {toml(channel)}  # which versions of agent-queue it gets: stable, edge or main\n"
+            f"[self]\nchannel = {toml(channel)}  # which versions of agentdiner it gets: stable, edge or main\n"
         )
 
     def logins(self) -> None:
@@ -904,10 +906,10 @@ class Setup:
             raise Stop("the dry run failed: see above. Run setup again once it is fixed")
         if s.script("install.sh", repo, "--enable-timer"):
             raise Stop("the timer can't be turned on: see above")
-        link = Path.home() / ".local/bin/agent-queue"
+        link = Path.home() / ".local/bin/agentdiner"
         if not link.exists() and not link.is_symlink():
             link.parent.mkdir(parents=True, exist_ok=True)
-            link.symlink_to(s.app / "agent-queue")
+            link.symlink_to(s.app / "agentdiner")
 
     def last_words(self) -> str:
         paused = (self.s.home / "PAUSE").exists()
@@ -973,7 +975,7 @@ def default_home() -> Path:
 
 
 def main(argv: list[str] | None = None) -> int:
-    ap = argparse.ArgumentParser(prog="agent-queue", description="Set up and look after an agent-queue server.")
+    ap = argparse.ArgumentParser(prog="agentdiner", description="Set up and look after an agentdiner server.")
     sub = ap.add_subparsers(dest="command", required=True)
     sub.add_parser("setup", help="install everything; safe to run again")
     p = sub.add_parser("login", help="log in to an agent CLI that isn't Claude Code")
@@ -981,7 +983,7 @@ def main(argv: list[str] | None = None) -> int:
     p = sub.add_parser("doctor", help="check the installation")
     p.add_argument("--public", action="store_true", help="hide names and addresses, for a bug report")
     p = sub.add_parser("update", help="get the newest version now")
-    p.add_argument("--then-hold", action="store_true", help="and stay there until the next `agent-queue update`")
+    p.add_argument("--then-hold", action="store_true", help="and stay there until the next `agentdiner update`")
     p = sub.add_parser("rollback", help="go back to the version before, and stay there")
     p.add_argument("ref", nargs="?", default="", help="a tag or commit, instead of the version before")
     p.add_argument("--old-install", action="store_true", help="go back to the claude-queue services on this server")
@@ -993,14 +995,14 @@ def main(argv: list[str] | None = None) -> int:
         if args.command == "doctor":
             return doctor(s, args.public)
         if not s.state.is_dir():
-            raise Stop(f"agent-queue is not set up in {s.home}")
+            raise Stop(f"agentdiner is not set up in {s.home}")
         if args.command == "login":
             return login(s, args.cli)
         if args.command == "update":
             return update(s, args.then_hold)
         return old_install(s) if args.old_install else rollback(s, args.ref)
     except Stop as e:
-        print(f"\nagent-queue: {e}", file=sys.stderr)
+        print(f"\nagentdiner: {e}", file=sys.stderr)
     except (EOFError, KeyboardInterrupt):
         print("\nStopped. Nothing is lost: run it again to go on.", file=sys.stderr)
     return 1

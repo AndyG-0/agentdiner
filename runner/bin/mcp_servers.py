@@ -33,14 +33,14 @@ import clis  # noqa: E402  (next to this file)
 import mcp_oauth as O  # noqa: E402
 import vault as V  # noqa: E402
 
-log = logging.getLogger("agent-queue")
+log = logging.getLogger("agentdiner")
 
 SETTINGS_FILE = "mcp-servers.json"  # in state/
 STATUS_FILE = "mcp-status.json"  # in state/, written by the runner: how each server started last time
 PAUSES_FILE = "mcp-pauses.json"  # in state/: the servers whose usage limit is reached, and until when they are left out
 SECRETS_FILE = "mcp.cred"  # in secrets/
 AUTH_DIR = "/mcp-auth"  # in the container: the folder with this run's secrets
-RUNS_DIR = "agent-queue-mcp"  # in $XDG_RUNTIME_DIR, which is in memory: those folders
+RUNS_DIR = "agentdiner-mcp"  # in $XDG_RUNTIME_DIR, which is in memory: those folders
 REFRESH_EVERY_S = 10  # during a run: look whether another process or the clock made a new token necessary
 SERVERS_MAX = 20
 VALUES_MAX = 20

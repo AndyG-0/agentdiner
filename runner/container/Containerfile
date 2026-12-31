@@ -1,4 +1,4 @@
-# Agent image for agent-queue. It has no credentials; the runner passes the login of the CLI at run time.
+# Agent image for agentdiner. It has no credentials; the runner passes the login of the CLI at run time.
 # Build with runner/bin/build-image.sh, which passes the versions of the CLIs and the extras from config.toml.
 # Base images are pinned by digest (the tag is for reading); Dependabot's docker updates keep the digests current.
 # uv is a stage of its own because Dependabot updates FROM lines, not COPY --from images.

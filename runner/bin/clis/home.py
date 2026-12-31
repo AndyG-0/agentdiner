@@ -3,7 +3,7 @@
 Such a CLI changes the file during a run, and the old one may stop working then. So the file can't just be mounted
 read-only, and two runs can't each have a copy. Each CLI has a folder in secrets/:
 
-  secrets/<name>/login.json   the login. Written by `agent-queue login <name>`, and after a run that renewed it
+  secrets/<name>/login.json   the login. Written by `agentdiner login <name>`, and after a run that renewed it
   secrets/<name>/home/        the CLI's own folder (~/.codex and the like) while a run is on, with a copy of the login
   secrets/<name>/home.sha     which login that copy was made from
 
@@ -69,7 +69,7 @@ class HomeCli(Cli):
 
     def login_help(self, secrets: Path, api_key: bool = False) -> str:
         return (
-            f"On this server, as this user, run `agent-queue login {self.name}`. It starts {self.label}'s own login, which "
+            f"On this server, as this user, run `agentdiner login {self.name}`. It starts {self.label}'s own login, which "
             "shows an address to open in any browser."
         )
 

@@ -1,4 +1,4 @@
-# agent-queue
+# agentdiner
 
 A self-hosted queue that lets a coding agent work through your GitHub tasks while you do something else. It runs the
 agent in a throwaway container, checks the result, and opens a pull request for you to review.
@@ -64,8 +64,8 @@ Then, as `agent-runner`:
 
 ```sh
 cd /srv/agent-runner
-git clone https://github.com/AndyG-0/agent-queue.git app
-app/agent-queue setup
+git clone https://github.com/AndyG-0/agentdiner.git app
+app/agentdiner setup
 ```
 
 Setup checks the server, asks for the bot's token, your repos and the hour your weekly limit resets, and tells you what to
@@ -74,9 +74,9 @@ dashboard. The queue starts paused, and no PR is merged by itself. If setup stop
 
 | Command | What it does |
 |---|---|
-| `agent-queue doctor` | Checks the installation and says how to fix each problem |
-| `agent-queue update` | Gets the newest version now. The runner also updates itself before each run |
-| `agent-queue rollback` | Goes back to the version before and stays there until the next `update` |
+| `agentdiner doctor` | Checks the installation and says how to fix each problem |
+| `agentdiner update` | Gets the newest version now. The runner also updates itself before each run |
+| `agentdiner rollback` | Goes back to the version before and stays there until the next `update` |
 
 ## Documentation
 

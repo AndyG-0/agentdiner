@@ -1,7 +1,7 @@
 // Unsent texts, kept on this device until they are sent or the user signs out.
 import {useState} from "react";
 
-const PREFIX = "agent-queue-draft:";
+const PREFIX = "agentdiner-draft:";
 
 export function getDraft<T>(key: string): T | null {
   try {

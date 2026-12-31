@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Create or update the rulesets in .github/rulesets/*.json on agent-queue's own repo, or a fork of it (free for a public
+# Create or update the rulesets in .github/rulesets/*.json on agentdiner's own repo, or a fork of it (free for a public
 # repo, a private one needs GitHub Pro). It needs admin rights: run it as the owner, not the bot. Safe to re-run: a
 # ruleset with the same name is updated.
 #   scripts/apply-rulesets.sh owner/repo

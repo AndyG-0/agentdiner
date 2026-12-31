@@ -294,9 +294,9 @@ class GuardrailNoteTests(unittest.TestCase):
 
 class ClosingRefTests(unittest.TestCase):
     def test_queue_issue_ref_rewritten(self):
-        out = runner.neutralize_closing_refs("Closes #1.\nfixes: #1", 1, "octo-owner/agent-queue")
+        out = runner.neutralize_closing_refs("Closes #1.\nfixes: #1", 1, "octo-owner/agentdiner")
         self.assertNotIn("Closes #1", out)
-        self.assertEqual(out.count("Queue issue: octo-owner/agent-queue#1"), 2)
+        self.assertEqual(out.count("Queue issue: octo-owner/agentdiner#1"), 2)
 
     def test_other_refs_kept(self):
         text = "Fixes #42 (a real issue in the target repo). See #1."
@@ -413,7 +413,7 @@ class FollowupTests(unittest.TestCase):
         self.assertEqual(runner.pr_origin("dependabot/npm/x"), (None, None))
 
     def test_old_names_count_as_the_bots(self):
-        """What the bot left on GitHub as claude-queue is still its own."""
+        """What the bot left on GitHub under an earlier name is still its own."""
         self.assertEqual(runner.pr_origin("claude/12-fix-login"), ("issue", 12))
         self.assertEqual(runner.pr_origin("claude/maint-deps-audit-20261217-r2"), ("maint", "deps-audit"))
         self.assertTrue(runner.STD_BRANCH.match("claude/maint-standards-uplift-20261217"))
@@ -423,36 +423,40 @@ class FollowupTests(unittest.TestCase):
             with self.assertRaises(runner.PushRefused, msg=bad):
                 runner.validate_push_ref(bad, "main")
         bot = {"login": "bot"}
-        comment = {"author": bot, "body": "<!-- claude-queue:confidence -->\nx", "url": "https://x/1#issuecomment-5"}
-        self.assertEqual(runner.existing_comment_id({"comments": [comment]}, "bot", runner.CONFIDENCE_MARKER), 5)
-        self.assertTrue(runner.is_uplift({"author": bot, "body": "<!-- claude-queue:standard o/r::ci -->"}, "bot"))
-        text = runner.own_names("<!-- claude-queue -->\nProposed by claude-queue from x. See claude-queue.")
-        self.assertEqual(text, f"{runner.MARKER}{runner.PROPOSED_BY}from x. See claude-queue.")
+        for name in runner.N.OLD_NAMES:
+            with self.subTest(name):
+                comment = {"author": bot, "body": f"<!-- {name}:confidence -->\nx", "url": "https://x/1#issuecomment-5"}
+                self.assertEqual(runner.existing_comment_id({"comments": [comment]}, "bot", runner.CONFIDENCE_MARKER), 5)
+                self.assertTrue(runner.is_uplift({"author": bot, "body": f"<!-- {name}:standard o/r::ci -->"}, "bot"))
+                text = runner.own_names(f"<!-- {name} -->\nProposed by {name} from x. See {name}.")
+                self.assertEqual(text, f"{runner.MARKER}{runner.PROPOSED_BY}from x. See {name}.")
+                # the old label says the same, so the PR doesn't get a second one
+                self.assertEqual(runner.pr_label_changes([name, "cq:issue"], "claude/12-x", None), ([], []))
         self.assertEqual(runner.own_names("<!-- claude-queued -->"), "<!-- claude-queued -->")
         self.assertEqual(runner.own_names(None), "")
-        # the old label says the same, so the PR doesn't get a second one
-        self.assertEqual(runner.pr_label_changes(["claude-queue", "cq:issue"], "claude/12-x", None), ([], []))
 
     def test_new_names_are_the_ones_written(self):
-        """The last claude-queue release reads exactly these, so a server can go back to it."""
-        self.assertEqual(runner.MARKER, "<!-- agent-queue -->")
-        self.assertEqual(runner.CONFIDENCE_MARKER, "<!-- agent-queue:confidence -->")
-        self.assertEqual(runner.PROPOSED_BY, "\nProposed by agent-queue ")
-        self.assertEqual(runner.PREVIEW_E2E_CONTEXT, "agent-queue/preview-e2e")
+        """Changing one needs the old one in names.py, or the bot no longer knows its own PRs and comments."""
+        self.assertEqual(runner.MARKER, "<!-- agentdiner -->")
+        self.assertEqual(runner.CONFIDENCE_MARKER, "<!-- agentdiner:confidence -->")
+        self.assertEqual(runner.PROPOSED_BY, "\nProposed by agentdiner ")
+        self.assertEqual(runner.PREVIEW_E2E_CONTEXT, "agentdiner/preview-e2e")
         self.assertEqual(runner.MEMORY_BRANCH_PREFIX, "agent/memory-")
-        self.assertEqual(runner.Runner.EDGE_MARKER.format("o/r"), "<!-- agent-queue:edge o/r -->")
+        self.assertEqual(runner.Runner.EDGE_MARKER.format("o/r"), "<!-- agentdiner:edge o/r -->")
 
     def test_old_statuses_count_as_our_own(self):
         def status(name, state, at=""):
             return {"context": f"{name}/preview-e2e", "state": state, "startedAt": at}
         ci = {"name": "test", "status": "COMPLETED", "conclusion": "SUCCESS"}
-        got = runner.own_statuses([status("claude-queue", "ERROR"), ci])
-        self.assertEqual([c.get("context") for c in got], [runner.PREVIEW_E2E_CONTEXT, None])
-        self.assertEqual(runner.ci_summary(got), ("✅", "1 passed"))
-        # one left pending under the old name doesn't hold up a PR whose e2e has passed since, in either order
-        old, new = status("claude-queue", "PENDING", "2027-01-01T00:00:00Z"), status("agent-queue", "SUCCESS", "2027-01-02T00:00:00Z")
-        for both in ([old, new], [new, old]):
-            self.assertEqual(runner.own_statuses(both), [new])
+        for name in runner.N.OLD_NAMES:
+            with self.subTest(name):
+                got = runner.own_statuses([status(name, "ERROR"), ci])
+                self.assertEqual([c.get("context") for c in got], [runner.PREVIEW_E2E_CONTEXT, None])
+                self.assertEqual(runner.ci_summary(got), ("✅", "1 passed"))
+                # one left pending under the old name doesn't hold up a PR whose e2e has passed since, in either order
+                old, new = status(name, "PENDING", "2027-01-01T00:00:00Z"), status("agentdiner", "SUCCESS", "2027-01-02T00:00:00Z")
+                for both in ([old, new], [new, old]):
+                    self.assertEqual(runner.own_statuses(both), [new])
         self.assertEqual(runner.own_statuses(None), [])
 
     def test_actions_job_id_same_repo_only(self):
@@ -776,7 +780,7 @@ class WorkflowsAllowedTests(unittest.TestCase):
 class WorkflowHoldTests(WorkflowRepoCase):
     def hold(self, base="https://x/blob/data"):
         r, self.comments, self.writes, self.saved, self.stored = self.r, [], [], {}, {}
-        r.owner, r.queue_repo, r.readonly = "octo-owner", "octo-owner/agent-queue", False
+        r.owner, r.queue_repo, r.readonly = "octo-owner", "octo-owner/agentdiner", False
         r.read_json = lambda name, default: default
         r.write_json = lambda name, data: self.saved.update(data)
         r.comment = lambda n, body: self.comments.append(body)
@@ -841,7 +845,7 @@ class WorkflowPushTests(unittest.TestCase):
         git("update-ref", "refs/pending/i8", self.sha)
 
         r = runner.Runner.__new__(runner.Runner)
-        r.owner, r.queue_repo, r.readonly = "octo-owner", "octo-owner/agent-queue", False
+        r.owner, r.queue_repo, r.readonly = "octo-owner", "octo-owner/agentdiner", False
         self.held = {"repo": "octo-owner/games", "sha": self.sha, "branch": "agent/8-ci", "title": "t",
                      "pr_body": "b", "summary": "s", "files": [".github/workflows/ci.yml"],
                      "held_at": "2026-12-17T03:00:00+00:00"}
@@ -1022,9 +1026,9 @@ class ProposeLessonsTests(unittest.TestCase):
         import base64
         r = runner.Runner.__new__(runner.Runner)
         r.args = argparse.Namespace()
-        r.readonly, r.owner, r.bot, r.queue_repo = False, "octo-owner", "octo-bot", "octo-owner/agent-queue"
+        r.readonly, r.owner, r.bot, r.queue_repo = False, "octo-owner", "octo-bot", "octo-owner/agentdiner"
         r.repos = {"octo-owner/webapp": {}}
-        r._default_branch_cache = {"octo-owner/agent-queue": "main"}
+        r._default_branch_cache = {"octo-owner/agentdiner": "main"}
         r.cfg, r.new_repos = {"review": {"enabled": True}, "automerge": {"levels": {"memory": "low"}}}, {}
         r.writes, r.saved = [], {}
         r.read_json = lambda name, default: r.saved.get(name, default)
@@ -1033,14 +1037,14 @@ class ProposeLessonsTests(unittest.TestCase):
         def gh_json(*args, check_ok=False):
             if args[:2] == ("pr", "list"):
                 return open_prs
-            path = args[1].split("?")[0].removeprefix("repos/octo-owner/agent-queue/contents/")
+            path = args[1].split("?")[0].removeprefix("repos/octo-owner/agentdiner/contents/")
             if path in files:
                 return {"content": base64.b64encode(files[path].encode()).decode(), "sha": "s-" + path}
             return None
         r.gh_json = gh_json
         r.gh = lambda *a, **k: "basesha\n"
         r.gh_write = lambda desc, *a, input=None, **k: r.writes.append((desc, a, input)) or (
-            "https://github.com/octo-owner/agent-queue/pull/99" if a[:2] == ("pr", "create") else
+            "https://github.com/octo-owner/agentdiner/pull/99" if a[:2] == ("pr", "create") else
             json.dumps({"commit": {"sha": f"c{len(r.writes)}"}}) if "PUT" in a else "")
         r.request_review = lambda repo, url: r.writes.append(("review", (url,), None))
         r.pr_comment = lambda repo, n, body: r.writes.append(("pr comment", (n,), body))
@@ -1054,7 +1058,7 @@ class ProposeLessonsTests(unittest.TestCase):
         r.propose_lessons(self.task(), [{"text": "general lesson, ping @someone"},
                                         {"text": "webapp needs TZ=UTC", "repo": "octo-owner/webapp"}])
         descs = [w[0] for w in r.writes]
-        self.assertTrue(descs[0].startswith("create branch octo-owner/agent-queue:agent/memory-"))
+        self.assertTrue(descs[0].startswith("create branch octo-owner/agentdiner:agent/memory-"))
         self.assertEqual(sum(d.startswith("propose memory") for d in descs), 2)
         self.assertTrue(any(d.startswith("open memory PR") for d in descs))
         self.assertIn("review", descs)
@@ -1077,18 +1081,18 @@ class ProposeLessonsTests(unittest.TestCase):
     def test_records_the_gate_for_the_last_commit(self):
         lessons = ["a lesson worth keeping", {"text": "webapp needs TZ=UTC", "repo": "octo-owner/webapp"}]
         r = self.make([], {})
-        r.repos["octo-owner/agent-queue"] = {"auto_merge": "low"}
+        r.repos["octo-owner/agentdiner"] = {"auto_merge": "low"}
         r.propose_lessons(self.task(), lessons)
-        gate = r.saved["gates.json"]["octo-owner/agent-queue#99"]
+        gate = r.saved["gates.json"]["octo-owner/agentdiner#99"]
         self.assertEqual((gate["sha"], gate["kind"]), ("c3", "memory"))  # branch, commit, commit
         body = next(w[2] for w in r.writes if w[0].startswith("open memory PR"))
         self.assertIn("merges by itself", body)
         self.assertIn("for 4 h", body)
-        pr = {"number": 7, "url": "https://github.com/octo-owner/agent-queue/pull/7",
+        pr = {"number": 7, "url": "https://github.com/octo-owner/agentdiner/pull/7",
               "headRefName": "agent/memory-20261201-000000"}
         r = self.make([pr], {})
         r.propose_lessons(self.task(), lessons)
-        self.assertEqual(r.saved["gates.json"]["octo-owner/agent-queue#7"]["sha"], "c2")
+        self.assertEqual(r.saved["gates.json"]["octo-owner/agentdiner#7"]["sha"], "c2")
         r = self.make([pr], {})
         write = r.gh_write
         r.gh_write = lambda desc, *a, **k: write(desc, *a, **k) and "not json"
@@ -1097,7 +1101,7 @@ class ProposeLessonsTests(unittest.TestCase):
 
     def test_pr_says_so_when_it_waits_for_the_owner(self):
         r = self.make([], {})
-        r.repos["octo-owner/agent-queue"] = {"auto_merge": "off"}
+        r.repos["octo-owner/agentdiner"] = {"auto_merge": "off"}
         r.propose_lessons(self.task(), ["a lesson worth keeping"])
         self.assertIn("doesn't merge this by itself", next(w[2] for w in r.writes if w[0].startswith("open memory PR")))
 
@@ -1613,7 +1617,7 @@ class ReviewGateTests(unittest.TestCase):
         self.assertNotIn("not shown", private)
 
     def test_ci_summary_leaves_out_our_own_statuses(self):
-        e2e = {"context": "agent-queue/preview-e2e", "state": "FAILURE"}
+        e2e = {"context": "agentdiner/preview-e2e", "state": "FAILURE"}
         ok = {"name": "test", "status": "COMPLETED", "conclusion": "SUCCESS"}
         self.assertEqual(runner.ci_summary([e2e, ok]), ("✅", "1 passed"))
         self.assertEqual(runner.ci_summary([e2e]), ("➖", "no checks"))
@@ -1892,7 +1896,7 @@ class ReviewGateTests(unittest.TestCase):
         self.assertEqual([w[0] for w in self.writes], ["Confidence comment on octo-owner/app#4"])
         self.assertIn("Independent review | queued", self.writes[0][2])
         self.assertEqual(self.state["confidence.json"]["octo-owner/app#4"]["comment_id"], 99)
-        self.pr["labels"] = [{"name": n} for n in ("agent-queue", "cq:issue", "cq:testing", "risk:med")]  # as now labelled
+        self.pr["labels"] = [{"name": n} for n in ("agentdiner", "cq:issue", "cq:testing", "risk:med")]  # as now labelled
         r.sync_confidence()
         self.assertEqual(len(self.writes), 1)  # nothing changed: no API call
         self.state["followups.json"] = {"octo-owner/app#4": {"review": {"sha": "h1", "verdict": "clean"}}}
@@ -1947,7 +1951,7 @@ class ReviewGateTests(unittest.TestCase):
         r = self.make_runner()
         self.pr["comments"] = [{"author": {"login": "octo-bot"}, "body": runner.CONFIDENCE_MARKER,
                                 "url": "https://github.com/octo-owner/app/pull/4#issuecomment-55"}]
-        self.pr["labels"] = [{"name": n} for n in ("agent-queue", "cq:issue", "cq:testing", "risk:med")]
+        self.pr["labels"] = [{"name": n} for n in ("agentdiner", "cq:issue", "cq:testing", "risk:med")]
         r.sync_confidence()
         self.assertEqual(self.writes[0][0], "update Confidence on octo-owner/app#4")
         self.assertIn("issues/comments/55", " ".join(self.writes[0][1]))
@@ -2663,7 +2667,7 @@ class StandardsRunnerTests(unittest.TestCase):
                        check=True)
         subprocess.run(["git", "clone", "-q", "--mirror", src, self.mirror_path], check=True)
         r = runner.Runner.__new__(runner.Runner)
-        r.owner, r.bot, r.readonly, r.queue_repo = "octo-owner", "octo-bot", False, "octo-owner/agent-queue"
+        r.owner, r.bot, r.readonly, r.queue_repo = "octo-owner", "octo-bot", False, "octo-owner/agentdiner"
         r.cfg = {"standards": {"enabled": True}, "limits": {"max_open_bot_prs_per_repo": 2}}
         r.repos = {"o/app": {"test_cmd": "pytest"}, "o/skip": {"standards": False}}
         r.standards = StandardsTests.ITEMS
@@ -2689,7 +2693,7 @@ class StandardsRunnerTests(unittest.TestCase):
             return {}
         r.gh_json = gh_json
         r.gh_write = lambda desc, *a, input=None, check=True: (
-            self.calls.append(("write", desc, a, input)) or "https://github.com/octo-owner/agent-queue/issues/77")
+            self.calls.append(("write", desc, a, input)) or "https://github.com/octo-owner/agentdiner/issues/77")
         self.published = []
         r.data_commit = lambda files, msg, append=False: self.published.append(files) or "url"
         self.closed, self.issues = [], []
@@ -2878,7 +2882,7 @@ class ReleaseIssueTests(unittest.TestCase):
 
     def setUp(self):
         r = runner.Runner.__new__(runner.Runner)
-        r.owner, r.bot, r.readonly, r.queue_repo = "octo-owner", "octo-bot", False, "octo-owner/agent-queue"
+        r.owner, r.bot, r.readonly, r.queue_repo = "octo-owner", "octo-bot", False, "octo-owner/agentdiner"
         r.cfg, r.new_repos = {}, {}
         r.repos = {"o/app": {}}
         r.repo_cfg = lambda repo: r.repos.get(repo)
@@ -3214,7 +3218,7 @@ class ProposalTests(unittest.TestCase):
 
 
 class PrLabelTests(unittest.TestCase):
-    """The labels on bot PRs: who made it (agent-queue, cq:issue / cq:maint) and where it stands."""
+    """The labels on bot PRs: who made it (agentdiner, cq:issue / cq:maint) and where it stands."""
 
     def test_source_label(self):
         self.assertEqual(runner.pr_source_label("agent/12-fix-thing"), "cq:issue")
@@ -3235,11 +3239,11 @@ class PrLabelTests(unittest.TestCase):
 
     def test_label_changes(self):
         add, remove = runner.pr_label_changes([], "agent/12-x", "cq:testing")
-        self.assertEqual((add, remove), (["agent-queue", "cq:issue", "cq:testing"], []))
-        add, remove = runner.pr_label_changes(["agent-queue", "cq:issue", "cq:testing", "preview", "bug"],
+        self.assertEqual((add, remove), (["agentdiner", "cq:issue", "cq:testing"], []))
+        add, remove = runner.pr_label_changes(["agentdiner", "cq:issue", "cq:testing", "preview", "bug"],
                                               "agent/12-x", "review")
         self.assertEqual((add, remove), (["review"], ["cq:testing"]))  # other labels are never touched
-        self.assertEqual(runner.pr_label_changes(["agent-queue", "cq:maint", "review"],
+        self.assertEqual(runner.pr_label_changes(["agentdiner", "cq:maint", "review"],
                                                  "agent/maint-x-20261220", None), ([], []))
 
 
@@ -3694,7 +3698,7 @@ class ReviewStreamlineTests(unittest.TestCase):
         self.assertEqual(self.rate("a.py", "tests/t.py", review=scan)[0], "low")
 
     def test_risk_label_is_swapped(self):
-        add, remove = runner.pr_label_changes(["agent-queue", "cq:issue", "review", "risk:high"], "agent/1-x",
+        add, remove = runner.pr_label_changes(["agentdiner", "cq:issue", "review", "risk:high"], "agent/1-x",
                                               "review", "low")
         self.assertEqual((add, remove), (["risk:low"], ["risk:high"]))
         for name in runner.RISK_LABELS.values():

@@ -292,7 +292,7 @@ class SigningIn(Base):
     def test_a_redirect_is_not_followed(self) -> None:
         self.sign_in()
         self.expire()
-        with mock.patch.object(self.service, "token", return_value=(307, {})), self.assertLogs("agent-queue"):
+        with mock.patch.object(self.service, "token", return_value=(307, {})), self.assertLogs("agentdiner"):
             with self.assertRaises(OA.Unusable) as e:
                 self.store.logins.token("docs", f"{self.service.url}/mcp")
         self.assertFalse(e.exception.rejected)
@@ -345,13 +345,13 @@ class Refreshing(Base):
         self.service.refusal = (503, {})
         self.expire(60)
         logins = OA.Logins(self.secrets)
-        with self.assertLogs("agent-queue", "WARNING"):
+        with self.assertLogs("agentdiner", "WARNING"):
             self.assertEqual(logins.token("docs", self.url), "access-secret-1")
         asked = len(self.service.asked)
         self.assertEqual(logins.token("docs", self.url), "access-secret-1")
         self.assertEqual(len(self.service.asked), asked)  # not again at once
         self.expire()
-        with self.assertLogs("agent-queue", "WARNING"), self.assertRaises(OA.Unusable) as e:
+        with self.assertLogs("agentdiner", "WARNING"), self.assertRaises(OA.Unusable) as e:
             self.token()
         self.assertFalse(e.exception.rejected)
         self.service.refusal = None

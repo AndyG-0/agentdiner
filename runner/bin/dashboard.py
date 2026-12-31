@@ -1,11 +1,11 @@
 #!/usr/bin/env python3
-"""agent-queue dashboard: a small web page on the server that shows what the runner is doing, with a few controls.
+"""agentdiner dashboard: a small web page on the server that shows what the runner is doing, with a few controls.
 When tasks live on this server ([tasks] store = "local"), it is also where they are written, answered and approved
 (dashboard_tasks.py). This file has the web server and what the page shows; api.py has the API that the page uses.
 
 Runs as `claude-runner` in its own systemd user service, so it stays up between runs. Standard library only. It reads
 the runner's state files and task logs and never calls GitHub, never reads the GitHub or Claude tokens, and never
-starts Claude itself: its buttons write the same files you could write by hand, or start agent-queue.service.
+starts Claude itself: its buttons write the same files you could write by hand, or start agentdiner.service.
 
 Security (docs/manual.md, "Dashboard"):
   * It listens only on the LAN address in local.toml ([preview] host) and refuses to start without a password.
@@ -66,7 +66,7 @@ CSP = (
     "default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; "
     "img-src 'self' data:; manifest-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'"
 )
-SERVICE = "agent-queue.service"
+SERVICE = "agentdiner.service"
 ACTIONS_SERVICE = "agent-actions.service"  # runner.py --pr-actions: it has the GitHub token, this process doesn't
 CHAT_SERVICE = "agent-chat.service"  # runner.py --chat: it answers the messages on task pages, and checks the usage
 MIN_PASSWORD = 12
@@ -978,7 +978,7 @@ class Server(ThreadingHTTPServer):
 
 class Handler(BaseHTTPRequestHandler):
     server: Server
-    server_version = "agent-queue"
+    server_version = "agentdiner"
     sys_version = ""
     timeout = 15  # a client that stalls doesn't hold a thread
 
@@ -1048,7 +1048,7 @@ class Handler(BaseHTTPRequestHandler):
 
 
 def main(argv: list[str] | None = None) -> int:
-    ap = argparse.ArgumentParser(description="agent-queue dashboard")
+    ap = argparse.ArgumentParser(description="agentdiner dashboard")
     ap.add_argument("--home", default=os.environ.get("CLAUDE_RUNNER_HOME", "/srv/claude-runner"))
     ap.add_argument("--host", help="listen here instead of [preview] host from local.toml (for trying it out)")
     args = ap.parse_args(argv)

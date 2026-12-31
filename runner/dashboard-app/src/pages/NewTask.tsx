@@ -24,7 +24,7 @@ export function NewTask() {
   const {busy, said, send} = useSend();
   const navigate = useNavigate();
   const box = useRef<HTMLFormElement>(null);
-  useTitle("New task · agent-queue");
+  useTitle("New task · agentdiner");
 
   if (!query.data) return <section className="card"><h1>New task</h1><Pending query={query} /></section>;
   const {forms, repos} = query.data;

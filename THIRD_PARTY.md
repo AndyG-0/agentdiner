@@ -1,6 +1,6 @@
 # Third-party software
 
-agent-queue itself is under the [AGPL-3.0](LICENSE).
+agentdiner itself is under the [AGPL-3.0](LICENSE).
 
 ## Included in this repo
 

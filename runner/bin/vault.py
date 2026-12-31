@@ -16,7 +16,7 @@ from collections.abc import Iterator
 from contextlib import contextmanager
 from pathlib import Path
 
-log = logging.getLogger("agent-queue")
+log = logging.getLogger("agentdiner")
 
 TOOL = "systemd-creds"
 TIMEOUT_S = 30

@@ -11,7 +11,7 @@ import {McpServers} from "./McpServers";
 type Scope = Schemas["Scope"];
 
 export function Settings() {
-  useTitle("Settings · agent-queue");
+  useTitle("Settings · agentdiner");
   return (
     <div className="stack">
       <h1>Settings</h1>

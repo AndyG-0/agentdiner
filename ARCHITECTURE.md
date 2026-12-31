@@ -1,21 +1,21 @@
 # Architecture
 
-How agent-queue is put together, for anyone changing it and for the `code-smells` review. [docs/manual.md](docs/manual.md) says what it
+How agentdiner is put together, for anyone changing it and for the `code-smells` review. [docs/manual.md](docs/manual.md) says what it
 does and how to operate it; this file says where things live, how they talk, and which lines must not be crossed.
 
 ## Components
 
 | Component | Code | Runs as | What it does |
 |---|---|---|---|
-| Runner | `runner/bin/runner.py` | `claude-runner`, `agent-queue.service` (timer every 15 min) via `run-queue.sh` | Every decision and every GitHub write: gate, pick, clone, start the agent, check its diff, re-run tests, push, open PRs, comment, label. |
-| Command for the server | `agent-queue`, `runner/bin/admin.py` | the runner's user, by hand | Setup, checks, update and rollback. `state/app-pin` holds the code at a version. |
-| Names | `runner/bin/names.py` | loaded by the runner, the dashboard and the previewer | The names of branches, comments, labels and commit statuses: one to write, and the older ones (claude-queue) that are still read. |
+| Runner | `runner/bin/runner.py` | `claude-runner`, `agentdiner.service` (timer every 15 min) via `run-queue.sh` | Every decision and every GitHub write: gate, pick, clone, start the agent, check its diff, re-run tests, push, open PRs, comment, label. |
+| Command for the server | `agentdiner`, `runner/bin/admin.py` | the runner's user, by hand | Setup, checks, update and rollback. `state/app-pin` holds the code at a version. |
+| Names | `runner/bin/names.py` | loaded by the runner, the dashboard and the previewer | The names of branches, comments, labels and commit statuses: one to write, and the older ones (claude-queue, agent-queue) that are still read. |
 | CLI adapters | `runner/bin/clis/` | loaded by the runner and the dashboard | One per agent CLI (Claude Code; experimental: agy, Codex, OpenCode). Turns a run into that CLI's command, login, settings and session files, and its output into messages of one form (`base.py`), so nothing else depends on the CLI. |
 | Task store | `runner/bin/tasks.py` | loaded by the runner and the dashboard | Reads and changes tasks: GitHub issues or `state/tasks.db` (`[tasks] store`). Returns `gh --json` shapes either way. |
 | Metrics | `runner/bin/metrics.py` (write), `dashboard_metrics.py` (read) | loaded by the runner / the dashboard | `state/metrics.db`: what each Claude run used and what came of it. |
 | MCP servers | `runner/bin/mcp_servers.py`, `mcp_oauth.py`, `vault.py` | loaded by the runner and the dashboard | Which MCP servers a run gets, their encrypted secrets (`systemd-creds`), OAuth sign-in. |
 | Agent | `runner/container/` | one rootless Podman container per task, as the image's `node` user | `claude -p` with no GitHub credential. Sees only `/work` (the clone), `/out` (result), `/cfg` (read-only settings and prompt), a kept session home at `/claude` when the task has one, and, for MCP, `/mcp-auth`. |
-| Dashboard | `runner/bin/dashboard.py`, `api.py`, `dashboard_tasks.py`; UI in `runner/dashboard-app/`, built into `runner/bin/dashboard-ui/dist/` | `claude-runner`, `agent-dashboard.service` | Web page and `/api/v1` on the LAN. Reads state and logs; its buttons write request files or start `agent-queue`, `agent-actions` (`runner.py --pr-actions`) or `agent-chat` (`runner.py --chat`). |
+| Dashboard | `runner/bin/dashboard.py`, `api.py`, `dashboard_tasks.py`; UI in `runner/dashboard-app/`, built into `runner/bin/dashboard-ui/dist/` | `claude-runner`, `agent-dashboard.service` | Web page and `/api/v1` on the LAN. Reads state and logs; its buttons write request files or start `agentdiner`, `agent-actions` (`runner.py --pr-actions`) or `agent-chat` (`runner.py --chat`). |
 | Previewer | `runner/bin/previewer.py`, `cq-gate.py` | `claude-preview`, a separate user with no GitHub token | Builds and runs per-PR preview stacks and edge copies with `podman compose`. |
 | Config | The instance, a private repo (example: `examples/instance/`): `config.toml`, `repos.toml`, `memory/`, and its own `MAINTENANCE.md` or `STANDARDS.md` if it has one. This repo: the defaults of those two, and `prompts/` | read from `<home>/queue` (the instance, on `main`) and `<home>/app` (this repo, on `main` or the `[self] channel` tag) | What the runner may do, for which repos, with which prompts. |
 | Checks | `scripts/validate.py`, `runner/tests/` | CI and the clean test re-run | Config, sandbox and prompt checks; unit tests for the runner. |
@@ -92,4 +92,4 @@ dashboard.py ─► state/*.json, state/*.db, logs/ (read) ; request files, syst
   `previewer` and `validate` are ignored.
 - CI doesn't build the agent image, so a broken `Containerfile` shows only when the server rebuilds it (the old image
   stays in use when the build fails).
-- `runner/systemd/` changes don't deploy by themselves: `agent-queue update` has to be run on the server.
+- `runner/systemd/` changes don't deploy by themselves: `agentdiner update` has to be run on the server.
