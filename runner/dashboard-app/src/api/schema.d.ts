@@ -629,14 +629,25 @@ export interface components {
             status: "open" | "allowed" | "ignored";
             /** @description The last time. */
             asked_at: string;
+            /** @description The newest requests that were refused, if the proxy could see them. Only of an address that is still open. */
+            urls: components["schemas"]["TaskAddressUrl"][];
             /** @description What you can say about it now. */
             choices: components["schemas"]["AddressChoice"][];
         };
+        TaskAddressUrl: {
+            method: string;
+            /** @description The full address. An agent or a script chose it. */
+            url: string;
+            /** @description It was longer. */
+            cut: boolean;
+            /** @description The rule for only this page and what is under it. Empty if it can't have one. */
+            rule: string;
+        };
         /**
-         * @description task: allow it for this task. repo, all: also open a pull request that allows it always, for the task's repo or for all. ignore: keep refusing it. undo: take back what you said for this task.
+         * @description page: allow only `rule`, one of the address's pages, for this task. task: allow it for this task. repo, all: also open a pull request that allows it always, for the task's repo or for all. ignore: keep refusing it. undo: take back what you said for this task.
          * @enum {string}
          */
-        AddressChoice: "task" | "repo" | "all" | "ignore" | "undo";
+        AddressChoice: "page" | "task" | "repo" | "all" | "ignore" | "undo";
         TaskRun: {
             at: string | null;
             label: string | null;
@@ -1783,6 +1794,8 @@ export interface operations {
                     /** @description From the task's addresses. */
                     id: number;
                     choice: components["schemas"]["AddressChoice"];
+                    /** @description With the choice `page`: the rule of one of the address's urls. */
+                    rule?: string;
                 };
             };
         };

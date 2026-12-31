@@ -223,8 +223,8 @@ class Gate(unittest.TestCase):
         bad = bool(self.fails) and self.fails in text
         return subprocess.CompletedProcess(cmd, int(bad), "", "it broke" if bad else "")
 
-    def use(self, servers: dict | None = None, web: bool = False) -> list[str]:
-        with self.r.egress("cq-1", "o/app", clis.get(), servers or {}, self.logs, web=web) as options:
+    def use(self, servers: dict | None = None, web: bool = False, pages: Path | None = None) -> list[str]:
+        with self.r.egress("cq-1", "o/app", clis.get(), servers or {}, self.logs, web=web, pages=pages) as options:
             self.during = len(self.podman)
         self.assertFalse((self.r.work / "cq-1-gate").exists())
         return options
@@ -300,10 +300,45 @@ class Gate(unittest.TestCase):
         self.assertFalse({"--log-only", "--certs"} & set(gate))
 
     def test_open_web_changes_nothing_while_logging(self):
-        self.use(web=True)
+        self.use(web=True, pages=self.logs / "out")
         gate = next(c for c in self.podman if "-d" in c)
         self.assertIn("--log-only", gate)
-        self.assertFalse({"--public", "--open-web"} & set(gate))
+        self.assertFalse({"--public", "--open-web", "--certs"} & set(gate))
+        self.assertNotIn("--reader-file", " ".join(gate))
+
+    def test_the_gate_hears_which_pages_the_reader_asks_for(self):
+        def call(tool: str, url: str) -> str:
+            part = {"type": "tool_use", "id": "t", "name": tool, "input": {"url": url}}
+            return json.dumps({"type": "assistant", "message": {"content": [part]}}) + "\n"
+
+        self.r.cfg["egress"] = {"mode": "block"}
+        out, pages = self.logs / "out", self.r.work / "cq-1-gate" / E.PAGES
+        out.write_text(call("WebFetch", "https://a.example.com/old"))  # of the attempt before
+
+        def until(*want: str) -> None:
+            end = time.monotonic() + 10
+            while (got := [p["url"] for p in json.loads(pages.read_text())]) != list(want) and time.monotonic() < end:
+                time.sleep(0.01)
+            self.assertEqual(got, list(want))
+
+        with (
+            mock.patch.object(R, "PAGES_EVERY_S", 0.01),
+            self.r.egress("cq-1", "o/app", clis.get("claude"), {}, self.logs, pages=out) as options,
+        ):
+            gate = next(c for c in self.podman if "-d" in c)
+            self.assertLessEqual({"--public", "--certs", f"--reader-file=/record/{E.PAGES}"}, set(gate))
+            self.assertIn(f"NODE_EXTRA_CA_CERTS={E.CERTS}/ca.crt", options)
+            until("https://a.example.com/old")
+            out.unlink()
+            text = call("Other", "https://a.example.com/no") + call("WebFetch", "https://a.example.com/1")
+            with out.open("w") as f:
+                f.write(text[:-9])
+                f.flush()
+                time.sleep(0.1)
+                until("https://a.example.com/old")  # half a line
+                f.write(text[-9:])
+                f.flush()
+                until("https://a.example.com/old", "https://a.example.com/1")
 
     def test_the_owner_allows_an_address_during_the_run(self):
         path = self.home / "state" / T.DB_FILE
@@ -358,8 +393,37 @@ class Gate(unittest.TestCase):
             host("a.example.com"), host("b.example.com", 8443), host("ok.example.com", refused=0),
             host("listed.example.com", listed=True), host("home.example.com", listed=True, lan=True),
         ]})  # fmt: skip
-        self.assertEqual([(name, lan) for name, lan, _ in got],
+        self.assertEqual([(a.address, a.private) for a in got],
                          [("a.example.com", False), ("b.example.com:8443", False), ("home.example.com", True)])  # fmt: skip
+
+    def test_the_full_addresses_of_what_was_refused(self):
+        def host(name: str, url: str) -> dict:
+            return {"host": name, "port": 443, "listed": False, "lan": False, "refused": 1,
+                    "urls": [{"method": "GET", "url": url, "cut": False, "at": ""}]}  # fmt: skip
+
+        (got,) = E.asks({"hosts": [host("a.example.com", "https://a.example.com/x?q=1")]})
+        self.assertEqual(got.urls, (("GET", "https://a.example.com/x?q=1", False),))
+
+    def test_the_rule_for_a_page(self):
+        for method, url, want in (
+            ("GET", "https://a.example.com/x/y/?q=1", "read:a.example.com/x/y"),
+            ("POST", "https://a.example.com:8443/x", "a.example.com:8443/x"),
+            ("GET", "https://a.example.com/?q=1", ""),
+            ("GET", "https://192.0.2.7/x", ""),
+            ("GET", "https://a.example.com:x/x", ""),
+        ):
+            self.assertEqual(E.page_rule(method, url), want, url)
+
+    def test_what_was_passed_on_already(self):
+        """The owner may have allowed only a page of it: the whole address must not come back at the end of the run."""
+        store = mock.Mock()
+        self.store(store)
+        no = {"port": 443, "listed": False, "lan": False}
+        record = {
+            "hosts": [{**no, "host": "a.example.com", "refused": 2}, {**no, "host": "b.example.com", "refused": 2}]
+        }
+        self.r.note_refused(1, record, {"a.example.com": 2, "b.example.com": 1})
+        store.note_refused.assert_called_once_with(1, [("b.example.com", False, ())])
 
     def test_blocking_needs_its_gate(self):
         self.r.cfg["egress"]["mode"], self.fails = "block", "cq-1-check"
@@ -371,7 +435,9 @@ class Gate(unittest.TestCase):
     def test_what_the_agent_is_told(self):
         self.assertEqual(E.about({}, False) + E.about({"mode": "log"}, False), "")
         self.assertIn("403", E.about({"mode": "block"}, False))
-        self.assertIn("private network", E.about({"mode": "block"}, True))
+        self.assertNotIn("WebFetch", E.about({"mode": "block"}, False))
+        self.assertIn("WebFetch can read every public website", E.about({"mode": "block"}, True))
+        self.assertIn("is not on the list", E.about({"mode": "block"}, True))
         self.assertNotIn("The owner", E.about({"mode": "block"}, False))
         self.assertIn("this task: a.example.com.", E.about({"mode": "block"}, False, ["a.example.com"], True))
         self.assertIn("{{network}}", (R.APP_DIR / "prompts/system.md").read_text())

@@ -189,7 +189,8 @@ export function TaskPage({n}: {n: number}) {
         <button type="button" disabled={busy} onClick={() => act("undo_start")}>Undo</button>
       </div>}
       {task.addresses.length > 0 && <Refused addresses={task.addresses} repo={task.repo} busy={busy}
-        onDecide={(id, choice) => void send(() => request("post", "/tasks/{n}/addresses", {params: {n}, body: {id, choice}}))} />}
+        onDecide={(id, choice, rule) => void send(() => request("post", "/tasks/{n}/addresses",
+          {params: {n}, body: rule ? {id, choice, rule} : {id, choice}}))} />}
       {chat.offer && can(chat.offer) && <div className="bar offer">
         <button type="button" className="primary" disabled={busy} onClick={() => chat.offer && act(chat.offer)}>
           {chat.offer === "run_now" ? despitePause(OFFERS.run_now, status) : OFFERS[chat.offer]}
@@ -255,13 +256,14 @@ function Editor({edit, busy, onChange, onSave, onCancel}: {
 }
 
 type Choice = Schemas["AddressChoice"];
+type OneClick = Exclude<Choice, "page">; // that one belongs to a page of the address
 const SAID = {open: "", allowed: "allowed for this task", ignored: "ignored"};
 
 /** The addresses that the task's runs couldn't reach, and what to do about each. */
 function Refused({addresses, repo, busy, onDecide}: {
-  addresses: Task["addresses"]; repo: string; busy: boolean; onDecide: (id: number, choice: Choice) => void;
+  addresses: Task["addresses"]; repo: string; busy: boolean; onDecide: (id: number, choice: Choice, rule?: string) => void;
 }) {
-  const names: Record<Choice, string> = {
+  const names: Record<OneClick, string> = {
     task: "Allow for this task", repo: `Always for ${repo}`, all: "Always for all repos", ignore: "Ignore", undo: "Undo",
   };
   const open = addresses.filter((a) => a.status === "open"), decided = addresses.filter((a) => a.status !== "open");
@@ -269,8 +271,18 @@ function Refused({addresses, repo, busy, onDecide}: {
     {some.map((a) => <li key={a.id}>
       <code>{a.address}</code> {a.private && <Tone tone="warn">private network</Tone>} {SAID[a.status]}
       <div className="bar" role="group" aria-label={a.address}>
-        {a.choices.map((c) => <button key={c} type="button" disabled={busy} onClick={() => onDecide(a.id, c)}>{names[c]}</button>)}
+        {a.choices.filter((c): c is OneClick => c !== "page").map((c) => <button key={c} type="button" disabled={busy} onClick={() => onDecide(a.id, c)}>{names[c]}</button>)}
       </div>
+      {a.urls.length > 0 && <>
+        <p className="quiet">It asked for:</p>
+        <ul className="urls">
+          {a.urls.map((u) => <li key={`${u.method} ${u.url}`}>
+            <code>{u.method} {u.url}{u.cut && "…"}</code>
+            {u.rule && <button type="button" disabled={busy} title={u.rule} onClick={() => onDecide(a.id, "page", u.rule)}>
+              Allow only this page</button>}
+          </li>)}
+        </ul>
+      </>}
     </li>)}
   </ul>;
   return (
@@ -278,7 +290,8 @@ function Refused({addresses, repo, busy, onDecide}: {
       <h2>{open.length ? "The agent couldn't reach these addresses" : "Refused addresses"}</h2>
       {open.length > 0 && <>
         <p className="quiet">
-          An agent can be tricked into asking for an address, so allow only what the task needs. "Always" also opens a pull
+          An agent can be tricked into asking for an address, so allow only what the task needs. A long address
+          can carry data out: look at what comes after the <code>?</code>. "Always" also opens a pull
           request on the settings repo.{open.some((a) => a.private) && <> One on a private network needs <code>lan</code> under <code>[egress]</code> in config.toml.</>}
         </p>
         {list(open)}

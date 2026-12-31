@@ -641,6 +641,10 @@
                   },
                   "choice": {
                     "$ref": "#/components/schemas/AddressChoice"
+                  },
+                  "rule": {
+                    "type": "string",
+                    "description": "With the choice `page`: the rule of one of the address's urls."
                   }
                 },
                 "required": [
@@ -2238,6 +2242,13 @@
             "type": "string",
             "description": "The last time."
           },
+          "urls": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/TaskAddressUrl"
+            },
+            "description": "The newest requests that were refused, if the proxy could see them. Only of an address that is still open."
+          },
           "choices": {
             "type": "array",
             "items": {
@@ -2252,20 +2263,49 @@
           "private",
           "status",
           "asked_at",
+          "urls",
           "choices"
+        ],
+        "additionalProperties": false
+      },
+      "TaskAddressUrl": {
+        "type": "object",
+        "properties": {
+          "method": {
+            "type": "string"
+          },
+          "url": {
+            "type": "string",
+            "description": "The full address. An agent or a script chose it."
+          },
+          "cut": {
+            "type": "boolean",
+            "description": "It was longer."
+          },
+          "rule": {
+            "type": "string",
+            "description": "The rule for only this page and what is under it. Empty if it can't have one."
+          }
+        },
+        "required": [
+          "method",
+          "url",
+          "cut",
+          "rule"
         ],
         "additionalProperties": false
       },
       "AddressChoice": {
         "type": "string",
         "enum": [
+          "page",
           "task",
           "repo",
           "all",
           "ignore",
           "undo"
         ],
-        "description": "task: allow it for this task. repo, all: also open a pull request that allows it always, for the task's repo or for all. ignore: keep refusing it. undo: take back what you said for this task."
+        "description": "page: allow only `rule`, one of the address's pages, for this task. task: allow it for this task. repo, all: also open a pull request that allows it always, for the task's repo or for all. ignore: keep refusing it. undo: take back what you said for this task."
       },
       "TaskRun": {
         "type": "object",

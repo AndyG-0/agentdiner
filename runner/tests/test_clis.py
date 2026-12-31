@@ -86,11 +86,33 @@ class Claude(unittest.TestCase):
                 f"claude -p --session-id s1 {middle} --strict-mcp-config --mcp-config /cfg/mcp.json {end}",
             ),
             (
+                clis.Launch("opus", 9, only_cfg=True),
+                f"claude -p {middle} --add-dir /work --setting-sources  --strict-mcp-config {end}",
+            ),
+            (
                 clis.Launch("opus", 9, session="s1", resume=True),
                 f"claude -p --resume s1 {middle} --strict-mcp-config {end}",
             ),
         ):
             self.assertEqual(" ".join(self.cli.command(run)), want)
+
+    def test_the_pages_it_is_about_to_fetch(self) -> None:
+        def line(kind: str, *parts: object) -> bytes:
+            return json.dumps({"type": kind, "message": {"content": list(parts)}}).encode()
+
+        def call(name: str, url: object) -> dict:
+            return {"type": "tool_use", "id": "t", "name": name, "input": {"url": url}}
+
+        a, b = call("WebFetch", "https://a.example.com/"), call("WebFetch", "https://b.example.com/")
+        self.assertEqual(self.cli.pages(line("assistant", a, b)), ["https://a.example.com/", "https://b.example.com/"])
+        said = json.dumps(a)
+        for other in (
+            line("user", a),
+            line("user", {"type": "tool_result", "tool_use_id": "t", "content": said}),
+            line("assistant", {"type": "text", "text": said}, call("Bash", "WebFetch"), call("WebFetch", 5)),
+            b'{"WebFetch"',
+        ):
+            self.assertEqual(self.cli.pages(other), [], other)
 
     def test_a_question_gets_no_tools(self) -> None:
         for ask in (clis.Ask("haiku"), clis.Ask("haiku", system="Say OK.", stream=True)):

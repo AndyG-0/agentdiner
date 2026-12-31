@@ -374,7 +374,9 @@ class RefusedAddresses(Local):
     def setUp(self) -> None:
         super().setUp()
         self.n = self.add()
-        self.bot.note_refused(self.n, [("a.example.com", False), ("nas.example.lan", True), ("192.0.2.7", False)])
+        self.bot.note_refused(
+            self.n, [("a.example.com", False, ()), ("nas.example.lan", True, ()), ("192.0.2.7", False, ())]
+        )
 
     def shown(self) -> list[dict]:
         return self.desk.view(self.n)["addresses"]
@@ -396,6 +398,25 @@ class RefusedAddresses(Local):
         self.assertEqual(self.bot.rule_requests(), [])
         self.assertEqual(self.shown()[0]["choices"], ["undo"])
         self.decide(0, "undo")
+        self.assertEqual(self.bot.allowed_addresses(self.n), [])
+
+    def test_only_a_page(self) -> None:
+        urls = [("GET", "https://a.example.com/x?q=1", False), ("GET", "https://a.example.com/long", True),
+                ("GET", "https://a.example.com/", False)]  # fmt: skip
+        self.bot.note_refused(self.n, [("a.example.com", False, urls), ("nas.example.lan", True, urls)])
+        ask, home, _ = self.shown()
+        self.assertEqual([u["rule"] for u in ask["urls"]], ["", "", "read:a.example.com/x"])
+        self.assertEqual(ask["choices"], ["page", "task", "repo", "all", "ignore"])
+        self.assertEqual((home["choices"], {u["rule"] for u in home["urls"]}), (["ignore"], {""}))
+        for rule in (None, "", "read:a.example.com/y", "a.example.com"):
+            with self.assertRaises(T.Refused):
+                self.desk.decide(self.n, {"id": ask["id"], "choice": "page", "rule": rule})
+        said = self.desk.decide(self.n, {"id": ask["id"], "choice": "page", "rule": "read:a.example.com/x"})
+        self.assertEqual(said, ("Allowed for this task.", False))
+        self.assertEqual(self.bot.allowed_addresses(self.n), ["read:a.example.com/x"])
+        (mine,) = [a for a in self.shown() if a["status"] == "allowed"]
+        self.assertEqual((mine["choices"], mine["urls"]), (["undo"], []))
+        self.desk.decide(self.n, {"id": mine["id"], "choice": "undo"})
         self.assertEqual(self.bot.allowed_addresses(self.n), [])
 
     def test_always(self) -> None:

@@ -15,7 +15,7 @@ import logging
 import os
 import re
 import sqlite3
-from collections.abc import Callable, Iterator
+from collections.abc import Callable, Iterable, Iterator
 from pathlib import Path
 from typing import Any
 
@@ -336,6 +336,15 @@ CREATE TABLE IF NOT EXISTS egress_asks (       -- addresses that a task's runs w
     decided_at TEXT,
     UNIQUE (number, address)
 );
+CREATE TABLE IF NOT EXISTS egress_urls (       -- the full addresses of some of these requests, the newest last
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    number INTEGER NOT NULL,
+    address TEXT NOT NULL,                     -- as in egress_asks
+    method TEXT NOT NULL,
+    url TEXT NOT NULL,
+    cut INTEGER NOT NULL DEFAULT 0,            -- it was longer
+    UNIQUE (number, address, method, url)
+);
 CREATE TABLE IF NOT EXISTS pr_seen (           -- project PRs the owner opened in the dashboard
     repo TEXT NOT NULL,
     number INTEGER NOT NULL,
@@ -345,8 +354,10 @@ CREATE TABLE IF NOT EXISTS pr_seen (           -- project PRs the owner opened i
 );
 """
 # 2: pr_comments and pr_actions. 3: chat_messages and chat_runs. 4: chat_starts. 5: pr_seen. 6: rule_requests. 7: egress_asks
-SCHEMA_VERSION = 7
+# 8: egress_urls
+SCHEMA_VERSION = 8
 EGRESS_ASKS_MAX = 50  # per task: an agent chooses the addresses
+EGRESS_URLS_MAX = 5  # per address
 PR_ACTIONS = ("comment", "hold", "unhold", "merge")
 CHAT_OFFERS = ("run_now", "queue", "close")  # buttons of the task page
 CHAT_STARTS = ("now", "queue")
@@ -997,14 +1008,14 @@ class LocalTasks:
             )
 
     # ---- addresses that a task's runs were refused ----------------------------------------------------
-    def note_refused(self, number: int, found: list[tuple[str, bool]]) -> None:
-        """(address, on a private network). What the owner decided about one stays, unless it turns out to be on a private
+    def note_refused(self, number: int, found: Iterable[tuple[str, bool, Iterable[tuple[str, str, bool]]]]) -> None:
+        """(address, on a private network, the full addresses: method, URL, cut off). What the owner decided about one stays, unless it turns out to be on a private
         network: the gate only looks that up for a name that is allowed."""
         if self.readonly or not found:
             return
         with self._change() as db:
             known = {r[0] for r in db.execute("SELECT address FROM egress_asks WHERE number = ?", (number,))}
-            for address, private in found:
+            for address, private, urls in found:
                 if address not in known and len(known) >= EGRESS_ASKS_MAX:
                     continue
                 known.add(address)
@@ -1015,11 +1026,28 @@ class LocalTasks:
                     "status = CASE WHEN excluded.private AND status = 'allowed' THEN 'open' ELSE status END",
                     (number, address, int(private), stamp()),
                 )
+                db.executemany(
+                    "INSERT OR REPLACE INTO egress_urls (number, address, method, url, cut) VALUES (?, ?, ?, ?, ?)",
+                    [(number, address, method, url, int(cut)) for method, url, cut in urls],
+                )
+                db.execute(
+                    "DELETE FROM egress_urls WHERE number = ? AND address = ? AND id NOT IN (SELECT id FROM egress_urls "
+                    "WHERE number = ? AND address = ? ORDER BY id DESC LIMIT ?)",
+                    (number, address, number, address, EGRESS_URLS_MAX),
+                )
 
     def egress_asks(self, number: int) -> list[dict]:
-        """In the order in which they came up."""
+        """In the order in which they came up. `urls`: the newest first."""
         with self._db() as db:
-            return [dict(r) for r in db.execute("SELECT * FROM egress_asks WHERE number = ? ORDER BY id", (number,))]
+            asks = [dict(r) for r in db.execute("SELECT * FROM egress_asks WHERE number = ? ORDER BY id", (number,))]
+            if asks and self._version(db) >= 8:  # not in a file that only the older runner has written so far
+                urls = db.execute("SELECT * FROM egress_urls WHERE number = ? ORDER BY id DESC", (number,)).fetchall()
+            else:
+                urls = []
+            keys = ("method", "url", "cut")
+            return [
+                {**a, "urls": [{k: u[k] for k in keys} for u in urls if u["address"] == a["address"]]} for a in asks
+            ]
 
     def decide_address(self, number: int, ask_id: int, status: str) -> None:
         if self.readonly or status not in ("open", "allowed", "ignored"):
@@ -1029,6 +1057,25 @@ class LocalTasks:
                 "UPDATE egress_asks SET status = ?, actor = ?, decided_at = ? WHERE number = ? AND id = ?",
                 (status, self.actor, stamp(), number, ask_id),
             )
+
+    def allow_page(self, number: int, ask_id: int, rule: str) -> None:
+        """Allow only this part of the address `ask_id`. The rest of it isn't decided: it comes back when a run asks for it
+        again."""
+        if self.readonly:
+            raise ValueError(rule)
+        with self._change() as db:
+            db.execute(
+                "INSERT INTO egress_asks (number, address, status, actor, asked_at, decided_at) "
+                "SELECT number, ?, 'allowed', ?, asked_at, ? FROM egress_asks WHERE number = ? AND id = ? "
+                "ON CONFLICT (number, address) DO UPDATE SET status = 'allowed', actor = excluded.actor, "
+                "decided_at = excluded.decided_at",
+                (rule, self.actor, stamp(), number, ask_id),
+            )
+            db.execute(
+                "DELETE FROM egress_urls WHERE number = ? AND address = (SELECT address FROM egress_asks WHERE id = ?)",
+                (number, ask_id),
+            )
+            db.execute("DELETE FROM egress_asks WHERE number = ? AND id = ? AND address != ?", (number, ask_id, rule))
 
     def allowed_addresses(self, number: int) -> list[str]:
         """What the owner allowed for this task."""

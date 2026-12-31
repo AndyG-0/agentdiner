@@ -435,7 +435,7 @@ class Tasks(Local, V1):
 
     def test_refused_addresses(self) -> None:
         n = self.add()
-        self.bot.note_refused(n, [("a.example.com", False)])
+        self.bot.note_refused(n, [("a.example.com", False, [("GET", "https://a.example.com/x", False)])])
         (ask,) = self.ask("GET", f"/tasks/{n}")[1]["addresses"]
         path = f"/tasks/{n}/addresses"
         said = self.ask("POST", path, {"id": ask["id"], "choice": "repo"})[1]["message"]
