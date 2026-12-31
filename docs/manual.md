@@ -129,7 +129,7 @@ window is closed.
 | Bot output can't trigger things | Every @mention in bot-posted text is broken except `@octo-owner`. That stops an "@claude" from starting a Claude workflow in one of your repos, and stops the bot pinging strangers. |
 | Only allowlisted repos | `repos.toml`. An issue naming any other repo gets a "blocked, setup needed" comment. |
 | No secrets or prod access | Rootless Podman. Only the task's checkout, `/out` and a read-only config dir are mounted. Real `.env` files are gitignored, so they're never in the agent's clone; deny rules cover `.env`, `.env.local`, `.env.production` and similar names, every other non-template `.env*` file found in the clone, keys, `curl`, `gh` and `git push`. Templates (`.env.example`, `.sample`, `.template`, `.dist`) are editable documentation; the runner refuses a diff that commits a real env file or adds a token-like value to a template. The runner is the `claude-runner` user, with no sudo. Inside the container the agent is the image's non-root `node` user, which `--userns=keep-id` maps to `claude-runner`. |
-| **Not** guarded: the network | The agent, and `setup_cmd` in the clean test re-run, can use the internet **and reach your home network**. Many repos' tools (`npm`, `uv`, `python3`) can run any code, so the deny rule for `curl` is no barrier. The agent container also holds the login of the CLI it runs. Claude's is kept from that code (see below), those of the other CLIs aren't. To keep them off your home network, add the firewall rules in step 5 of the [server setup](#server-setup-one-time), or give the server its own network segment. The internet stays open either way. With `[egress] mode = "log"` you can see which addresses the runs ask for, but nothing is refused yet: see [What a run may reach](#what-a-run-may-reach). The security scan and the [tests of the clean re-run](#adding-a-repo) have no network, unless the repo sets `test_network`. |
+| Guarded only if you say so: the network | The agent, and `setup_cmd` in the clean test re-run, can use the internet **and reach your home network**. Many repos' tools (`npm`, `uv`, `python3`) can run any code, so the deny rule for `curl` is no barrier. The agent container also holds the login of the CLI it runs. Claude's is kept from that code (see below), those of the other CLIs aren't. To keep them off your home network, add the firewall rules in step 5 of the [server setup](#server-setup-one-time), or give the server its own network segment. That leaves the internet open. `[egress] mode = "block"` closes both: a run then reaches only a list of addresses, and nothing at home. See [What a run may reach](#what-a-run-may-reach). The security scan and the [tests of the clean re-run](#adding-a-repo) have no network, unless the repo sets `test_network`. |
 | Planted git hooks | After the agent runs, the runner never runs git inside the agent's checkout. It fetches the branch into the mirror through a neutralised `upload-pack`. |
 | Workflow files | Diffs touching `.github/workflows/` are rejected unless the repo has `allow_workflows = true` in `repos.toml` **or** the owner added `allow-workflows` to the queue issue (checked via the API events). Even then nothing is pushed straight away, because a pushed workflow runs at once. The runner pins the commit in its mirror, and posts the diff, what its workflow checks flag (see below) and the SHA with `workflow-review`. The owner's `approve-workflows`, added **after** that comment, is the one approval: the runner then pushes that commit, only if it is unchanged. Follow-ups on a PR work the same way, held on the PR's queue issue. Maintenance runs and PRs without an open queue issue can't change workflows, and a bundled run that does is split up, so each issue runs on its own. That push, and dispatching a repo's promote workflow for a `release` issue, are the only uses of the second, workflow-scoped PAT (`gh-bot-workflow.env`); the main PAT has no `workflow` scope. The checks refuse nothing: they tell the owner what to look at. What the change adds comes first in the comment, and what the file already had on the default branch is listed apart (a `write` counts as new if its job, that job's `if:` or the workflow's triggers change). They flag anything but: top-level `permissions:`; no `write` except `contents` and `packages` in a release workflow (one that runs only on `push` to the default branch or of tags, and/or `workflow_dispatch`; a dispatch workflow must guard each job with `if: github.ref == format('refs/heads/{0}', github.event.repository.default_branch)`); `workflow_dispatch` inputs only through `env:`; no `pull_request_target`/`workflow_run`/self-hosted, third-party actions pinned to a commit SHA, no secrets beyond `GITHUB_TOKEN` and the repo's `workflow_secrets`, no event text inside `${{ }}`. |
 | Failing upgrades | Tests are re-run in a **clean container** before any PR. A failure means no PR. |
@@ -1164,7 +1164,12 @@ numbers for as long as its log is kept, and `state/metrics.db` keeps them for go
 | Mode | What happens |
 |---|---|
 | `"off"`, or not set | The agent's container has an ordinary network. |
-| `"log"` | The container's only way out is a proxy, `cq-gate.py` in a second container. It **refuses nothing yet**. It writes down each address that a run asks for, and whether the list has it. |
+| `"log"` | The container's only way out is a proxy, `cq-gate.py` in a second container. It **refuses nothing**. It writes down each address that a run asks for, and whether the list has it. |
+| `"block"` | The same proxy, and it refuses what isn't on the list, at once and with the reason. It refuses private addresses too (your home network), also when a name on the list points to one. Research tasks and chat replies may read every website on the internet, but nothing at home. |
+
+Start with `"log"`, and look at the Metrics page after about a week. Add what the repos need, then switch to `"block"`.
+To undo it, set `"log"` again. An agent is told in its instructions that there is a list. It names an address that it
+missed in its result, or asks you if the task can't go on without it.
 
 This covers the runs on tasks, the chat replies, and the part of the clean test re-run that has a network. Two short
 calls to Claude that have no tools (the usage check, and the check whether your words ask to start work) don't go through
@@ -1209,10 +1214,15 @@ it.
   - *Copy as TOML* gives the lines for all addresses that aren't on the list, to paste them yourself.
   - Addresses on a private network can't be added there. An agent can be tricked into asking for an address, so add only
     what the repo needs.
+- **Something at home:** the MCP servers of the Settings page are always allowed. For anything else, put its name in
+  `lan = ["nas.example.lan:8443"]` under `[egress]`: one host at a time, for every repo. A name in `allow` isn't enough
+  for `"block"`, so that a harmless name that points to your router gets an agent nowhere.
+- **What `"block"` doesn't stop:** an agent can still put data in what it sends to an allowed address, and research
+  tasks and chat may send a request to any website. Give a research task no repo that it doesn't need.
 - **Programs that ignore `HTTP_PROXY` and `HTTPS_PROXY` have no network**, such as `git` over SSH or a database client.
   If a repo needs one, set the mode to `"off"`.
-- **If the proxy can't start**, the run goes on with an ordinary network, and `runner.log` says why
-  (`runs without the egress gate`). Podman needs `netavark` and `aardvark-dns` for it.
+- **If the proxy can't start:** with `"log"` the run goes on with an ordinary network, and `runner.log` says why
+  (`runs without the egress gate`). With `"block"` it is tried once more. Then the task is blocked, with the reason. Podman needs `netavark` and `aardvark-dns` for it.
 
 ### Metrics
 

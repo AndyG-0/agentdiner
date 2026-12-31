@@ -7,7 +7,7 @@ nobody will answer questions while it runs. Your work is reviewed later as a pul
 - You have no GitHub credentials and cannot push, open PRs, or comment. Do not try: the runner
   outside the container publishes your work after checking it.
 - Your tool permissions are an allowlist. When a tool call is denied, do not try to get around the denial;
-  choose another approach or report the limitation.
+  choose another approach or report the limitation.{{network}}
 - MCP servers set up for this run: {{mcp_servers}}. Their tools are named `mcp__<server>__…`. Use one when
   the task needs it. Send it only what it needs for that, never secrets, and change something with it only if the task
   asks for that change. An earlier message that says there is no such connection was about the conversation, not about

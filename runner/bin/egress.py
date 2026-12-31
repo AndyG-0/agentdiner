@@ -1,8 +1,10 @@
 """What an agent container may reach: the rules, and the proxy that is its only way out.
 
 A run gets a network of its own without a route to anywhere, and next to it a second container, cq-gate.py, that is also
-on an ordinary network. The agent's container gets HTTP(S)_PROXY pointing there. For now the gate refuses nothing: it
-writes down which addresses a run asks for, and whether the list has them (config.toml, `[egress] mode = "log"`).
+on an ordinary network. The agent's container gets HTTP(S)_PROXY pointing there. The gate writes down which addresses a
+run asks for, and whether the list has them. With `[egress] mode = "log"` in config.toml it refuses nothing; with "block",
+what isn't on the list, and every address on a private network. `[egress] lan` and the MCP servers are the exception to
+the second. Research and chat may then still read all of the internet.
 
 The list of a run: DEFAULT, what its CLI needs, the owner's MCP servers, `[egress] allow` in config.toml and the repo's
 `egress` in repos.toml. A rule is a host (`api.example.com`), a domain with its subdomains (`.example.com`), either with
@@ -30,8 +32,8 @@ from typing import Any
 
 log = logging.getLogger("agentdiner")
 
-MODES = ("off", "log")
-KEYS = ("mode", "builtin", "allow")
+MODES = ("off", "log", "block")
+KEYS = ("mode", "builtin", "allow", "lan")
 # The built-in list. `[egress] builtin` in config.toml names the parts that count; without it, all do.
 BUILTIN = {
     # npm, PyPI, and the Pythons that uv installs
@@ -107,6 +109,13 @@ def rule_problem(rule: object) -> str | None:
         f"{rule!r} must be a lowercase host name or .domain (optionally :port and a /path), github:owner/repo, or "
         "re:<regular expression>, with or without read: before it"
     )
+
+
+def lan_problem(rule: object) -> str | None:
+    """What is wrong with an entry of `[egress] lan`: only one host at a time, by name."""
+    if isinstance(rule, str) and HOST_RULE.fullmatch(rule) and not rule.startswith("."):
+        return None
+    return f"{rule!r} must be a lowercase host name, optionally with :port"
 
 
 def expand(rule: str) -> list[str]:
@@ -243,8 +252,20 @@ def mcp_rules(servers: dict[str, dict]) -> list[str]:
     return out
 
 
-def rules(cfg: dict, repo_cfg: dict, cli_hosts: Iterable[str], servers: dict[str, dict], repo: str = "") -> list[str]:
-    """The list of one run, without the rules of the settings that can't be used. Its own repo can always be read."""
+def lan_rules(cfg: dict, servers: dict[str, dict]) -> list[str]:
+    """What a run may reach, also on a private network."""
+    own = []
+    for rule in cfg.get("lan", []):
+        if problem := lan_problem(rule):
+            log.warning("egress rule left out: %s", problem)
+        else:
+            own.append(rule)
+    return list(dict.fromkeys([*mcp_rules(servers), *own]))
+
+
+def rules(cfg: dict, repo_cfg: dict, cli_hosts: Iterable[str], repo: str = "") -> list[str]:
+    """The list of one run, without lan_rules() and the rules of the settings that can't be used. Its own repo can always
+    be read."""
     parts = cfg.get("builtin")
     parts = parts if isinstance(parts, list) else list(BUILTIN)
     built_in = [host for name, hosts in BUILTIN.items() if name in parts for host in hosts]
@@ -256,7 +277,21 @@ def rules(cfg: dict, repo_cfg: dict, cli_hosts: Iterable[str], servers: dict[str
             log.warning("egress rule left out: %s", problem)
         else:
             own += expand(rule)
-    return list(dict.fromkeys([*built_in, *cli_hosts, *mcp_rules(servers), *own]))
+    return list(dict.fromkeys([*built_in, *cli_hosts, *own]))
+
+
+def about(cfg: dict, web: bool) -> str:
+    """For the agent's instructions: what it can't reach. Empty if nothing is refused."""
+    if cfg.get("mode") != "block":
+        return ""
+    if web:
+        return "\n- You can reach every website on the internet, but nothing on a private network."
+    return (
+        "\n- Your network has a list of allowed addresses: package registries, GitHub and what the owner added. A proxy\n"
+        "  refuses the rest with 403 (`cq-gate: … is not on the list`); some programs only say that the proxy or the\n"
+        "  connection failed. Don't look for a way around it. Go on without that address if you can, and name it in your\n"
+        "  result. If the task can't be done without it, report `needs_input` with the exact address and what it is for."
+    )
 
 
 def proxy_env() -> dict[str, str]:
@@ -287,16 +322,29 @@ def _podman(env: dict[str, str], *args: str) -> str:
 
 @contextlib.contextmanager
 def gate(
-    name: str, image: str, allow: list[str], folder: Path, user: str, check: str, env: dict[str, str]
+    name: str,
+    image: str,
+    allow: list[str],
+    folder: Path,
+    user: str,
+    check: str,
+    env: dict[str, str],
+    *,
+    lan: Iterable[str] = (),
+    block: bool = False,
+    web: bool = False,
 ) -> Iterator[list[str]]:
     """The gate for the container `name`, for as long as that runs. Gives podman's options for that container.
 
     `folder`: for the gate's record. `user`: podman's --userns, so that the record belongs to the runner. `check`: a
-    host that has to be reachable. The gate's name starts with `name`, so that whatever removes a stopped run's
+    host that has to be reachable. `lan`: rules for hosts that may be on a private network. `block`: refuse what isn't
+    on the list; with `web` only what isn't on the internet. The gate's name starts with `name`, so that whatever removes a stopped run's
     containers by their prefix takes the gate too."""
     inside, outside, sidecar = f"{name}-in", f"{name}-out", f"{name}-gate"
     base = ["run", "--rm", user, "--security-opt", "no-new-privileges", "--cap-drop", "all", "--read-only"]
-    certs = folder.with_name(f"{folder.name}-certs") if any(map(looks_inside, allow)) else None
+    web = web and block
+    certs = folder.with_name(f"{folder.name}-certs") if not web and any(map(looks_inside, allow)) else None
+    how = ["--public", *(["--open-web"] if web else [])] if block else ["--log-only"]
     limits = ["--memory", "128m", "--cpus", "0.5", "--pids-limit", "64"]
 
     def remove() -> None:
@@ -318,8 +366,9 @@ def gate(
             "--network", f"{inside}:alias={GATE}", "--network", outside,
             "-v", f"{SCRIPT}:/cq-gate.py:ro,z", "-v", f"{folder}:/record:Z",
             *(["-v", f"{certs}:/certs:z"] if certs else []), image,
-            "python3", "-u", "/cq-gate.py", "--proxy-port", str(PORT), "--log-only", "--record", f"/record/{RECORD}",
+            "python3", "-u", "/cq-gate.py", "--proxy-port", str(PORT), *how, "--record", f"/record/{RECORD}",
             *(["--certs", "/certs"] if certs else []), *(f"--allow={rule}" for rule in allow),
+            *(f"--allow-lan={rule}" for rule in lan),
         )  # fmt: skip
         _podman(
             env, *base, *limits, "--name", f"{name}-check", "--network", inside, image,
@@ -347,6 +396,11 @@ def read(path: Path) -> dict | None:
     return got if isinstance(got, dict) and isinstance(got.get("hosts"), list) else None
 
 
+def refused(record: dict | None) -> list[str]:
+    """The addresses that the gate refused."""
+    return [address(h["host"], h["port"]) for h in (record or {}).get("hosts", []) if h.get("refused")]
+
+
 def summary(record: dict) -> str:
     """One line for the log."""
     hosts = record["hosts"]
@@ -356,4 +410,5 @@ def summary(record: dict) -> str:
         if not h["listed"]
     ]
     more = f", and {len(odd) - 20} more" if len(odd) > 20 else ""
-    return f"{len(hosts)} addresses, not on the list: {', '.join(odd[:20]) or 'none'}{more}"
+    no = f", refused: {len(refused(record))}" if refused(record) else ""
+    return f"{len(hosts)} addresses{no}, not on the list: {', '.join(odd[:20]) or 'none'}{more}"

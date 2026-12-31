@@ -3455,6 +3455,7 @@ EGRESS_FILE = RUNNER_FILE.with_name("egress.py")
 MCP_FILE = RUNNER_FILE.with_name("mcp_servers.py")
 MCP_PARTS = (MCP_FILE, RUNNER_FILE.with_name("mcp_oauth.py"), RUNNER_FILE.with_name("vault.py"))
 CLI_PARTS = tuple(sorted(RUNNER_FILE.with_name("clis").glob("*.py")))
+WEB_KINDS = ("research",)  # the tasks that may read every website when `[egress] mode` is "block"
 MCP_KINDS = ("code", "new-repo", "research", "maintenance", "followup")  # the tasks that get the owner's MCP servers
 
 
@@ -5642,25 +5643,36 @@ class Runner:
                 *(["-v", f"{mcp.runs_folder() / run_id}:{mcp.AUTH_DIR}:ro,Z"] if conf.files else [])]
 
     @contextlib.contextmanager
-    def egress(self, name: str, repo: str | None, cli, servers: dict, logdir: Path, record: str = ""):
+    def egress(self, name: str, repo: str | None, cli, servers: dict, logdir: Path, record: str = "",
+               web: bool = False):
         """The agent container's way out, for as long as it runs: podman's options for it (egress.py). Without
-        `[egress] mode = "log"` there are none, and it has an ordinary network. The same if the gate can't be used: it
-        refuses nothing yet, so a run without it is no worse. `record`: the file in logdir for what it saw."""
+        `[egress] mode` there are none, and it has an ordinary network. The same if the gate can't be used while the mode
+        is "log", as it refuses nothing then. With "block" the run doesn't start. `record`: the file in logdir for what
+        it saw. `web`: it may read all of the internet."""
         cfg = self.cfg.get("egress") or {}
         if cfg.get("mode", "off") == "off" or self.args.dry_run:
             yield []
             return
         import egress
-        folder = self.work / f"{name}-gate"
+        folder, block = self.work / f"{name}-gate", cfg.get("mode") == "block"
+        rules = egress.rules(cfg, self.repo_cfg(repo) or {} if repo else {}, cli.hosts, repo or "")
         with contextlib.ExitStack() as stack:
-            try:
-                rules = egress.rules(cfg, self.repo_cfg(repo) or {} if repo else {}, cli.hosts, servers, repo or "")
-                options = stack.enter_context(egress.gate(
-                    name, self.cfg["claude"]["image"], rules, folder,
-                    f"--userns=keep-id:uid={AGENT_UID},gid={AGENT_UID}", (*cli.hosts, "github.com")[0], clean_env()))
-            except (egress.EgressError, OSError) as e:
-                log.warning("%s runs without the egress gate: %s", name, e)
-                options = []
+            options: list[str] = []
+            for again in (True, False):
+                try:
+                    options = stack.enter_context(egress.gate(
+                        name, self.cfg["claude"]["image"], rules, folder,
+                        f"--userns=keep-id:uid={AGENT_UID},gid={AGENT_UID}", (*cli.hosts, "github.com")[0], clean_env(),
+                        lan=egress.lan_rules(cfg, servers), block=block, web=web))
+                    break
+                except (egress.EgressError, OSError) as e:
+                    if not block:
+                        log.warning("%s runs without the egress gate: %s", name, e)
+                        break
+                    log.warning("%s: the egress gate didn't start: %s", name, e)
+                    if not again:
+                        raise RunnerError("The proxy that limits what a run may reach didn't start, so the run didn't "
+                                          f"either ([egress] mode = \"block\" in config.toml): {e}") from e
             yield options
         if options:
             seen = egress.read(folder / egress.RECORD)
@@ -5671,6 +5683,12 @@ class Runner:
                 log.info("%s egress: %s", name, egress.summary(seen))
                 self.note_hosts(logdir, record or egress.RECORD, repo, seen)
         shutil.rmtree(folder, ignore_errors=True)
+
+    @staticmethod
+    def refused(record: Path) -> list[str]:
+        """The addresses that a run asked for and didn't get."""
+        import egress
+        return egress.refused(egress.read(record))
 
     def note_hosts(self, logdir: Path, record: str, repo: str | None, seen: dict) -> None:
         """Keep which addresses a run asked for, for the Metrics page. Best effort, as note_call()."""
@@ -5834,6 +5852,7 @@ class Runner:
             if not choices:
                 raise RunnerError("no CLI may work on this")
             task.cli = choices[0]  # it says itself what is wrong
+        import egress
         cli, login, budget = self.adapter(task.cli)
         extra = (self.repo_cfg(task.repo) or {}).get("allowed_tools", [])
         read_at = utcnow()
@@ -5843,6 +5862,7 @@ class Runner:
                         {"owner": self.owner, "queue_repo": self.queue_repo,
                          "branch": task.branch or "(none: this task makes no commits)",
                          "mcp_servers": ", ".join(mcp.servers) or "none",
+                         "network": egress.about(self.cfg.get("egress") or {}, task.kind in WEB_KINDS),
                          "memory": memory_block(self.queue, task.repo)})
         (cfgdir / "system.md").write_text(system)
         (logdir / "prompt.md").write_text(system + "\n\n---\n\n" + prompt)
@@ -5878,7 +5898,8 @@ class Runner:
         try:
             if flag and flag.parent.is_dir():
                 flag.touch()  # the previewer defers image builds while the agent runs (one heavy job at a time)
-            with self.egress(name, task.repo, cli, mcp.servers, logdir) as net, cli.ready(self.secrets, cfgdir):
+            with self.egress(name, task.repo, cli, mcp.servers, logdir, web=task.kind in WEB_KINDS) as net, \
+                    cli.ready(self.secrets, cfgdir):
                 code, err, timed_out = self.stream_with_mcp(mcp, task.id, with_options(cmd, net), name,
                                                             self.cfg["limits"]["task_timeout_min"] * 60,
                                                             cli.stdin(system, prompt, cfgdir), logdir / STREAM_FILE,
@@ -5992,6 +6013,8 @@ class Runner:
             if not ok:
                 if options:
                     text += "\n" + OFFLINE_NOTE + "\n"
+                elif no := self.refused(logdir / f"{label}-egress.json"):
+                    text += f"\nThe egress proxy refused: {', '.join(no[:20])}\n"
                 break
         shutil.rmtree(home, ignore_errors=True)
         (logdir / f"{label}.log").write_text(text)
@@ -8047,7 +8070,7 @@ class Runner:
                                             mcp=bool(mcp.servers), budget=budget))]
         (logdir / "podman-cmd.txt").write_text(" ".join(cmd) + "\n")
         started = utcnow()
-        with self.egress(container, repo, cli, mcp.servers, logdir) as net:
+        with self.egress(container, repo, cli, mcp.servers, logdir, web=True) as net:
             code, err, timed_out = self.stream_with_mcp(mcp, run_id, with_options(cmd, net), container,
                                                         float(cfg["timeout_min"]) * 60, prompt, logdir / STREAM_FILE)
         self.note_mcp(mcp, logdir / STREAM_FILE, read_at)
