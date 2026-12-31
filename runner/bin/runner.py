@@ -3451,6 +3451,7 @@ NAMES_FILE = RUNNER_FILE.with_name("names.py")
 TASKS_FILE = RUNNER_FILE.with_name("tasks.py")
 METRICS_FILE = RUNNER_FILE.with_name("metrics.py")
 TOOLS_FILE = RUNNER_FILE.with_name("tool_problems.py")
+EGRESS_FILE = RUNNER_FILE.with_name("egress.py")
 MCP_FILE = RUNNER_FILE.with_name("mcp_servers.py")
 MCP_PARTS = (MCP_FILE, RUNNER_FILE.with_name("mcp_oauth.py"), RUNNER_FILE.with_name("vault.py"))
 CLI_PARTS = tuple(sorted(RUNNER_FILE.with_name("clis").glob("*.py")))
@@ -3500,6 +3501,7 @@ LOADED_NAMES_SHA = file_sha(NAMES_FILE)
 LOADED_TASKS_SHA = file_sha(TASKS_FILE)  # the same for the task store
 LOADED_METRICS_SHA = file_sha(METRICS_FILE)
 LOADED_TOOLS_SHA = file_sha(TOOLS_FILE)
+LOADED_EGRESS_SHA = file_sha(EGRESS_FILE)
 LOADED_MCP_SHA = [file_sha(f) for f in MCP_PARTS]
 LOADED_CLIS_SHA = [file_sha(f) for f in CLI_PARTS]
 
@@ -3513,6 +3515,11 @@ def load_tasks():
         spec.loader.exec_module(module)
         sys.modules["claude_queue_tasks"] = module
     return sys.modules["claude_queue_tasks"]
+
+
+def with_options(cmd: list[str], options: list[str]) -> list[str]:
+    """A `podman run` command with more of podman's own options."""
+    return [*cmd[:2], *options, *cmd[2:]]
 
 
 def load_clis():
@@ -5632,6 +5639,36 @@ class Runner:
         return ["-e", f"MCP_TIMEOUT={mcp.STARTUP_MS}",
                 *(["-v", f"{mcp.runs_folder() / run_id}:{mcp.AUTH_DIR}:ro,Z"] if conf.files else [])]
 
+    @contextlib.contextmanager
+    def egress(self, name: str, repo: str | None, cli, servers: dict, logdir: Path, record: str = ""):
+        """The agent container's way out, for as long as it runs: podman's options for it (egress.py). Without
+        `[egress] mode = "log"` there are none, and it has an ordinary network. The same if the gate can't be used: it
+        refuses nothing yet, so a run without it is no worse. `record`: the file in logdir for what it saw."""
+        cfg = self.cfg.get("egress") or {}
+        if cfg.get("mode", "off") == "off" or self.args.dry_run:
+            yield []
+            return
+        import egress
+        folder = self.work / f"{name}-gate"
+        with contextlib.ExitStack() as stack:
+            try:
+                rules = egress.rules(cfg, self.repo_cfg(repo) or {} if repo else {}, cli.hosts, servers)
+                options = stack.enter_context(egress.gate(
+                    name, self.cfg["claude"]["image"], rules, folder,
+                    f"--userns=keep-id:uid={AGENT_UID},gid={AGENT_UID}", (*cli.hosts, "github.com")[0], clean_env()))
+            except (egress.EgressError, OSError) as e:
+                log.warning("%s runs without the egress gate: %s", name, e)
+                options = []
+            yield options
+        if options:
+            seen = egress.read(folder / egress.RECORD)
+            if seen is None:
+                log.warning("%s: the egress gate left no record", name)
+            else:
+                (logdir / (record or egress.RECORD)).write_text(json.dumps(seen, indent=1) + "\n")
+                log.info("%s egress: %s", name, egress.summary(seen))
+        shutil.rmtree(folder, ignore_errors=True)
+
     def stream_with_mcp(self, conf, run_id: str, *args):
         """stream_container, with the folder that holds the servers' secrets for as long as it runs."""
         mcp = load_mcp()
@@ -5826,8 +5863,8 @@ class Runner:
         try:
             if flag and flag.parent.is_dir():
                 flag.touch()  # the previewer defers image builds while the agent runs (one heavy job at a time)
-            with cli.ready(self.secrets, cfgdir):
-                code, err, timed_out = self.stream_with_mcp(mcp, task.id, cmd, name,
+            with self.egress(name, task.repo, cli, mcp.servers, logdir) as net, cli.ready(self.secrets, cfgdir):
+                code, err, timed_out = self.stream_with_mcp(mcp, task.id, with_options(cmd, net), name,
                                                             self.cfg["limits"]["task_timeout_min"] * 60,
                                                             cli.stdin(system, prompt, cfgdir), logdir / STREAM_FILE,
                                                             *([cli.stuck] if cli.watched else []))
@@ -5931,7 +5968,10 @@ class Runner:
         for step, script, options in steps:
             cmd = self.podman_base(step) + [*options, "-v", f"{vdir}:/work:Z", "-v", f"{home}:/home/node:Z",
                                             "--workdir", "/work", self.cfg["claude"]["image"], "sh", "-c", script]
-            code, out, err, timed_out = self.run_container(cmd, step, max(1, deadline - time.monotonic()))
+            with contextlib.nullcontext([]) if options else self.egress(
+                    step, task.repo, load_clis().get(task.cli), {}, logdir, f"{label}-egress.json") as net:
+                code, out, err, timed_out = self.run_container(with_options(cmd, net), step,
+                                                               max(1, deadline - time.monotonic()))
             text += out + err
             ok = code == 0 and not timed_out
             if not ok:
@@ -7922,8 +7962,9 @@ class Runner:
                                             mcp=bool(mcp.servers), budget=budget))]
         (logdir / "podman-cmd.txt").write_text(" ".join(cmd) + "\n")
         started = utcnow()
-        code, err, timed_out = self.stream_with_mcp(mcp, run_id, cmd, container, float(cfg["timeout_min"]) * 60, prompt,
-                                                    logdir / STREAM_FILE)
+        with self.egress(container, repo, cli, mcp.servers, logdir) as net:
+            code, err, timed_out = self.stream_with_mcp(mcp, run_id, with_options(cmd, net), container,
+                                                        float(cfg["timeout_min"]) * 60, prompt, logdir / STREAM_FILE)
         self.note_mcp(mcp, logdir / STREAM_FILE, read_at)
         out, _ = cli.last_result(logdir / STREAM_FILE)
         (logdir / "claude.json").write_text(out)
@@ -9224,6 +9265,7 @@ class Runner:
             (LOADED_CODE_SHA, file_sha(RUNNER_FILE)), (LOADED_NAMES_SHA, file_sha(NAMES_FILE)),
             (LOADED_TASKS_SHA, file_sha(TASKS_FILE)),
             (LOADED_METRICS_SHA, file_sha(METRICS_FILE)), (LOADED_TOOLS_SHA, file_sha(TOOLS_FILE)),
+            (LOADED_EGRESS_SHA, file_sha(EGRESS_FILE)),
             *zip(LOADED_MCP_SHA, map(file_sha, MCP_PARTS)),
             *zip(LOADED_CLIS_SHA, map(file_sha, CLI_PARTS))))
 

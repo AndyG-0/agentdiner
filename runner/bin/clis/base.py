@@ -67,6 +67,7 @@ class Cli:
         str, ...
     ] = ()  # environment variables with its login: never passed on, see SECRET_ENV in runner.py
     can: frozenset[str] = frozenset()  # resume, mcp, no_tools, turn_cap, limit_report, permission_rules, cost
+    hosts: tuple[str, ...] = ()  # what it has to reach for its AI service, on the list of every run (egress.py)
     login_over: re.Pattern[str] | None = None  # what its errors say when the login has ended
     watched = False  # whether stuck() has to see what it writes to stderr, while it runs
 

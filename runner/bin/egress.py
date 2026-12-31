@@ -1,0 +1,189 @@
+"""What an agent container may reach: the rules, and the proxy that is its only way out.
+
+A run gets a network of its own without a route to anywhere, and next to it a second container, cq-gate.py, that is also
+on an ordinary network. The agent's container gets HTTP(S)_PROXY pointing there. For now the gate refuses nothing: it
+writes down which addresses a run asks for, and whether the list has them (config.toml, `[egress] mode = "log"`).
+
+The list of a run: DEFAULT, what its CLI needs, the owner's MCP servers, `[egress] allow` in config.toml and the repo's
+`egress` in repos.toml. A rule is a host (`api.example.com`), a domain with its subdomains (`.example.com`), either with
+a port (`example.com:8443`), or a regular expression for the whole host name (`re:cdn[0-9]+\\.example\\.com`).
+"""
+
+from __future__ import annotations
+
+import contextlib
+import json
+import logging
+import re
+import shutil
+import subprocess
+import urllib.parse
+from collections.abc import Iterable, Iterator
+from pathlib import Path
+
+log = logging.getLogger("agentdiner")
+
+MODES = ("off", "log")
+KEYS = ("mode", "allow")
+DEFAULT = (
+    # npm, PyPI, and the Pythons that uv installs
+    "registry.npmjs.org",
+    "pypi.org",
+    "files.pythonhosted.org",
+    "releases.astral.sh",
+    # GitHub: clones, the API, archives, single files and release downloads
+    "github.com",
+    "api.github.com",
+    "codeload.github.com",
+    "raw.githubusercontent.com",
+    "objects.githubusercontent.com",
+    "release-assets.githubusercontent.com",
+    # Playwright's browsers
+    "cdn.playwright.dev",
+    "playwright.download.prss.microsoft.com",
+)
+HOST_RULE = re.compile(r"\.?(?=.*[a-z])[a-z0-9-]+(\.[a-z0-9-]+)+(:[0-9]{1,5})?")
+SCRIPT = Path(__file__).with_name("cq-gate.py")
+PORT = 3128
+GATE = "cq-gate"  # the gate's name on the run's network
+LABEL = "agentdiner.egress"
+RECORD = "egress.json"  # in a run's log folder
+RECORD_SIZE_MAX = 1_000_000
+COMMAND_TIMEOUT_S = 60
+# Run once in the agent's image on the run's network: can the CLI's service be reached through the gate?
+CHECK = """
+import socket, sys, time
+for _ in range(20):
+    try:
+        with socket.create_connection((sys.argv[1], int(sys.argv[2])), 5) as s:
+            s.settimeout(25)
+            s.sendall(f"CONNECT {sys.argv[3]}:443 HTTP/1.1\\r\\n\\r\\n".encode())
+            answer = s.recv(200).decode("latin-1").splitlines()[:1]
+        sys.exit(0 if answer and " 200 " in answer[0] else f"the gate answered: {answer}")
+    except OSError as e:
+        error = e
+        time.sleep(0.5)
+sys.exit(f"the gate can't be reached: {error}")
+"""
+
+
+class EgressError(RuntimeError):
+    """The gate can't be used for this run. The text says why."""
+
+
+def rule_problem(rule: object) -> str | None:
+    """What is wrong with a rule in config.toml or repos.toml. An IP address is refused: those of a home network don't
+    belong in git, and the MCP servers of the Settings page are on the list by themselves."""
+    if isinstance(rule, str) and rule.startswith("re:") and rule != "re:":
+        try:
+            re.compile(rule[3:])
+        except re.error as e:
+            return f"{rule!r} is not a regular expression: {e}"
+        return None
+    if not isinstance(rule, str) or not HOST_RULE.fullmatch(rule):
+        return f"{rule!r} must be a lowercase host name or .domain (optionally :port), or re:<regular expression>"
+    return None
+
+
+def mcp_rules(servers: dict[str, dict]) -> list[str]:
+    """The addresses of the MCP servers that are not a program in the container. These may be on the home network."""
+    out = []
+    for server in servers.values():
+        with contextlib.suppress(ValueError):
+            url = urllib.parse.urlsplit(str(server.get("url") or ""))
+            if url.hostname:
+                port = url.port or (80 if url.scheme == "http" else 443)
+                out.append(url.hostname if ":" in url.hostname else f"{url.hostname}:{port}")
+    return out
+
+
+def rules(cfg: dict, repo_cfg: dict, cli_hosts: Iterable[str], servers: dict[str, dict]) -> list[str]:
+    """The list of one run, without the rules of the settings that can't be used."""
+    own = []
+    for rule in [*cfg.get("allow", []), *repo_cfg.get("egress", [])]:
+        if problem := rule_problem(rule):
+            log.warning("egress rule left out: %s", problem)
+        else:
+            own.append(rule)
+    return list(dict.fromkeys([*DEFAULT, *cli_hosts, *mcp_rules(servers), *own]))
+
+
+def proxy_env() -> dict[str, str]:
+    """What sends the programs in the container through the gate. Node's own fetch needs the last one."""
+    url, direct = f"http://{GATE}:{PORT}", "localhost,127.0.0.1,::1,0.0.0.0,.localhost"
+    return {
+        **dict.fromkeys(("HTTP_PROXY", "HTTPS_PROXY", "http_proxy", "https_proxy"), url),
+        **dict.fromkeys(("NO_PROXY", "no_proxy"), direct),
+        "NODE_USE_ENV_PROXY": "1",
+    }
+
+
+def _podman(env: dict[str, str], *args: str) -> str:
+    try:
+        p = subprocess.run(["podman", *args], text=True, capture_output=True, timeout=COMMAND_TIMEOUT_S, env=env)
+    except (OSError, subprocess.TimeoutExpired) as e:
+        raise EgressError(f"podman {args[0]}: {type(e).__name__}") from None
+    if p.returncode:
+        raise EgressError(f"podman {args[0]}: {p.stderr.strip()[-300:]}")
+    return p.stdout
+
+
+@contextlib.contextmanager
+def gate(
+    name: str, image: str, allow: list[str], folder: Path, user: str, check: str, env: dict[str, str]
+) -> Iterator[list[str]]:
+    """The gate for the container `name`, for as long as that runs. Gives podman's options for that container.
+
+    `folder`: for the gate's record. `user`: podman's --userns, so that the record belongs to the runner. `check`: a
+    host that has to be reachable. The gate's name starts with `name`, so that whatever removes a stopped run's
+    containers by their prefix takes the gate too."""
+    inside, outside, sidecar = f"{name}-in", f"{name}-out", f"{name}-gate"
+    base = ["run", "--rm", user, "--security-opt", "no-new-privileges", "--cap-drop", "all", "--read-only"]
+    limits = ["--memory", "128m", "--cpus", "0.5", "--pids-limit", "64"]
+
+    def remove() -> None:
+        for args in (["stop", "--ignore", "-t", "5", sidecar], ["network", "rm", "-f", inside, outside]):
+            with contextlib.suppress(EgressError):  # the next run removes what is left
+                _podman(env, *args)
+
+    with contextlib.suppress(EgressError):
+        _podman(env, "network", "prune", "-f", "--filter", f"label={LABEL}", "--filter", "until=1h")
+    shutil.rmtree(folder, ignore_errors=True)
+    folder.mkdir(parents=True)
+    remove()  # of a run with this name that was cut off
+    try:
+        _podman(env, "network", "create", "--internal", "--label", LABEL, inside)
+        _podman(env, "network", "create", "--label", LABEL, outside)
+        _podman(
+            env, *base, *limits, "-d", "--name", sidecar,
+            "--network", f"{inside}:alias={GATE}", "--network", outside,
+            "-v", f"{SCRIPT}:/cq-gate.py:ro,z", "-v", f"{folder}:/record:Z", image,
+            "python3", "-u", "/cq-gate.py", "--proxy-port", str(PORT), "--log-only", "--record", f"/record/{RECORD}",
+            *(f"--allow={rule}" for rule in allow),
+        )  # fmt: skip
+        _podman(
+            env, *base, *limits, "--name", f"{name}-check", "--network", inside, image,
+            "python3", "-c", CHECK, GATE, str(PORT), check,
+        )  # fmt: skip
+        yield ["--network", inside, *(a for k, v in proxy_env().items() for a in ("-e", f"{k}={v}"))]
+    finally:
+        remove()
+
+
+def read(path: Path) -> dict | None:
+    """The gate's record, or None. The gate makes it, but the agent chose the addresses in it."""
+    try:
+        if path.stat().st_size > RECORD_SIZE_MAX:
+            return None
+        got = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+    return got if isinstance(got, dict) and isinstance(got.get("hosts"), list) else None
+
+
+def summary(record: dict) -> str:
+    """One line for the log."""
+    hosts = record["hosts"]
+    odd = [f"{h['host']}:{h['port']}{' (private network)' if h['lan'] else ''}" for h in hosts if not h["listed"]]
+    more = f", and {len(odd) - 20} more" if len(odd) > 20 else ""
+    return f"{len(hosts)} addresses, not on the list: {', '.join(odd[:20]) or 'none'}{more}"

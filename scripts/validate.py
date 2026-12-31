@@ -43,6 +43,7 @@ def load_runner():
 
 runner = load_runner()
 sys.path.insert(0, str(ROOT / "runner" / "bin"))
+import egress  # noqa: E402
 from clis import CLIS, routing  # noqa: E402
 
 # ---- permission rules ----------------------------------------------------------------------------------------
@@ -209,7 +210,22 @@ def check_config() -> dict:
             err("config.toml", f"[standards] {key} has the wrong type")
         elif key == "hold_labels_exempt" and not all(isinstance(x, str) for x in val):
             err("config.toml", "[standards] hold_labels_exempt must be a list of label names")
+    eg = cfg.get("egress", {})
+    for key in eg:
+        if key not in egress.KEYS:
+            err("config.toml", f"[egress] unknown key {key!r}")
+    if eg.get("mode", "off") not in egress.MODES:
+        err("config.toml", f"[egress] mode must be one of: {', '.join(egress.MODES)}")
+    check_egress("config.toml [egress]", "allow", eg.get("allow", []))
     return cfg
+
+
+def check_egress(where: str, key: str, rules) -> None:
+    if not isinstance(rules, list):
+        err(where, f"{key} must be a list")
+        return
+    for problem in filter(None, map(egress.rule_problem, rules)):
+        err(where, f"{key}: {problem}")
 
 
 PREVIEW_KEYS = {"enabled", "ports", "max_previews", "service_cpus", "service_memory", "pids_limit",
@@ -251,7 +267,7 @@ def check_preview_config(pc) -> None:
 REPO_KEYS = {"setup_cmd": str, "test_cmd": str, "test_network": bool, "allowed_tools": list,
              "maintenance": list, "enabled": bool, "allow_workflows": bool, "workflow_secrets": list, "preview": bool,
              "preview_profile": str, "e2e_ci": str, "coverage_cmd": str, "coverage_floor": (int, float, dict),
-             "coverage_max_drop": (int, float), "preview_egress": list, "standards_na": list, "standards": bool,
+             "coverage_max_drop": (int, float), "preview_egress": list, "egress": list, "standards_na": list, "standards": bool,
              "edge_ports": dict, "edge_profile": str, "auto_merge": (str, dict), "priority": int,
              "cli": (str, list), "cli_kinds": dict, "review": dict}
 
@@ -357,6 +373,8 @@ def check_repos(cfg: dict) -> None:
                            "not an IP address")
         if "preview_egress" in entry and not entry.get("preview"):
             err(where, "preview_egress needs preview = true")
+        if isinstance(entry.get("egress"), list):
+            check_egress(where, "egress", entry["egress"])
         am = entry.get("auto_merge")
         if isinstance(am, dict):
             check_levels(where, "auto_merge", am, items)

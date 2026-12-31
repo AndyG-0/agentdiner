@@ -33,6 +33,21 @@ class RuleTests(unittest.TestCase):
         self.assertEqual(len(self.problems("Bash(npm ci)")), 1)
 
 
+class EgressTests(unittest.TestCase):
+    def problems(self, rules):
+        validate.errors.clear()
+        validate.check_egress("t", "allow", rules)
+        return list(validate.errors)
+
+    def test_rules(self):
+        good = ["api.example.com", ".example.com", "example.com:8443", r"re:cdn\d+\.example\.com"]
+        self.assertEqual(self.problems(good), [])
+        for rule in ["10.0.0.1", "Example.com", "https://example.com", "example.com/path", "*", "re:", "re:(", 7]:
+            with self.subTest(rule=rule):
+                self.assertEqual(len(self.problems([rule])), 1)
+        self.assertEqual(len(self.problems("example.com")), 1)
+
+
 class SecretTests(unittest.TestCase):
     def test_paths(self):
         for p in ["secrets/gh-bot.env", ".env", "a/.env.local", "key.pem", "id_ed25519"]:

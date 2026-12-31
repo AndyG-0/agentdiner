@@ -1009,6 +1009,75 @@ class GateTests(unittest.TestCase):
         self.assertFalse(a("pay.example.org", 443, rules))
         self.assertFalse(a("10.0.0.1", 80, rules))
 
+    def test_regular_expressions_match_the_whole_name(self):
+        rules = self.g.parse_allow([r"re:cdn\d+\.example\.com", r"re:\S+\.internal"])
+        self.assertTrue(self.g.allowed("CDN12.example.com", 8443, rules))
+        self.assertTrue(self.g.allowed("db.internal", 443, rules))
+        for host in ("cdn.example.com", "cdn1.example.com.evil.net", "xcdn1.example.com", "10.0.0.1"):
+            self.assertFalse(self.g.allowed(host, 443, rules), host)
+        self.assertFalse(self.g.allowed("10.0.0.1", 443, self.g.parse_allow(["re:.*"])))
+
+    def test_one_request_per_connection(self):
+        """The next one could be for another host, which nobody would check."""
+        ask = b"GET http://a.x.com/ HTTP/1.1\r\nHost: a.x.com\r\n%s\r\n\r\n"
+        self.assertEqual(self.g.parse_request(ask % b"Proxy-Connection: keep-alive\r\nConnection: keep-alive")[3],
+                         b"GET / HTTP/1.1\r\nHost: a.x.com\r\nConnection: close\r\n\r\n")
+        self.assertIn(b"\r\nConnection: Upgrade\r\n",
+                      self.g.parse_request(ask % b"Upgrade: websocket\r\nConnection: Upgrade")[3])
+
+    def test_record(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "egress.json"
+            rec = self.g.Record(str(path))
+            rec.add("Registry.npmjs.org.", 443, True, "93.184.216.34")
+            rec.add("registry.npmjs.org", 443, True, failed=True)
+            rec.add("nas.example.com", 80, False, "192.168.7.7")
+            rec.add("<b>" + "x" * 500, 443, False)
+            rec.save()
+            hosts = {h["host"]: h for h in json.loads(path.read_text())["hosts"]}
+            self.assertEqual(set(hosts), {"registry.npmjs.org", "nas.example.com", "(not a host name)"})
+            npm = hosts["registry.npmjs.org"]
+            self.assertEqual([npm[k] for k in ("times", "failed", "listed", "lan")], [2, 1, True, False])
+            self.assertTrue(hosts["nas.example.com"]["lan"])
+            for i in range(self.g.RECORD_MAX + 5):
+                rec.add(f"h{i}.example.com", 443, False)
+            self.assertEqual((len(rec.seen), rec.more), (self.g.RECORD_MAX, 8))
+
+    def test_log_only_connects_and_records(self):
+        import asyncio
+        import socket
+
+        async def scenario(record):
+            async def origin(r, w):
+                await r.readuntil(b"\r\n\r\n")
+                w.write(b"HTTP/1.1 200 OK\r\nConnection: close\r\n\r\nhi")
+                w.close()
+            srv = await asyncio.start_server(origin, "127.0.0.1", 0)
+            port = srv.sockets[0].getsockname()[1]
+            with socket.socket() as s:
+                s.bind(("127.0.0.1", 0))
+                listen = s.getsockname()[1]
+            gate = asyncio.ensure_future(asyncio.start_server(
+                lambda r, w: self.g.handle_proxy(r, w, self.g.parse_allow(["example.com"]), True, record),
+                "127.0.0.1", listen))
+            await gate
+            out = []
+            for target in (f"127.0.0.1:{port}", "127.0.0.1:99999", "127.0.0.1:x"):
+                r, w = await asyncio.open_connection("127.0.0.1", listen)
+                w.write(f"GET http://{target}/ HTTP/1.1\r\n\r\n".encode())
+                out.append(await asyncio.wait_for(r.read(), 5))
+                w.close()
+            srv.close()
+            gate.result().close()
+            return port, out
+        record = self.g.Record("unused")
+        port, (ok, no_port, bad) = asyncio.run(scenario(record))
+        self.assertTrue(ok.endswith(b"hi"), ok)
+        self.assertIn(b"502", no_port)
+        self.assertIn(b"403", bad)
+        entry = record.seen["127.0.0.1", port]
+        self.assertEqual((entry["listed"], entry["lan"], entry["times"]), (False, True, 1))
+
     def test_parse_request(self):
         pr = self.g.parse_request
         self.assertEqual(pr(b"CONNECT api.x.com:443 HTTP/1.1\r\nHost: api.x.com\r\n\r\n")[:3], ("CONNECT", "api.x.com", 443))

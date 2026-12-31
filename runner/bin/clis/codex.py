@@ -20,6 +20,7 @@ MCP_START_S = 60  # npx and uvx download a local server when it first starts
 class Codex(HomeCli):
     name = "codex"
     label = "Codex"
+    hosts = ("chatgpt.com", "api.openai.com", "auth.openai.com")
     secret_env = ("CODEX_API_KEY", "CODEX_ACCESS_TOKEN", "OPENAI_API_KEY")
     can = frozenset({"mcp"})
     at = "/home/node/.codex"

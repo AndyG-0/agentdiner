@@ -12,6 +12,7 @@ from .base import Ask, Cli, Launch
 class Claude(Cli):
     name = "claude"
     label = "Claude"
+    hosts = ("api.anthropic.com",)
     tested = True
     secret_env = ("ANTHROPIC_API_KEY", "CLAUDE_CODE_OAUTH_TOKEN")
     can = frozenset({"resume", "mcp", "no_tools", "turn_cap", "limit_report", "permission_rules", "cost"})

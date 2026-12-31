@@ -81,6 +81,13 @@ cpus = "2"
 memory = "4g"
 pids_limit = 1024
 
+[egress]
+# What the agents' containers may reach (see the manual, "What a run may reach"). "log": every run gets a proxy as its
+# only way out, which refuses nothing yet and writes down what isn't on the list. "off": an ordinary network.
+mode = "log"
+allow = []                       # for every repo, next to the built-in list: "api.example.com", ".example.com" (with
+                                 # its subdomains), "example.com:8443", 're:cdn[0-9]+\.example\.com' (whole name)
+
 [followup]
 # After a PR is open, the runner keeps watching it (see the manual, "PR follow-ups"): your comments and reviews on the PR,
 # failing CI on its latest commit and merge conflicts start a follow-up run that pushes new commits to the same branch.
