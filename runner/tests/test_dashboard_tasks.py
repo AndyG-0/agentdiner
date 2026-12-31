@@ -1,5 +1,6 @@
 """Tests for the dashboard's task pages: runner/bin/dashboard_tasks.py. test_api.py has their endpoints."""
 
+import datetime as dt
 import itertools
 import json
 import unittest
@@ -381,7 +382,7 @@ class RefusedAddresses(Local):
     def shown(self) -> list[dict]:
         return self.desk.view(self.n)["addresses"]
 
-    def decide(self, ask: int, choice: str) -> tuple[str, bool]:
+    def decide(self, ask: int, choice: str) -> tuple[str, bool, bool]:
         return self.desk.decide(self.n, {"id": self.shown()[ask]["id"], "choice": choice})
 
     def test_choices(self) -> None:
@@ -393,7 +394,7 @@ class RefusedAddresses(Local):
         self.assertEqual(self.shown(), [])
 
     def test_for_the_task(self) -> None:
-        self.assertEqual(self.decide(0, "task"), ("Allowed for this task.", False))
+        self.assertEqual(self.decide(0, "task"), ("Allowed for this task.", False, False))
         self.assertEqual(self.bot.allowed_addresses(self.n), ["a.example.com"])
         self.assertEqual(self.bot.rule_requests(), [])
         self.assertEqual(self.shown()[0]["choices"], ["undo"])
@@ -412,7 +413,7 @@ class RefusedAddresses(Local):
             with self.assertRaises(T.Refused):
                 self.desk.decide(self.n, {"id": ask["id"], "choice": "page", "rule": rule})
         said = self.desk.decide(self.n, {"id": ask["id"], "choice": "page", "rule": "read:a.example.com/x"})
-        self.assertEqual(said, ("Allowed for this task.", False))
+        self.assertEqual(said, ("Allowed for this task.", False, False))
         self.assertEqual(self.bot.allowed_addresses(self.n), ["read:a.example.com/x"])
         (mine,) = [a for a in self.shown() if a["status"] == "allowed"]
         self.assertEqual((mine["choices"], mine["urls"]), (["undo"], []))
@@ -432,8 +433,33 @@ class RefusedAddresses(Local):
         self.finish(self.n, "blocked")
         self.assertNotIn("queued", self.decide(1, "ignore")[0])
         self.assertEqual(self.status(self.n), "blocked")
-        self.assertIn("queued again", self.decide(0, "task")[0])
+        said, _, start = self.decide(0, "task")
+        self.assertIn("queued again", said)
+        self.assertFalse(start)  # it waits for the window
         self.assertIn("ready", self.labels(self.n))
+
+    def allow(self) -> str:
+        data = {"id": self.shown()[0]["id"], "choice": "task"}
+        return self.dash.decide_address(self.n, data, NOW)["message"]
+
+    def test_a_blocked_run_now_task_starts_again(self) -> None:
+        self.desk.act(self.n, "run_now", {})
+        self.bot.label(self.n, add="blocked", remove="ready")  # `run-now` stays
+        with mock.patch.object(self.dash, "start_service") as start:
+            self.assertIn("A run is starting.", self.allow())
+        start.assert_called_once_with()
+
+    def test_it_waits_for_the_end_of_a_pause(self) -> None:
+        self.desk.act(self.n, "run_now", {})
+        self.bot.label(self.n, add="blocked", remove="ready")  # `run-now` stays
+        (self.home / "PAUSE").write_text("")
+        with mock.patch.object(self.dash, "start_service") as start:
+            self.assertIn("paused", self.allow())
+            self.dash.retry_helpers(NOW)
+            start.assert_not_called()
+            (self.home / "PAUSE").unlink()
+            self.dash.retry_helpers(NOW)
+            start.assert_called_once_with(D.SERVICE)
 
     def test_refused(self) -> None:
         for data, code in (({}, 400), ({"id": True, "choice": "task"}, 400), ({"id": 1, "choice": 5}, 400),
@@ -658,6 +684,63 @@ class Order(Local):
         got = [t["number"] for t in self.dash.tasks("open", "")["tasks"]]
         self.assertEqual(got, [blocked, now, first, late, review, idle, idea])
         self.assertEqual(set(T.ORDER), set(T.ACTIONS))
+
+
+class RunNow(Local):
+    """A press that the run going on no longer sees, because it is about to exit."""
+
+    def setUp(self) -> None:
+        super().setUp()
+        self.n = self.add()
+        started = mock.patch.object(self.dash, "start_service")
+        self.start = started.start()
+        self.addCleanup(started.stop)
+
+    def press(self, busy: bool = True) -> None:
+        with mock.patch.object(self.dash, "run_busy", return_value=busy):
+            self.dash.act_on_task(self.n, "run_now", {}, NOW)
+            self.start.reset_mock()
+            if busy:
+                self.dash.retry_helpers(NOW)
+        self.start.assert_not_called()
+
+    def ran(self, seconds: int) -> None:
+        self.ui(run=None, last_run=(NOW + dt.timedelta(seconds=seconds)).isoformat())
+
+    def test_it_starts_when_that_run_has_ended(self) -> None:
+        self.ran(-60)
+        self.press()
+        self.dash.retry_helpers(NOW)
+        self.start.assert_called_once_with(D.SERVICE)
+        self.ran(5)  # one that has seen the press, also if it left the task waiting
+        self.dash.retry_helpers(NOW)
+        self.ran(-60)
+        self.dash.retry_helpers(NOW)
+        self.start.assert_called_once()
+
+    def test_also_if_the_service_was_just_exiting(self) -> None:
+        self.press(busy=False)
+        self.dash.retry_helpers(NOW)
+        self.start.assert_called_once_with(D.SERVICE)
+
+    def test_not_if_that_run_did_the_task_or_it_left_the_queue(self) -> None:
+        for change in (lambda: self.finish(self.n), lambda: self.desk.act(self.n, "unqueue", {})):
+            self.press()
+            change()
+            self.dash.retry_helpers(NOW)
+        self.start.assert_not_called()
+
+    def test_it_gives_up(self) -> None:
+        self.press()
+        for _ in range(D.START_TRIES + 3):
+            self.dash.retry_helpers(NOW)
+        self.assertEqual(self.start.call_count, D.START_TRIES)
+
+    def test_a_pause_does_not_hold_it(self) -> None:
+        (self.home / "PAUSE").write_text("")
+        self.press()
+        self.dash.retry_helpers(NOW)
+        self.start.assert_called_once_with(D.SERVICE)
 
 
 class Chat(Local):

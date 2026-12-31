@@ -378,7 +378,7 @@ def task_action(call: Call) -> dict:
 
 
 def decide_address(call: Call) -> dict:
-    return call.dash.decide_address(call.number, call.data)
+    return call.dash.decide_address(call.number, call.data, call.now)
 
 
 def triage_tasks(call: Call) -> dict:

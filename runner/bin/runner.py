@@ -9466,7 +9466,8 @@ class Runner:
         except Exception as e:  # noqa: BLE001
             log.warning("dashboard run info failed: %s", str(e)[-300:])
             return
-        self.ui(run={"pid": os.getpid(), "started": self.started.isoformat()}, task=None, version=version)
+        started = self.started.isoformat()  # `last_run` stays when the run ends (Dashboard.start_missed)
+        self.ui(run={"pid": os.getpid(), "started": started}, last_run=started, task=None, version=version)
         if before and sha and before != sha:
             self.emit("updated", sha=sha, before=before, subject=subject)
 

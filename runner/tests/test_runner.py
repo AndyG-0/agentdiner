@@ -5141,6 +5141,8 @@ class MainLoop(unittest.TestCase):
             self.r.run_started()
             self.r.run_started()
         self.assertEqual(self.recorded("kind", "sha", "subject"), [("updated", "new", "A change")])
+        self.r.ui(run=None)  # the end of the run
+        self.assertEqual(self.state[runner.UI_FILE]["last_run"], self.r.started.isoformat())
 
     def test_task_events_and_needs_you(self):
         task = runner.Task("code", "i1", "o/app", issue={"number": 1, "title": "t"})

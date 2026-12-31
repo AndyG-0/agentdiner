@@ -1176,7 +1176,7 @@ missed in its result, or asks you if the task can't go on without it.
 
 | Button | What it does |
 |---|---|
-| Allow for this task | The run that is going on can use it within seconds. So can later runs of the task, their tests, and the review and follow-ups of its PR. If the task is blocked, it is queued again. |
+| Allow for this task | The run that is going on can use it within seconds. So can later runs of the task, their tests, and the review and follow-ups of its PR. If the task is blocked, it is queued again. If you had pressed **Run now** on it, it also starts again at once, or when a pause ends. |
 | Allow only this page | The same, but only for the path of one request, and what is under it. |
 | Always for this repo, Always for all repos | The same, and it opens a pull request on your settings repo. |
 | Ignore | It stays refused, and the page stops asking. |

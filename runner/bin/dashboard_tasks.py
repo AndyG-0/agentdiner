@@ -591,9 +591,9 @@ class Desk:
         rule = egress.page_rule(url["method"], url["url"])
         return "" if rule.removeprefix("read:") == address.removeprefix("read:") else rule
 
-    def decide(self, number: int, data: dict) -> tuple[str, bool]:
+    def decide(self, number: int, data: dict) -> tuple[str, bool, bool]:
         """What the owner says about a refused address. The runner passes it on to a run that is going on. Returns (what to
-        tell the owner, whether the runner has a pull request to open)."""
+        tell the owner, whether the runner has a pull request to open, whether a run should start now)."""
         ask_id, choice = data.get("id"), data.get("choice")
         if type(ask_id) is not int or not isinstance(choice, str):
             raise Refused("Bad request.", 400)
@@ -603,7 +603,7 @@ class Desk:
             raise Refused("That has changed meanwhile, so it isn't possible any more.")
         if choice in ("ignore", "undo"):
             self.store.decide_address(number, ask_id, "ignored" if choice == "ignore" else "open")
-            return "Ignored for this task." if choice == "ignore" else "Undone for this task.", False
+            return "Ignored for this task." if choice == "ignore" else "Undone for this task.", False, False
         if choice == "page":
             rule = data.get("rule")
             if not rule or rule not in [u["rule"] for u in ask["urls"]]:  # the one that the owner saw
@@ -623,7 +623,8 @@ class Desk:
             message += " The task is queued again."
         elif task["status"] == "working":
             message += " The agent can use it in a few seconds."
-        return message, choice in ("repo", "all")
+        # Its `run-now` is from before, so unlike a new press of Run now this doesn't get past a pause.
+        return message, choice in ("repo", "all"), task["status"] == "blocked" and task["run_now"]
 
     # ---- egress rules ------------------------------------------------------------------------------
     def rules(self) -> dict:
