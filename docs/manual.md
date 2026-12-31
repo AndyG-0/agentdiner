@@ -72,7 +72,7 @@ Contents: [How it works](#how-it-works) · [Safety model](#safety-model) · [Usi
    and a 150-turn cap. Never for an issue that already has an open bot PR (checked against GitHub right before
    the run): more work on it goes on that PR as a follow-up, not into a second PR.
 6. **Check.** Classify the result as done, needs_input, failed, timeout or usage_limit. Reject diffs to
-   `.github/workflows/` unless allowed; hold allowed ones for approval of the exact commit. Re-run `test_cmd` from `repos.toml` in a clean container.
+   `.github/workflows/` unless allowed; hold allowed ones for approval of the exact commit. Re-run `test_cmd` from `repos.toml` in a clean container without a network.
 7. **Publish.**
    - Push only the `agent/*` branch, then open a PR with the owner as reviewer and assignee, comment on the
      issue and set its label. The PR starts with **How to test this** (the agent's `test_plan`), and with a
@@ -129,7 +129,7 @@ window is closed.
 | Bot output can't trigger things | Every @mention in bot-posted text is broken except `@octo-owner`. That stops an "@claude" from starting a Claude workflow in one of your repos, and stops the bot pinging strangers. |
 | Only allowlisted repos | `repos.toml`. An issue naming any other repo gets a "blocked, setup needed" comment. |
 | No secrets or prod access | Rootless Podman. Only the task's checkout, `/out` and a read-only config dir are mounted. Real `.env` files are gitignored, so they're never in the agent's clone; deny rules cover `.env`, `.env.local`, `.env.production` and similar names, every other non-template `.env*` file found in the clone, keys, `curl`, `gh` and `git push`. Templates (`.env.example`, `.sample`, `.template`, `.dist`) are editable documentation; the runner refuses a diff that commits a real env file or adds a token-like value to a template. The runner is the `claude-runner` user, with no sudo. Inside the container the agent is the image's non-root `node` user, which `--userns=keep-id` maps to `claude-runner`. |
-| **Not** guarded: the network | The agent and the clean test run can use the internet **and reach your home network**. Many repos' tools (`npm`, `uv`, `python3`) can run any code, so the deny rule for `curl` is no barrier. The agent container also holds the login of the CLI it runs, which that code could read. To keep them off your home network, add the firewall rules in step 5 of the [server setup](#server-setup-one-time), or give the server its own network segment. The internet stays open either way. Only the security scan runs without a network. |
+| **Not** guarded: the network | The agent, and `setup_cmd` in the clean test re-run, can use the internet **and reach your home network**. Many repos' tools (`npm`, `uv`, `python3`) can run any code, so the deny rule for `curl` is no barrier. The agent container also holds the login of the CLI it runs, which that code could read. To keep them off your home network, add the firewall rules in step 5 of the [server setup](#server-setup-one-time), or give the server its own network segment. The internet stays open either way. The security scan and the [tests of the clean re-run](#adding-a-repo) have no network, unless the repo sets `test_network`. |
 | Planted git hooks | After the agent runs, the runner never runs git inside the agent's checkout. It fetches the branch into the mirror through a neutralised `upload-pack`. |
 | Workflow files | Diffs touching `.github/workflows/` are rejected unless the repo has `allow_workflows = true` in `repos.toml` **or** the owner added `allow-workflows` to the queue issue (checked via the API events). Even then nothing is pushed straight away, because a pushed workflow runs at once. The runner pins the commit in its mirror, and posts the diff, what its workflow checks flag (see below) and the SHA with `workflow-review`. The owner's `approve-workflows`, added **after** that comment, is the one approval: the runner then pushes that commit, only if it is unchanged. Follow-ups on a PR work the same way, held on the PR's queue issue. Maintenance runs and PRs without an open queue issue can't change workflows, and a bundled run that does is split up, so each issue runs on its own. That push, and dispatching a repo's promote workflow for a `release` issue, are the only uses of the second, workflow-scoped PAT (`gh-bot-workflow.env`); the main PAT has no `workflow` scope. The checks refuse nothing: they tell the owner what to look at. What the change adds comes first in the comment, and what the file already had on the default branch is listed apart (a `write` counts as new if its job, that job's `if:` or the workflow's triggers change). They flag anything but: top-level `permissions:`; no `write` except `contents` and `packages` in a release workflow (one that runs only on `push` to the default branch or of tags, and/or `workflow_dispatch`; a dispatch workflow must guard each job with `if: github.ref == format('refs/heads/{0}', github.event.repository.default_branch)`); `workflow_dispatch` inputs only through `env:`; no `pull_request_target`/`workflow_run`/self-hosted, third-party actions pinned to a commit SHA, no secrets beyond `GITHUB_TOKEN` and the repo's `workflow_secrets`, no event text inside `${{ }}`. |
 | Failing upgrades | Tests are re-run in a **clean container** before any PR. A failure means no PR. |
@@ -1016,7 +1016,7 @@ tasks, so an edit takes effect within one task.
 | File | What's in it |
 |---|---|
 | `config.toml` | `[preview]` (per-PR previews); `[edge]` (edge copies); `[standards]`; `[issues]` (closing issues, status comments, queueing low-risk proposals); `[automerge]` (with the auto-merge levels per kind of work) and `[digest]` (see [Reviewing fast](#reviewing-fast)); `[tasks]` (see [Where tasks live](#where-tasks-live)); `[notify]` (see [Notifications](#notifications)); owner and bot logins; limits (turns, timeout, PR cap); `[cli]`, with the login, pinned version and burn window of each agent CLI (see [Several agent CLIs](#several-agent-clis)) and its model, also per kind of work (see [Which model runs what](#which-model-runs-what)); container caps; `[followup]`; `[chat]` (see [Talking about a task](#talking-about-a-task)); `[dream]`. |
-| `repos.toml` | The allowlist. Per repo: `setup_cmd`, `test_cmd` (the clean re-run gate, mirroring CI minus e2e/docker/rust/mobile), extra `allowed_tools`, `maintenance`, `priority` (see [Repo priority](#repo-priority)), `e2e_ci` (the CI job that is the e2e gate, see [Previews](#previews)), `cli`, `cli_kinds` and `review` (see [Several agent CLIs](#several-agent-clis)), and `auto_merge` (overrides `[automerge.levels]` in `config.toml`). |
+| `repos.toml` | The allowlist. Per repo: `setup_cmd`, `test_cmd` (the clean re-run gate, mirroring CI minus e2e/docker/rust/mobile), `test_network` (see [Adding a repo](#adding-a-repo)), extra `allowed_tools`, `maintenance`, `priority` (see [Repo priority](#repo-priority)), `e2e_ci` (the CI job that is the e2e gate, see [Previews](#previews)), `cli`, `cli_kinds` and `review` (see [Several agent CLIs](#several-agent-clis)), and `auto_merge` (overrides `[automerge.levels]` in `config.toml`). |
 | `MAINTENANCE.md` | Maintenance items: cadence, mode and the instructions Claude gets. |
 | `STANDARDS.md` | The standard every repo is scored against, and how each gap gets fixed. |
 | `memory/` | Your preferences, approved lessons and per-repo notes, sent with every prompt (see [Memory](#memory)). |
@@ -1372,7 +1372,12 @@ ruff check . && ruff format --check . && mypy    # needs ruff and mypy (see .git
 1. Invite `octo-bot` as a **Write** collaborator, then accept the invite while signed in as the bot.
 2. Add `[repo."octo-owner/<name>"]` to `repos.toml`:
    - `setup_cmd` and `test_cmd`: copy them from the repo's CI, leaving out anything that needs Docker,
-     browsers or services;
+     browsers or services. The runner runs `setup_cmd` with a network, then `test_cmd` and `coverage_cmd` in a second
+     container **without** one. That container gets the same checkout and home folder, so installed packages and the
+     caches of uv, npm and pnpm are there. Nothing else is kept: no exported variables, no current folder;
+   - does `test_cmd` download something itself, such as with `uvx` or `uv run --with`? Fetch it in `setup_cmd` too, with
+     the same version (`uvx ruff@0.17.7 --version`, `uv run --with pytest-cov true`);
+   - `test_network = true`: only for tests that need the internet. Everything then runs in one container with a network;
    - `allowed_tools`: start from the Python or Node set listed at the top of `repos.toml`. After some runs, the
      [Metrics](#metrics) page lists what agents tried and weren't allowed to use;
    - `priority`: optional, see [Repo priority](#repo-priority).
@@ -1410,7 +1415,7 @@ wants it needs `Bash(blender *)` in its `allowed_tools`.
 | Nothing ever runs | `run-queue.sh --dry-run`: the gate line says why (window, PAUSE, cooldown). `systemctl --user list-timers` shows whether the timer is on. |
 | An issue is ignored | The dry run lists the reason: not written or relabelled by you, another state label, or the repo isn't in `repos.toml`. |
 | Every task fails right away | `claude.stderr`: an expired Claude token or an image problem. Run the smoke test: `podman run --rm --env-file secrets/claude.env localhost/agentdiner-agent:latest claude -p "Reply with just: ok"`. |
-| PRs never appear, the issue goes `blocked` | `verify.log` in the task's log dir: the clean test re-run failed. Fix `setup_cmd`/`test_cmd`. |
+| PRs never appear, the issue goes `blocked` | `verify.log` in the task's log dir: the clean test re-run failed. Fix `setup_cmd`/`test_cmd`. If it could not download something: the tests have no network, see [Adding a repo](#adding-a-repo). |
 | Claude can't run a command | `permission_denials` in `claude.json`. Add the rule to that repo's `allowed_tools`. |
 | "GitHub rate limit: waiting until …" in the log | Nothing to do. The runner waits and tries again: until the reset for the hourly limit, otherwise a minute at first and twice as long each time, for up to 65 minutes (3 for the dashboard's PR buttons). |
 | An MCP server didn't connect | Settings in the dashboard shows the last status. For a local one, start its command by hand in the agent's image: `podman run --rm -it localhost/agentdiner-agent:latest <command>`. |
@@ -1473,9 +1478,9 @@ command to `~/.local/bin/agentdiner`.
 **4. Labels**, only if your tasks are [GitHub issues](#where-tasks-live): `scripts/create-labels.sh octo-owner/my-queue`
 (from anywhere `gh` is logged in as you). It is safe to re-run.
 
-**5. Keep the runner off your network** (optional, as root). An agent, and the tests of the code it wrote, can reach the
-internet and every device on your network. These firewall rules leave the internet open and block the private addresses.
-They cover everything that the runner's user starts, containers included, because rootless Podman's traffic leaves through
+**5. Keep the runner off your network** (optional, as root). An agent, and the `setup_cmd` of the clean test re-run, can
+reach the internet and every device on your network. These firewall rules leave the internet open and block the private
+addresses. They cover everything that the runner's user starts, containers included, because rootless Podman's traffic leaves through
 processes of that user. Other users aren't affected: the rules are in a table of their own, which only looks at new
 connections made by this user, so the dashboard still answers on your network.
 

@@ -2420,6 +2420,100 @@ class SecurityScanRunTests(unittest.TestCase):
                          "semgrep: error: exit 2: boom")
 
 
+class CleanTestRunTests(unittest.TestCase):
+    """suite: setup_cmd with a network, then the tests in a second container without one."""
+
+    def setUp(self):
+        import subprocess
+        import tempfile
+        self.tmp = Path(tempfile.mkdtemp())
+        self.addCleanup(runner.shutil.rmtree, self.tmp, ignore_errors=True)
+        src, self.mirror = self.tmp / "src", self.tmp / "m.git"
+        subprocess.run(["git", "init", "-q", "-b", "main", src], check=True)
+        subprocess.run(["git", "-C", src, "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "--allow-empty",
+                        "-m", "base"], check=True)
+        subprocess.run(["git", "clone", "-q", "--mirror", src, self.mirror], check=True)
+        self.r = runner.Runner.__new__(runner.Runner)
+        self.r.cfg = {"container": {"cpus": "2", "memory": "4g", "pids_limit": 64}, "claude": {"image": "img"},
+                      "limits": {"task_timeout_min": 10}}
+        self.r.work = self.tmp / "work"
+        self.rcfg = {"setup_cmd": "npm ci", "test_cmd": "npm test"}
+        self.r.repo_cfg = lambda repo: self.rcfg
+        self.calls, self.results = [], {}
+
+        def run_container(cmd, name, timeout, stdin=None):
+            self.calls.append((cmd, name, timeout))
+            home = Path(next(a for a in cmd if a.endswith(":/home/node:Z")).split(":")[0])
+            self.assertTrue(home.is_dir())
+            return self.results.get(name, (0, f"out of {name}\n", "", False))
+        self.r.run_container = run_container
+
+    def suite(self):
+        return self.r.suite(runner.Task("code", "t-1", "o/app"), self.mirror, "main", self.tmp, "verify")
+
+    @staticmethod
+    def mounts(cmd):
+        return [cmd[i + 1] for i, a in enumerate(cmd) if a == "-v"]
+
+    def test_two_containers(self):
+        ok, text = self.suite()
+        self.assertTrue(ok)
+        (setup, name1, _), (tests, name2, _) = self.calls
+        self.assertEqual((setup[-1], tests[-1]), ("npm ci", "npm test"))
+        self.assertNotIn("--network", setup)
+        self.assertEqual(tests[tests.index("--network") + 1], "none")
+        self.assertIn("UV_OFFLINE=1", tests)
+        self.assertEqual(self.mounts(setup), self.mounts(tests))
+        self.assertNotEqual(name1, name2)
+        self.assertEqual(text, f"out of {name1}\nout of {name2}\n")
+        self.assertEqual((self.tmp / "verify.log").read_text(), text)
+        self.assertFalse((self.r.work / "t-1" / "verify-home").exists())
+
+    def test_setup_fails(self):
+        self.results["cq-t-1-verify-setup"] = (1, "", "no such package\n", False)
+        ok, text = self.suite()
+        self.assertFalse(ok)
+        self.assertEqual(len(self.calls), 1)
+        self.assertEqual(text, "no such package\n")  # it had a network, so no note about that
+
+    def test_tests_fail(self):
+        self.results["cq-t-1-verify"] = (1, "1 failed\n", "", False)
+        ok, text = self.suite()
+        self.assertFalse(ok)
+        self.assertIn("1 failed", text)
+        self.assertTrue(text.endswith(runner.OFFLINE_NOTE + "\n"))
+
+    def test_timeout_is_a_failure(self):
+        self.results["cq-t-1-verify"] = (None, "", "", True)
+        self.assertFalse(self.suite()[0])
+
+    def test_both_share_one_time_limit(self):
+        with mock.patch.object(runner.time, "monotonic", side_effect=[0, 0, 400]):
+            self.suite()
+        self.assertEqual([c[2] for c in self.calls], [600, 200])
+
+    def test_no_setup_cmd(self):
+        self.rcfg = {"test_cmd": "npm test"}
+        self.assertTrue(self.suite()[0])
+        self.assertEqual([c[0][-1] for c in self.calls], ["npm test"])
+        self.assertIn("none", self.calls[0][0])
+
+    def test_test_network(self):
+        self.rcfg["test_network"] = True
+        self.results["cq-t-1-verify"] = (1, "1 failed\n", "", False)
+        ok, text = self.suite()
+        self.assertEqual([c[0][-1] for c in self.calls], ["npm ci && npm test"])
+        self.assertNotIn("--network", self.calls[0][0])
+        self.assertEqual((ok, text), (False, "1 failed\n"))
+
+    def test_coverage_runs_with_the_tests(self):
+        self.rcfg["coverage_cmd"] = "cq-coverage app=c.xml"
+        self.suite()
+        self.assertNotIn("cq-coverage", self.calls[0][0][-1])
+        self.assertIn(runner.COVERAGE_SENTINEL, self.calls[1][0][-1])
+        self.assertIn("cq-coverage app=c.xml", self.calls[1][0][-1])
+
+
 class GeneratedSecretsContractTests(unittest.TestCase):
     def test_generated_table(self):
         base = "entry = 'web'\n[expose.web]\nport = 3000\n"

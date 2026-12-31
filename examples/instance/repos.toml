@@ -5,7 +5,9 @@
 #   priority        1 (first) to 99 (last), 50 if unset: whose issues, PR follow-ups and maintenance are worked on
 #                   first. Repos with the same number share a tier (the oldest work goes first). `run-now` beats it, and
 #                   so does an issue's group: uplifts, security, bugs, features, maintenance (manual, Repo priority).
-#   setup_cmd       shell command run before tests in a clean container, e.g. "npm ci"
+#   setup_cmd       shell command run before tests in a clean container, e.g. "npm ci". Only this one has a network:
+#                   test_cmd and coverage_cmd run in a second container without one, on the same checkout and home
+#                   folder. So fetch here what they would download, e.g. "uv sync && uvx ruff@0.17.7 --version"
 #   coverage_cmd    optional, run after test_cmd in the same container: prints `coverage <name>: <pct>` lines,
 #                   usually with `cq-coverage name=path/to/report` (Cobertura XML, lcov.info, coverage-summary.json)
 #   coverage_floor  a percent, or a table per name: below it, a follow-up adds tests
@@ -15,6 +17,8 @@
 #                   Host names only: no IP addresses, so LAN services can't be reached this way.
 #   test_cmd        shell command that must pass before a PR is opened. Leave it empty to skip the test gate
 #                   (a PR from a repo without a test_cmd is marked "untested").
+#   test_network    true = the tests need the internet: run setup_cmd, test_cmd and coverage_cmd in one container
+#                   with a network. The code an agent wrote can then reach the internet, and your home network too.
 #   allowed_tools   extra Claude Code permission rules for this repo, e.g. ["Bash(npm test *)", "Bash(npm ci)"]
 #   cli             the agent CLIs that may work on this repo, first choice first, e.g. ["claude"], instead of [cli] order.
 #                   A private repo gets a CLI whose support is still experimental only if it is named here.
