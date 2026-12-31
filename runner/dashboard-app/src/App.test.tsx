@@ -252,6 +252,21 @@ describe("signed in", () => {
     await userEvent.clear(screen.getByLabelText("Search tasks"));
   });
 
+  test("the task list offers every enabled repo, and links the proposals of the chosen one", async () => {
+    serve({"GET /status": status(), "GET /forms": {repos: ["me/app", "me/new"], forms: {}},
+      "GET /tasks": {more: 0, tasks: [task(), task({number: 8, repo: "me/gone"}), task({number: 9, repo: "me/new", status: "proposal"})]}});
+    open("#/tasks");
+    await screen.findByText("2 tasks");
+    const menu = screen.getByLabelText("repo");
+    await waitFor(() => expect([...menu.querySelectorAll("option")].map((o) => o.textContent))
+      .toEqual(["All repos", "me/app", "me/gone", "me/new"]));
+    expect(screen.queryByText(/proposal matches/)).toBeNull();
+    await userEvent.selectOptions(menu, "me/new");
+    expect(screen.getByText("0 tasks")).toBeTruthy();
+    expect(screen.getByRole("link", {name: "1 proposal matches too"})).toBeTruthy();
+    await userEvent.selectOptions(menu, "");
+  });
+
   test("proposals: pick a repo, queue it", async () => {
     const server = serve({
       "GET /status": status(), "POST /tasks/triage": {message: "Queued 2 tasks."},
