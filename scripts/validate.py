@@ -216,6 +216,9 @@ def check_config() -> dict:
             err("config.toml", f"[egress] unknown key {key!r}")
     if eg.get("mode", "off") not in egress.MODES:
         err("config.toml", f"[egress] mode must be one of: {', '.join(egress.MODES)}")
+    parts = eg.get("builtin", [])
+    if not isinstance(parts, list) or any(part not in egress.BUILTIN for part in parts):
+        err("config.toml", f"[egress] builtin must be a list with some of: {', '.join(egress.BUILTIN)}")
     check_egress("config.toml [egress]", "allow", eg.get("allow", []))
     return cfg
 

@@ -86,7 +86,9 @@ pids_limit = 1024
 # only way out, which refuses nothing yet and writes down what isn't on the list. "off": an ordinary network.
 mode = "log"
 allow = []                       # for every repo, next to the built-in list: "api.example.com", ".example.com" (with
-                                 # its subdomains), "example.com:8443", 're:cdn[0-9]+\.example\.com' (whole name)
+                                 # its subdomains), "example.com:8443", 're:cdn[0-9]+\.example\.com' (whole name),
+                                 # "example.com/docs", "github:octo-owner/webapp", "read:example.com" (no changes)
+# builtin = ["packages", "github", "playwright"]  # the parts of the built-in list that count. Default: all.
 
 [followup]
 # After a PR is open, the runner keeps watching it (see the manual, "PR follow-ups"): your comments and reviews on the PR,

@@ -41,8 +41,9 @@ class EgressTests(unittest.TestCase):
 
     def test_rules(self):
         good = ["api.example.com", ".example.com", "example.com:8443", r"re:cdn\d+\.example\.com"]
+        good += ["example.com/path", "read:.example.com", "github:octo-owner/webapp", "read:github:octo-owner"]
         self.assertEqual(self.problems(good), [])
-        for rule in ["10.0.0.1", "Example.com", "https://example.com", "example.com/path", "*", "re:", "re:(", 7]:
+        for rule in ["10.0.0.1", "Example.com", "https://example.com", "example.com/../a", "read:", "github:a/b/c", "*", "re:", "re:(", 7]:
             with self.subTest(rule=rule):
                 self.assertEqual(len(self.problems([rule])), 1)
         self.assertEqual(len(self.problems("example.com")), 1)

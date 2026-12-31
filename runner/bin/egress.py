@@ -7,6 +7,10 @@ writes down which addresses a run asks for, and whether the list has them (confi
 The list of a run: DEFAULT, what its CLI needs, the owner's MCP servers, `[egress] allow` in config.toml and the repo's
 `egress` in repos.toml. A rule is a host (`api.example.com`), a domain with its subdomains (`.example.com`), either with
 a port (`example.com:8443`), or a regular expression for the whole host name (`re:cdn[0-9]+\\.example\\.com`).
+
+A rule can also be for a part of a host: `example.com/a/b` for that path and what is under it, `github:owner/repo` for a
+repo wherever GitHub serves it, and `read:` before any of these for reading only. The gate decrypts the traffic of the
+hosts that have only such rules, with a certificate authority of its own that only this run's container trusts.
 """
 
 from __future__ import annotations
@@ -27,29 +31,40 @@ from typing import Any
 log = logging.getLogger("agentdiner")
 
 MODES = ("off", "log")
-KEYS = ("mode", "allow")
-DEFAULT = (
+KEYS = ("mode", "builtin", "allow")
+# The built-in list. `[egress] builtin` in config.toml names the parts that count; without it, all do.
+BUILTIN = {
     # npm, PyPI, and the Pythons that uv installs
-    "registry.npmjs.org",
-    "pypi.org",
-    "files.pythonhosted.org",
-    "releases.astral.sh",
-    # GitHub: clones, the API, archives, single files and release downloads
-    "github.com",
-    "api.github.com",
-    "codeload.github.com",
-    "raw.githubusercontent.com",
-    "objects.githubusercontent.com",
-    "release-assets.githubusercontent.com",
+    "packages": (
+        "registry.npmjs.org",
+        "pypi.org",
+        "files.pythonhosted.org",
+        "releases.astral.sh",
+    ),
+    # clones, the API, archives, single files and release downloads
+    "github": (
+        "github.com",
+        "api.github.com",
+        "codeload.github.com",
+        "raw.githubusercontent.com",
+        "objects.githubusercontent.com",
+        "release-assets.githubusercontent.com",
+    ),
     # Playwright's browsers
-    "cdn.playwright.dev",
-    "playwright.download.prss.microsoft.com",
-)
+    "playwright": (
+        "cdn.playwright.dev",
+        "playwright.download.prss.microsoft.com",
+    ),
+}
+DEFAULT = tuple(host for part in BUILTIN.values() for host in part)
 HOST_RULE = re.compile(r"\.?(?=.*[a-z])[a-z0-9-]+(\.[a-z0-9-]+)+(:[0-9]{1,5})?")
+PATH_RULE = re.compile(r"(/(?!\.{1,2}(/|$))[A-Za-z0-9._@~+-]+)+/?")
+GITHUB_RULE = re.compile(r"github:([A-Za-z0-9-]+)(/(?!\.{1,2}$)[A-Za-z0-9._-]+)?")
 SCRIPT = Path(__file__).with_name("cq-gate.py")
 PORT = 3128
 GATE = "cq-gate"  # the gate's name on the run's network
 LABEL = "agentdiner.egress"
+CERTS = "/egress-certs"  # in the agent's container
 RECORD = "egress.json"  # in a run's log folder
 RECORD_SIZE_MAX = 1_000_000
 COMMAND_TIMEOUT_S = 60
@@ -77,15 +92,42 @@ class EgressError(RuntimeError):
 def rule_problem(rule: object) -> str | None:
     """What is wrong with a rule in config.toml or repos.toml. An IP address is refused: those of a home network don't
     belong in git, and the MCP servers of the Settings page are on the list by themselves."""
-    if isinstance(rule, str) and rule.startswith("re:") and rule != "re:":
+    own = rule.removeprefix("read:") if isinstance(rule, str) else ""
+    host, slash, path = own.partition("/")
+    if host.startswith("re:") and host != "re:":
         try:
-            re.compile(rule[3:])
+            for part in (host[3:], path):
+                re.compile(part)
         except re.error as e:
             return f"{rule!r} is not a regular expression: {e}"
         return None
-    if not isinstance(rule, str) or not HOST_RULE.fullmatch(rule):
-        return f"{rule!r} must be a lowercase host name or .domain (optionally :port), or re:<regular expression>"
-    return None
+    if GITHUB_RULE.fullmatch(own) or (HOST_RULE.fullmatch(host) and (not slash or PATH_RULE.fullmatch(f"/{path}"))):
+        return None
+    return (
+        f"{rule!r} must be a lowercase host name or .domain (optionally :port and a /path), github:owner/repo, or "
+        "re:<regular expression>, with or without read: before it"
+    )
+
+
+def expand(rule: str) -> list[str]:
+    """The rules that the gate knows, for one of the settings."""
+    read = "read:" if rule.startswith("read:") else ""
+    if not (found := GITHUB_RULE.fullmatch(rule.removeprefix("read:"))):
+        return [rule]
+    name = found[1] + (found[2] or "")
+    places = [f"github.com/{name}", f"api.github.com/repos/{name}"]
+    places += [f"codeload.github.com/{name}", f"raw.githubusercontent.com/{name}"]
+    if found[2]:
+        places.append(f"github.com/{name.removesuffix('.git')}.git")
+    # Where GitHub sends you for a release's files. The address doesn't name the repo, but it is signed: without the
+    # page of the release, nobody can make one.
+    files = ["read:release-assets.githubusercontent.com", "read:objects.githubusercontent.com"]
+    return [*(read + p for p in places), *files]
+
+
+def looks_inside(rule: str) -> bool:
+    """Whether the gate has to decrypt for it."""
+    return rule.startswith("read:") or "/" in rule
 
 
 def add_rule(text: str, repo: str, rule: str) -> str:
@@ -173,9 +215,19 @@ def _in_list(text: str, start: int, rule: str) -> Iterator[str]:
         return
 
 
+def address(host: str, port: int) -> str:
+    """As people write it. `host` can have a path (cq-gate.py's record): the port goes before that."""
+    name, slash, path = host.partition("/")
+    return name + ("" if port in (80, 443) else f":{port}") + slash + path
+
+
 def suggestion(host: str, port: int, lan: bool) -> str:
     """The rule for an address that a run asked for. Empty if it can't have one, or shouldn't: one at home."""
-    rule = host if port in (80, 443) else f"{host}:{port}"
+    rule = address(host, port)
+    if found := re.fullmatch(
+        r"(?:github\.com|codeload\.github\.com|raw\.githubusercontent\.com|api\.github\.com/repos)/([^/]+/[^/]+)", rule
+    ):
+        rule = f"github:{found[1].removesuffix('.git')}"
     return "" if lan or rule_problem(rule) else rule
 
 
@@ -191,15 +243,20 @@ def mcp_rules(servers: dict[str, dict]) -> list[str]:
     return out
 
 
-def rules(cfg: dict, repo_cfg: dict, cli_hosts: Iterable[str], servers: dict[str, dict]) -> list[str]:
-    """The list of one run, without the rules of the settings that can't be used."""
+def rules(cfg: dict, repo_cfg: dict, cli_hosts: Iterable[str], servers: dict[str, dict], repo: str = "") -> list[str]:
+    """The list of one run, without the rules of the settings that can't be used. Its own repo can always be read."""
+    parts = cfg.get("builtin")
+    parts = parts if isinstance(parts, list) else list(BUILTIN)
+    built_in = [host for name, hosts in BUILTIN.items() if name in parts for host in hosts]
+    if repo and "github" not in parts:
+        built_in += expand(f"read:github:{repo}")
     own = []
     for rule in [*cfg.get("allow", []), *repo_cfg.get("egress", [])]:
         if problem := rule_problem(rule):
             log.warning("egress rule left out: %s", problem)
         else:
-            own.append(rule)
-    return list(dict.fromkeys([*DEFAULT, *cli_hosts, *mcp_rules(servers), *own]))
+            own += expand(rule)
+    return list(dict.fromkeys([*built_in, *cli_hosts, *mcp_rules(servers), *own]))
 
 
 def proxy_env() -> dict[str, str]:
@@ -210,6 +267,12 @@ def proxy_env() -> dict[str, str]:
         **dict.fromkeys(("NO_PROXY", "no_proxy"), direct),
         "NODE_USE_ENV_PROXY": "1",
     }
+
+
+def certs_env() -> dict[str, str]:
+    """What makes the programs in the container trust the gate's certificates, next to the usual ones."""
+    names = ("SSL_CERT_FILE", "GIT_SSL_CAINFO", "REQUESTS_CA_BUNDLE", "CURL_CA_BUNDLE", "PIP_CERT")
+    return {**dict.fromkeys(names, f"{CERTS}/bundle.crt"), "NODE_EXTRA_CA_CERTS": f"{CERTS}/ca.crt"}
 
 
 def _podman(env: dict[str, str], *args: str) -> str:
@@ -233,6 +296,7 @@ def gate(
     containers by their prefix takes the gate too."""
     inside, outside, sidecar = f"{name}-in", f"{name}-out", f"{name}-gate"
     base = ["run", "--rm", user, "--security-opt", "no-new-privileges", "--cap-drop", "all", "--read-only"]
+    certs = folder.with_name(f"{folder.name}-certs") if any(map(looks_inside, allow)) else None
     limits = ["--memory", "128m", "--cpus", "0.5", "--pids-limit", "64"]
 
     def remove() -> None:
@@ -242,8 +306,9 @@ def gate(
 
     with contextlib.suppress(EgressError):
         _podman(env, "network", "prune", "-f", "--filter", f"label={LABEL}", "--filter", "until=1h")
-    shutil.rmtree(folder, ignore_errors=True)
-    folder.mkdir(parents=True)
+    for path in filter(None, (folder, certs)):
+        shutil.rmtree(path, ignore_errors=True)
+        path.mkdir(parents=True)
     remove()  # of a run with this name that was cut off
     try:
         _podman(env, "network", "create", "--internal", "--label", LABEL, inside)
@@ -251,17 +316,24 @@ def gate(
         _podman(
             env, *base, *limits, "-d", "--name", sidecar,
             "--network", f"{inside}:alias={GATE}", "--network", outside,
-            "-v", f"{SCRIPT}:/cq-gate.py:ro,z", "-v", f"{folder}:/record:Z", image,
+            "-v", f"{SCRIPT}:/cq-gate.py:ro,z", "-v", f"{folder}:/record:Z",
+            *(["-v", f"{certs}:/certs:z"] if certs else []), image,
             "python3", "-u", "/cq-gate.py", "--proxy-port", str(PORT), "--log-only", "--record", f"/record/{RECORD}",
-            *(f"--allow={rule}" for rule in allow),
+            *(["--certs", "/certs"] if certs else []), *(f"--allow={rule}" for rule in allow),
         )  # fmt: skip
         _podman(
             env, *base, *limits, "--name", f"{name}-check", "--network", inside, image,
             "python3", "-c", CHECK, GATE, str(PORT), check,
         )  # fmt: skip
-        yield ["--network", inside, *(a for k, v in proxy_env().items() for a in ("-e", f"{k}={v}"))]
+        options, more = ["--network", inside], proxy_env()
+        if certs:
+            options += ["-v", f"{certs}:{CERTS}:ro,z"]
+            more |= certs_env()
+        yield [*options, *(a for k, v in more.items() for a in ("-e", f"{k}={v}"))]
     finally:
         remove()
+        if certs:
+            shutil.rmtree(certs, ignore_errors=True)
 
 
 def read(path: Path) -> dict | None:
@@ -278,6 +350,10 @@ def read(path: Path) -> dict | None:
 def summary(record: dict) -> str:
     """One line for the log."""
     hosts = record["hosts"]
-    odd = [f"{h['host']}:{h['port']}{' (private network)' if h['lan'] else ''}" for h in hosts if not h["listed"]]
+    odd = [
+        f"{h['host'] if '/' in h['host'] else h['host'] + ':' + str(h['port'])}{' (private network)' if h['lan'] else ''}"
+        for h in hosts
+        if not h["listed"]
+    ]
     more = f", and {len(odd) - 20} more" if len(odd) > 20 else ""
     return f"{len(hosts)} addresses, not on the list: {', '.join(odd[:20]) or 'none'}{more}"

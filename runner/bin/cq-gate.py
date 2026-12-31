@@ -10,6 +10,10 @@
   HTTPS goes through CONNECT, so the gate sees the host name but never the traffic. Plain HTTP requests with an
   absolute URL are forwarded too. Anything else gets a 403, logged with the host, so a blocked call is easy to spot in
   the preview log.
+- **Part of a host** (agent runs only): `--allow github.com/octo-owner/webapp` allows that path and what is under it,
+  `--allow read:pypi.org` only reading. For HTTPS that takes a look inside, so the gate decrypts the traffic of a host
+  whose rules are all like this, and of no other. It makes a certificate authority when it starts; `--certs DIR` gets the
+  public part, for the container that is to trust it. The key stays in this container and ends with it.
 
 For an agent run (egress.py) it doesn't refuse anything yet: with `--log-only` it connects to every host, and with
 `--record FILE` it writes down which ones, whether the list has them, and whether they are on a private network.
@@ -27,10 +31,20 @@ import json
 import os
 import re
 import signal
+import ssl
+import subprocess
 import sys
+import tempfile
+import urllib.parse
+from pathlib import Path
+from typing import NamedTuple
 
 BUF = 64 * 1024
 HEAD_MAX = 16 * 1024
+IDLE = 120  # seconds without a request
+CERTS_MAX = 300  # different hosts under a rule such as `read:.example.com`
+NAME = re.compile(r"[a-z0-9_-]{1,63}(\.[a-z0-9_-]{1,63})*")
+SYSTEM_CERTS = "/etc/ssl/certs/ca-certificates.crt"
 RECORD_MAX = 1000  # different addresses in a record; what comes after that is only counted
 
 
@@ -38,43 +52,104 @@ def log(msg: str) -> None:
     print(f"cq-gate: {msg}", flush=True)
 
 
-def parse_allow(entries: list[str]) -> list[tuple[str, int | None]]:
-    out: list[tuple[str, int | None]] = []
+class Rule(NamedTuple):
+    host: str  # a host, `.domain`, or `re:...`
+    port: int | None = None
+    path: str = ""  # `/a/b`, or after a `re:` host a regular expression; empty: the whole host
+    read: bool = False
+
+
+def parse_allow(entries: list[str]) -> list[Rule]:
+    out = []
     for e in entries:
         e = e.strip()
-        if e.startswith("re:"):  # as it is: `\S` is not `\s`
-            out.append((e, None))
+        read = e.startswith("read:")
+        host, slash, path = e.removeprefix("read:").partition("/")
+        path = f"/{path}" if slash else ""
+        if host.startswith("re:"):  # as it is: `\S` is not `\s`
+            out.append(Rule(host, None, path, read))
             continue
-        e = e.lower()
-        if not e:
+        host, port = host.lower(), None
+        if not host:
             continue
-        host, port = e, None
-        if e.count(":") == 1:
-            host, _, p = e.partition(":")
+        if host.count(":") == 1:
+            host, _, p = host.partition(":")
             port = int(p)
-        out.append((host, port))
+        out.append(Rule(host, port, path.rstrip("/"), read))
     return out
 
 
-def allowed(host: str, port: int, rules: list[tuple[str, int | None]]) -> bool:
-    """`api.example.com` matches that host only; `.example.com` matches example.com and its subdomains. A rule with
-    a port matches only that port. `re:...` has to match the whole host name, on any port. IP literals match only a
-    rule naming the same address, never a regular expression."""
+def for_host(host: str, port: int, rules: list[Rule]) -> list[Rule]:
+    """The rules about a host. `api.example.com` is that host only; `.example.com` is example.com and its subdomains. A
+    rule with a port is about that port only. `re:...` has to match the whole host name, on any port. IP literals match
+    only a rule naming the same address, never a regular expression."""
     host = host.lower().rstrip(".")
     if host.startswith("[") and host.endswith("]"):
         host = host[1:-1]
-    for rule, rport in rules:
-        if rport is not None and rport != port:
+    out = []
+    for r in rules:
+        if r.port is not None and r.port != port:
             continue
-        if rule.startswith("re:"):
-            if not is_ip(host) and re.fullmatch(rule[3:], host):
-                return True
-        elif rule.startswith("."):
-            if host == rule[1:] or host.endswith(rule):
-                return True
-        elif host == rule:
+        if r.host.startswith("re:"):
+            ok = not is_ip(host) and bool(re.fullmatch(r.host[3:], host))
+        elif r.host.startswith("."):
+            ok = host == r.host[1:] or host.endswith(r.host)
+        else:
+            ok = host == r.host
+        if ok:
+            out.append(r)
+    return out
+
+
+def allowed(host: str, port: int, rules: list[Rule]) -> bool:
+    """The whole host, whatever is asked of it."""
+    return any(not r.path and not r.read for r in for_host(host, port, rules))
+
+
+def on_github(host: str) -> bool:
+    """Its names of owners and repos have no upper and lower case."""
+    return host == "github.com" or host.endswith((".github.com", ".githubusercontent.com"))
+
+
+def allowed_request(host: str, method: str, target: str, rules: list[Rule]) -> bool:
+    """`rules`: those about this host. A path is compared as the server will read it, so one that could mean something
+    else there (`..`, an escaped slash inside an escape) is never allowed."""
+    path = clean_path(target)
+    if path is None:
+        return False
+    same = str.lower if on_github(host) else str
+    path = same(path)
+    reads = method in ("GET", "HEAD", "OPTIONS") or (method == "POST" and path.endswith("/git-upload-pack"))  # git fetch
+    for r in rules:
+        if r.read and not reads:
+            continue
+        if r.host.startswith("re:"):
+            ok = not r.path or bool(re.fullmatch(r.path, path, re.I if same is str.lower else 0))
+        else:
+            ok = path == same(r.path) or path.startswith(f"{same(r.path)}/")
+        if ok:
             return True
     return False
+
+
+def clean_path(target: str) -> str | None:
+    """The path of a request, decoded. None if servers could disagree about what it means."""
+    path = urllib.parse.unquote(target.partition("?")[0], errors="replace")
+    odd = "\\" in path or re.search(r"[\x00-\x1f\x7f]|%(2e|2f|5c)", path, re.I)
+    dots = any(part.partition(";")[0] in (".", "..") for part in path.split("/"))
+    return None if odd or dots or not path.startswith("/") else path
+
+
+def place(host: str, target: str) -> str:
+    """The start of a path, for the record: enough to say whose it is, without what a request may have after that."""
+    path = clean_path(target) or "/"
+    parts = (path.lower() if on_github(host) else path).split("/")[1:]
+    keep = []
+    for part in parts[: 3 if host == "api.github.com" and parts[0] == "repos" else 2]:
+        if not re.fullmatch(r"[A-Za-z0-9._@~+-]{1,100}", part):
+            break
+        keep.append(part)
+    return "".join(f"/{part}" for part in keep)
 
 
 def is_ip(host: str) -> bool:
@@ -93,11 +168,13 @@ class Record:
         self.path, self.more, self.changed = path, 0, True
         self.seen: dict[tuple[str, int], dict] = {}
 
-    def add(self, host: str, port: int, listed: bool, peer: str = "", failed: bool = False) -> None:
+    def add(self, host: str, port: int, listed: bool, peer: str = "", failed: bool = False,
+            path: str = "") -> None:
         self.changed = True
         host = host.lower().rstrip(".")
-        if not is_ip(host) and not re.fullmatch(r"[a-z0-9_-]{1,63}(\.[a-z0-9_-]{1,63})*", host[:254]):
+        if not is_ip(host) and not NAME.fullmatch(host[:254]):
             host = "(not a host name)"
+        host += path
         entry = self.seen.get((host, port))
         if entry is None:
             if len(self.seen) >= RECORD_MAX:
@@ -129,6 +206,162 @@ class Record:
             except OSError as e:
                 log(f"can't write the record: {e}")
             await asyncio.sleep(1)
+
+
+class Certificates:
+    """A certificate authority for one run, and a certificate for each host that the gate looks into."""
+
+    def __init__(self, public: str):
+        self.keys, self.made = Path(tempfile.mkdtemp()), {}  # type: ignore[var-annotated]
+        (self.keys / "ca.cnf").write_text(
+            "[req]\nprompt = no\ndistinguished_name = dn\nx509_extensions = ext\n[dn]\nCN = agentdiner run\n[ext]\n"
+            "basicConstraints = critical,CA:TRUE\nkeyUsage = critical,keyCertSign,cRLSign\nsubjectKeyIdentifier = hash\n")
+        (self.keys / "host.cnf").write_text("[req]\nprompt = no\ndistinguished_name = dn\n[dn]\nCN = cq-gate\n")
+        self.openssl("ecparam", "-name", "prime256v1", "-genkey", "-noout", "-out", "ca.key")
+        self.openssl("ecparam", "-name", "prime256v1", "-genkey", "-noout", "-out", "host.key")
+        self.openssl("req", "-new", "-x509", "-sha256", "-key", "ca.key", "-config", "ca.cnf", "-days", "3", "-out", "ca.crt")
+        self.openssl("req", "-new", "-sha256", "-key", "host.key", "-config", "host.cnf", "-out", "host.csr")
+        ca = (self.keys / "ca.crt").read_text()
+        usual = Path(SYSTEM_CERTS).read_text() if Path(SYSTEM_CERTS).exists() else ""
+        (Path(public) / "bundle.crt").write_text(f"{usual}\n{ca}")
+        (Path(public) / "ca.crt").write_text(ca)
+        self.upstream = ssl.create_default_context()
+        self.upstream.set_alpn_protocols(["http/1.1"])
+
+    def openssl(self, *args: str) -> None:
+        p = subprocess.run(["openssl", *args], cwd=self.keys, capture_output=True, text=True, timeout=30)
+        if p.returncode:
+            raise OSError(f"openssl {args[0]}: {p.stderr.strip()[-300:]}")
+
+    def make(self, host: str, n: int) -> ssl.SSLContext:
+        (self.keys / f"{n}.ext").write_text(
+            f"subjectAltName = DNS:{host}\nextendedKeyUsage = serverAuth\nbasicConstraints = critical,CA:FALSE\n"
+            "keyUsage = critical,digitalSignature\nsubjectKeyIdentifier = hash\nauthorityKeyIdentifier = keyid\n")
+        self.openssl("x509", "-req", "-sha256", "-in", "host.csr", "-CA", "ca.crt", "-CAkey", "ca.key", "-set_serial",
+                     str(n + 2), "-days", "3", "-extfile", f"{n}.ext", "-out", f"{n}.crt")
+        ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+        ctx.load_cert_chain(self.keys / f"{n}.crt", self.keys / "host.key")
+        ctx.set_alpn_protocols(["http/1.1"])
+        return ctx
+
+    async def context(self, host: str) -> ssl.SSLContext:
+        host = host.lower().rstrip(".")
+        if host not in self.made:
+            if len(self.made) >= CERTS_MAX or not NAME.fullmatch(host[:254]):
+                raise OSError("no certificate for this name")
+            self.made[host] = asyncio.ensure_future(asyncio.to_thread(self.make, host, len(self.made)))
+        return await asyncio.shield(self.made[host])
+
+
+class Request(NamedTuple):
+    method: str
+    target: str
+    head: bytes  # for the server
+    length: int  # of the body; -1: in chunks
+    more: bool  # the program may ask something else on the same connection
+
+
+def one_guarded_request(head: bytes, host: str) -> Request | None:
+    """A request to a host of which only a part is allowed. Whatever two programs could read in two ways is None: a
+    second request could hide in it."""
+    first, *lines = head.decode("latin-1").removesuffix("\r\n\r\n").split("\r\n")
+    found = re.fullmatch(r"([A-Z]+) (/[!-~]*) (HTTP/1\.[01])", first)
+    if not found:
+        return None
+    method, target, version = found.groups()
+    kept, sizes, chunked = [f"{method} {target} HTTP/1.1", f"Host: {host}"], set(), False
+    more = version == "HTTP/1.1"
+    for line in lines:
+        name, colon, value = line.partition(":")
+        if not colon or not re.fullmatch(r"[!#$%&'*+.^_`|~0-9A-Za-z-]+", name) or re.search(r"[\r\n\0]", value):
+            return None
+        name, value = name.lower(), value.strip(" \t")
+        if name == "content-length":
+            if not re.fullmatch(r"[0-9]{1,18}", value):
+                return None
+            sizes.add(int(value))
+        elif name == "transfer-encoding":
+            if chunked or value.lower() != "chunked":
+                return None
+            chunked = True
+        elif name == "connection" and "close" in value.lower():
+            more = False
+        if name not in ("host", "connection", "proxy-connection", "keep-alive", "upgrade", "content-length"):
+            kept.append(line)
+    if len(sizes) > 1 or (sizes and chunked):
+        return None
+    kept += [f"Content-Length: {n}" for n in sizes]
+    return Request(method, target, "\r\n".join([*kept, "", ""]).encode("latin-1"), -1 if chunked else max(sizes, default=0),
+                   more)
+
+
+class Answer(NamedTuple):
+    status: int
+    head: bytes  # for the program
+    length: int | None  # of the body; -1: in chunks; None: until the server closes the connection
+
+
+def one_answer(head: bytes, method: str, more: bool) -> Answer:
+    """`more`: whether the connection stays open after it, if the server keeps it open too."""
+    first, *lines = head.decode("latin-1").removesuffix("\r\n\r\n").split("\r\n")
+    found = re.match(r"HTTP/1\.([01]) ([1-5][0-9][0-9])\b", first)
+    if not found:
+        raise ConnectionError("not an HTTP answer")
+    status, kept, length, more = int(found[2]), [first], None, more and found[1] == "1"
+    if 100 <= status < 200:
+        return Answer(status, head, 0)
+    sizes, chunked = set(), False
+    for line in lines:
+        name, _, value = line.partition(":")
+        name, value = name.strip().lower(), value.strip().lower()
+        if name == "content-length":
+            sizes.add(value)
+        elif name == "transfer-encoding":
+            chunked = value.endswith("chunked")
+        elif name == "connection":
+            more = more and "close" not in value
+        if name not in ("connection", "keep-alive"):
+            kept.append(line)
+    if method == "HEAD" or status in (204, 304):
+        length = 0
+    elif chunked:
+        length = -1
+    elif len(sizes) == 1 and re.fullmatch(r"[0-9]{1,18}", size := sizes.pop()):
+        length = int(size)
+    more = more and length is not None
+    kept.append(f"Connection: {'keep-alive' if more else 'close'}")
+    return Answer(status, "\r\n".join([*kept, "", ""]).encode("latin-1"), length if more or length == 0 else None)
+
+
+async def send_body(reader: asyncio.StreamReader, writer: asyncio.StreamWriter, length: int) -> None:
+    """Exactly the body, so that nothing that follows it goes along."""
+    async def copy(n: int) -> None:
+        while n:
+            data = await reader.read(min(n, BUF))
+            if not data:
+                raise ConnectionError("the body ended early")
+            n -= len(data)
+            writer.write(data)
+            await writer.drain()
+
+    if length >= 0:
+        return await copy(length)
+    while True:
+        size = (await reader.readuntil(b"\r\n"))[:-2].partition(b";")[0].strip()
+        if not re.fullmatch(rb"[0-9A-Fa-f]{1,15}", size):
+            raise ConnectionError("bad chunk")
+        n = int(size, 16)
+        if not n:
+            break
+        writer.write(b"%x\r\n" % n)
+        await copy(n)
+        if await reader.readexactly(2) != b"\r\n":
+            raise ConnectionError("bad chunk")
+        writer.write(b"\r\n")
+    while await reader.readuntil(b"\r\n") != b"\r\n":
+        pass  # what may follow the last chunk isn't passed on
+    writer.write(b"0\r\n\r\n")
+    await writer.drain()
 
 
 def now() -> str:
@@ -206,7 +439,113 @@ def one_request(headers: bytes) -> bytes:
     return b"\r\n".join([*kept[:-2], b"Connection: close", *kept[-2:]])  # the last two are the empty line at the end
 
 
-async def handle_proxy(reader, writer, rules, log_only: bool = False, record: Record | None = None) -> None:
+async def handle_guarded(reader, writer, host: str, port: int, head: bytes, rules: list[Rule], log_only: bool,
+                         record: Record | None, certs: Certificates | None) -> None:
+    """The requests to a host of which only a part is allowed, one after the other. `head`: of a plain HTTP request, the
+    only one on its connection; empty after a CONNECT. `rules`: those about this host."""
+    tls = not head
+    name = host.lower().rstrip(".")
+
+    def note(listed: bool, target: str = "", **more) -> None:
+        if record:
+            record.add(host, port, listed, path="" if listed else place(name, target), **more)
+
+    if tls:
+        try:
+            assert certs
+            context = await certs.context(host)
+            writer.write(b"HTTP/1.1 200 Connection Established\r\n\r\n")
+            await writer.drain()
+            await writer.start_tls(context, ssl_handshake_timeout=30)
+        except (OSError, subprocess.SubprocessError) as e:
+            if not isinstance(e, ConnectionResetError):  # a program that ended, or opened one too many
+                note(True, failed=True)
+            log(f"{host}:{port} can't be looked into, so nothing was sent. The program may not use the run's "
+                f"certificates (SSL_CERT_FILE), or not speak HTTPS: {type(e).__name__} {e}")
+            return writer.close()
+    ur: asyncio.StreamReader | None = None
+    uw: asyncio.StreamWriter | None = None
+    try:
+        while head := head or await next_head(reader, ur):
+            ask = one_guarded_request(head, host if port == (443 if tls else 80) else f"{host}:{port}")
+            head = b""
+            if ask is None:
+                note(True, failed=True)
+                return await refuse(writer, 403, f"this request to {host} can't be checked")
+            listed = allowed_request(name, ask.method, ask.target, rules)
+            what = f"{ask.method} {name}{place(name, ask.target)}"
+            if not listed and not log_only:
+                note(listed, ask.target)
+                log(f"BLOCKED {what}")
+                return await refuse(writer, 403, f"{what} is not on the list of what this run may reach")
+            if ur is None or uw is None:
+                try:
+                    ur, uw = await asyncio.wait_for(asyncio.open_connection(
+                        host, port, ssl=certs.upstream if tls and certs else None, server_hostname=host if tls else None,
+                        limit=4 * BUF), 20)
+                except (OSError, asyncio.TimeoutError, ValueError) as e:
+                    note(listed, ask.target, failed=True)
+                    log(f"{what}: the connection failed: {type(e).__name__} {e}")
+                    return await refuse(writer, 502, f"could not reach {host}:{port}: {type(e).__name__}")
+            assert ur and uw
+            note(listed, ask.target, peer=(uw.get_extra_info("peername") or ("",))[0])
+            if not await exchange(reader, writer, ur, uw, ask, ask.more and tls):
+                return
+    except (OSError, asyncio.IncompleteReadError, asyncio.LimitOverrunError) as e:
+        log(f"{host}:{port}: the connection broke: {type(e).__name__} {e}")
+    finally:
+        for w in (uw, writer):
+            if w:
+                w.close()
+
+
+async def next_head(reader: asyncio.StreamReader, upstream: asyncio.StreamReader | None) -> bytes:
+    """The next request. Empty if the program or the server is done with the connection."""
+    asked = asyncio.ensure_future(reader.readuntil(b"\r\n\r\n"))
+    waiting = {asked} | ({asyncio.ensure_future(upstream.read(1))} if upstream else set())
+    try:
+        done, _ = await asyncio.wait(waiting, timeout=IDLE, return_when=asyncio.FIRST_COMPLETED)
+        return asked.result() if done == {asked} else b""
+    except asyncio.IncompleteReadError:
+        return b""
+    finally:
+        for task in waiting:
+            task.cancel()
+        await asyncio.gather(*waiting, return_exceptions=True)
+
+
+async def exchange(reader, writer, ur, uw, ask: Request, more: bool) -> bool:
+    """One request and its answer. Whether the connection can be used again."""
+    async def up() -> None:
+        try:
+            uw.write(ask.head)
+            await send_body(reader, uw, ask.length)
+        except (OSError, asyncio.IncompleteReadError, asyncio.LimitOverrunError):
+            uw.close()  # half a request: the server would wait for the rest
+
+    sending = asyncio.ensure_future(up())
+    try:
+        while True:
+            answer = one_answer(await ur.readuntil(b"\r\n\r\n"), ask.method, more)
+            writer.write(answer.head)
+            if answer.status >= 200:
+                break
+            await writer.drain()
+        if answer.length is None:
+            while data := await ur.read(BUF):
+                writer.write(data)
+                await writer.drain()
+        else:
+            await send_body(ur, writer, answer.length)
+            await writer.drain()
+        return more and answer.head.endswith(b"Connection: keep-alive\r\n\r\n") and sending.done()
+    finally:
+        sending.cancel()
+        await asyncio.gather(sending, return_exceptions=True)
+
+
+async def handle_proxy(reader, writer, rules, log_only: bool = False, record: Record | None = None,
+                       certs: Certificates | None = None) -> None:
     try:
         head = await asyncio.wait_for(reader.readuntil(b"\r\n\r\n"), 30)
     except (asyncio.IncompleteReadError, asyncio.LimitOverrunError, asyncio.TimeoutError, ConnectionError):
@@ -220,6 +559,8 @@ async def handle_proxy(reader, writer, rules, log_only: bool = False, record: Re
         return await refuse(writer, 403, "only proxy requests (CONNECT, or an absolute http:// URL) are served")
     method, host, port, rewritten = req
     listed = allowed(host, port, rules)
+    if not listed and (some := for_host(host, port, rules)):
+        return await handle_guarded(reader, writer, host, port, rewritten, some, log_only, record, certs)
     if not listed and not log_only:
         if record:
             record.add(host, port, listed)
@@ -261,10 +602,14 @@ async def main(argv: list[str]) -> int:
     ap.add_argument("--forward", action="append", default=[], help="listen_port:service:port")
     ap.add_argument("--log-only", action="store_true", help="refuse nothing")
     ap.add_argument("--record", default="", help="a file for the addresses that were asked for")
+    ap.add_argument("--certs", default="", help="a folder for the certificates that the guarded container is to trust")
     args = ap.parse_args(argv)
     rules = parse_allow(args.allow)
+    if not args.certs and any(r.path or r.read for r in rules):
+        ap.error("a rule with a path or read: needs --certs")
+    certs = Certificates(args.certs) if args.certs else None
     record = Record(args.record) if args.record else None
-    servers = [await asyncio.start_server(lambda r, w: handle_proxy(r, w, rules, args.log_only, record), "0.0.0.0",
+    servers = [await asyncio.start_server(lambda r, w: handle_proxy(r, w, rules, args.log_only, record, certs), "0.0.0.0",
                                           args.proxy_port, limit=HEAD_MAX)]
     for f in args.forward:
         listen, host, port = f.split(":")

@@ -70,7 +70,7 @@ function Add({address, repos, onDone}: {address: Address; repos: string[]; onDon
   return (
     <form className="card held" onSubmit={(e) => void add(e)} aria-label={`Add ${addressName(address)} to config`}>
       <h3>Add {addressName(address)}</h3>
-      <Field label="Rule" help="A host. With a dot in front, also its subdomains: .example.com. Or re: and a regular expression for the whole name.">
+      <Field label="Rule" help="A host. With a dot in front, also its subdomains: .example.com. With a path: example.com/docs. A repo on GitHub: github:owner/repo. With read: in front, only reading. Or re: and a regular expression.">
         <input required autoFocus maxLength={200} autoCapitalize="none" autoCorrect="off" spellCheck={false} value={rule} onChange={(e) => setRule(e.target.value)} />
       </Field>
       <Field label="For">
