@@ -248,8 +248,8 @@ def check_preview_config(pc) -> None:
 
 
 # ---- repos.toml ----------------------------------------------------------------------------------------------
-REPO_KEYS = {"setup_cmd": str, "test_cmd": str, "allowed_tools": list, "maintenance": list, "enabled": bool,
-             "allow_workflows": bool, "workflow_secrets": list, "preview": bool,
+REPO_KEYS = {"setup_cmd": str, "test_cmd": str, "test_network": bool, "allowed_tools": list,
+             "maintenance": list, "enabled": bool, "allow_workflows": bool, "workflow_secrets": list, "preview": bool,
              "preview_profile": str, "e2e_ci": str, "coverage_cmd": str, "coverage_floor": (int, float, dict),
              "coverage_max_drop": (int, float), "preview_egress": list, "standards_na": list, "standards": bool,
              "edge_ports": dict, "edge_profile": str, "auto_merge": (str, dict), "priority": int,

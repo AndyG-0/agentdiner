@@ -34,7 +34,7 @@ The runner opened this PR from an earlier run of yours. It is running you again 
 
 ## Repo notes
 - Setup command: `{{setup_cmd}}`
-- Test command: `{{test_cmd}}`. The runner re-runs it in a clean container and pushes your commits only if it passes.
+- Test command: `{{test_cmd}}`. The runner re-runs it in a clean container, normally without a network, and pushes your commits only if it passes.
 
 ## How to work
 1. {{owner}}'s feedback comes first: do what it asks. If it is a question, or asks for no code change,

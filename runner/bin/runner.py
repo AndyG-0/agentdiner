@@ -88,6 +88,10 @@ WORKFLOW_DIR = ".github/workflows/"
 STREAM_FILE = "stream.jsonl"  # in a task's log folder: every message of its Claude run, as it happens
 SETTINGS_DEFAULTS = "runner/container/settings.json"  # in the app: the permission rules of every agent run
 AGENT_UID = 1000  # the `node` user the agent image runs as (USER in runner/container/Containerfile)
+# The clean test re-run: no network but its own loopback, and package tools that use their cache instead of trying.
+OFFLINE = ["--network", "none", "-e", "UV_OFFLINE=1", "-e", "npm_config_offline=true"]
+OFFLINE_NOTE = ("agentdiner: these tests ran without a network. What they download has to come from `setup_cmd`, or the "
+                "repo needs `test_network = true` in repos.toml.")
 PENDING_FILE = "workflow-pending.json"
 GATES_FILE = "gates.json"   # per PR: the last commit the runner pushed, with its test result
 TRUSTED_ACTION_OWNERS = ("actions", "github")  # other actions must be pinned to a full commit SHA
@@ -5899,25 +5903,44 @@ class Runner:
         return ok, "\n".join(text.splitlines()[-60:])
 
     def suite(self, task: Task, mirror: Path, ref: str, logdir: Path, label: str) -> tuple[bool, str]:
-        """setup_cmd && test_cmd (&& coverage_cmd, whose failure doesn't fail the run) on `ref`, in a fresh
-        container and checkout."""
+        """setup_cmd, then test_cmd (&& coverage_cmd, whose failure doesn't fail the run) on `ref`, in a fresh checkout.
+        Only setup_cmd gets a network: the tests run in a second container without one, which finds what the first one
+        left in /work and in the home folder (the caches of uv, npm and pnpm, and uv's Pythons). A repo with
+        `test_network = true` gets one container with a network for all of it."""
         rcfg = self.repo_cfg(task.repo) or {}
-        vdir = self.work / task.id / label
-        shutil.rmtree(vdir, ignore_errors=True)
+        vdir, home = self.work / task.id / label, self.work / task.id / f"{label}-home"
+        for d in (vdir, home):
+            shutil.rmtree(d, ignore_errors=True)
+        home.mkdir(parents=True)
         run(["git", "init", "--quiet", vdir])
         run(["git", "-C", vdir, "fetch", "--quiet", "--no-tags", mirror, ref])
         run(["git", "-C", vdir, "checkout", "--quiet", "--detach", "FETCH_HEAD"])
-        script = " && ".join(x for x in (rcfg.get("setup_cmd"), rcfg.get("test_cmd")) if x)
+        setup, tests = rcfg.get("setup_cmd"), rcfg["test_cmd"]
         if rcfg.get("coverage_cmd"):
-            script += (f" && {{ echo '{COVERAGE_SENTINEL}'; ( {rcfg['coverage_cmd']} ) "
-                       "|| echo 'cq-coverage: coverage_cmd failed' >&2; }")
+            tests += (f" && {{ echo '{COVERAGE_SENTINEL}'; ( {rcfg['coverage_cmd']} ) "
+                      "|| echo 'cq-coverage: coverage_cmd failed' >&2; }")
         name = f"cq-{task.id}-{label}"
-        cmd = self.podman_base(name) + ["-v", f"{vdir}:/work:Z", "--workdir", "/work",
-                                        self.cfg["claude"]["image"], "sh", "-c", script]
-        code, out, err, timed_out = self.run_container(cmd, name, self.cfg["limits"]["task_timeout_min"] * 60)
-        text = out + err
+        offline = not rcfg.get("test_network")
+        if offline:
+            steps = [(f"{name}-setup", setup, [])] if setup else []
+            steps.append((name, tests, OFFLINE))
+        else:
+            steps = [(name, f"{setup} && {tests}" if setup else tests, [])]
+        deadline = time.monotonic() + self.cfg["limits"]["task_timeout_min"] * 60
+        text, ok = "", True
+        for step, script, options in steps:
+            cmd = self.podman_base(step) + [*options, "-v", f"{vdir}:/work:Z", "-v", f"{home}:/home/node:Z",
+                                            "--workdir", "/work", self.cfg["claude"]["image"], "sh", "-c", script]
+            code, out, err, timed_out = self.run_container(cmd, step, max(1, deadline - time.monotonic()))
+            text += out + err
+            ok = code == 0 and not timed_out
+            if not ok:
+                if options:
+                    text += "\n" + OFFLINE_NOTE + "\n"
+                break
+        shutil.rmtree(home, ignore_errors=True)
         (logdir / f"{label}.log").write_text(text)
-        return code == 0 and not timed_out, text
+        return ok, text
 
     def base_coverage(self, task: Task, mirror: Path, ref: str, logdir: Path) -> dict | None:
         """Coverage of the default branch at the PR's merge base: measured once per base commit, kept for 20."""

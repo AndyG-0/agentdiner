@@ -18,7 +18,7 @@ Workflow changes allowed: {{allow_workflows}}
 
 ## Repo notes
 - Setup command: `{{setup_cmd}}`
-- Test command: `{{test_cmd}}`. The runner re-runs it in a clean container and opens a PR only if it passes.
+- Test command: `{{test_cmd}}`. The runner re-runs it in a clean container, normally without a network, and opens a PR only if it passes.
 
 Do the work, commit on `{{branch}}`, and write `/out/result.json` with `pr_title`, `pr_body`, `summary`,
 `tests` and `test_plan`. Don't invent changes: if all of it is already done on `{{default_branch}}`, make no commits, set
