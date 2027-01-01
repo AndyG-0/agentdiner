@@ -290,6 +290,63 @@ class Login(Others):
             self.assertEqual(self.login(cli), RENEWED[cli.name])
 
 
+class AgyUnifiedLogin(Others):
+    """agy 1.6.7 and later write two files, in a form that isn't documented."""
+
+    def setUp(self) -> None:
+        super().setUp()
+        self.cli = clis.get("agy")
+        self.token, self.flag = self.cli.unified
+        self.log_in(b'{"token": "one"}', b"\xff\x00 any bytes")
+
+    def log_in(self, *files: bytes) -> None:
+        new = Path(tempfile.mkdtemp(dir=self.secrets))
+        self.fill(new, *files)
+        self.cli.save_login(self.secrets, new)
+
+    def fill(self, home: Path, *files: bytes) -> None:
+        for name, data in zip(self.cli.unified, files, strict=False):
+            (home / name).parent.mkdir(parents=True, exist_ok=True)
+            (home / name).write_bytes(data)
+
+    def next_run(self) -> tuple[bytes, bytes]:
+        with self.run_(self.cli):
+            home = self.home(self.cli)
+            self.assertFalse((home / self.cli.login_at).exists())
+            self.assertEqual((home / self.token).stat().st_mode & 0o777, 0o600)
+            return (home / self.token).read_bytes(), (home / self.flag).read_bytes()
+
+    def test_a_run_gets_both_files_as_they_were(self) -> None:
+        self.assertIsNone(self.cli.login_problem(self.secrets))
+        self.assertEqual(self.next_run(), (b'{"token": "one"}', b"\xff\x00 any bytes"))
+
+    def test_a_renewed_login_is_kept(self) -> None:
+        with self.run_(self.cli):
+            self.fill(self.home(self.cli), b'{"token": "two"}')
+        self.assertEqual(self.next_run(), (b'{"token": "two"}', b"\xff\x00 any bytes"))
+
+    def test_damage_is_not_kept(self) -> None:
+        for data in (b"", b"{}", b"{", b"x" * 1_000_001):
+            with self.run_(self.cli):
+                self.fill(self.home(self.cli), data)
+            self.assertEqual(self.next_run()[0], b'{"token": "one"}')
+        with self.run_(self.cli):
+            shutil.rmtree((self.home(self.cli) / self.token).parent)
+        self.assertEqual(self.next_run(), (b'{"token": "one"}', b"\xff\x00 any bytes"))
+
+    def test_a_login_that_is_not_json(self) -> None:
+        self.log_in(b"sealed \xfe", b"")
+        self.assertEqual(self.next_run(), (b"sealed \xfe", b""))
+
+    def test_an_empty_or_odd_login(self) -> None:
+        with self.assertRaisesRegex(clis.LoginError, "saved no login"):
+            self.log_in(b"", b"flag")
+        odd: tuple = ({}, [], {self.flag: "x"}, {self.token: 1}, {self.token: "x", "../../elsewhere": "x"})
+        for files in odd:
+            self.file("agy").write_text(json.dumps({"files": files}))
+            self.assertIn("no login in it", self.cli.login_problem(self.secrets))
+
+
 class OwnServer(Others):
     """OpenCode with the owner's own model server: no login, and its settings in /cfg."""
 

@@ -81,9 +81,17 @@ class HomeCli(Cli):
             return "isn't valid JSON"
         return self.wrong(login) if isinstance(login, dict) and login else "has no login in it"
 
+    def _read_login(self, home: Path, old: bytes = b"") -> bytes | None:
+        """The login in a home, in the form of login.json. `old`: the one that the run started with."""
+        return _read_inside(home, self.login_at)
+
+    def _put_login(self, home: Path, login: bytes) -> None:
+        """Write what is in login.json into a new home."""
+        _write(home / self.login_at, login)
+
     def save_login(self, secrets: Path, home: Path) -> None:
         """Keep the login that the owner just made in `home`."""
-        new = _read_inside(home, self.login_at)
+        new = self._read_login(home)
         if new is None:
             files = sorted(str(p.relative_to(home)) for p in home.rglob("*") if p.is_file())[:20]
             raise LoginError(
@@ -136,7 +144,7 @@ class HomeCli(Cli):
             home.mkdir(mode=0o700)
             try:
                 if login:
-                    _write(home / self.login_at, login)
+                    self._put_login(home, login)
                 self.home_files(home, cfgdir)
                 yield
             finally:
@@ -159,7 +167,8 @@ class HomeCli(Cli):
         if not (secrets / self.name / "home.sha").exists():
             return  # the run had no login, so this one is the agent's
         file = self.login_file(secrets)
-        old, new = file.read_bytes(), _read_inside(home, self.login_at)
+        old = file.read_bytes()
+        new = self._read_login(home, old)
         if new is None or new == old:
             return
         if (secrets / self.name / "home.sha").read_text() != _sha(old):

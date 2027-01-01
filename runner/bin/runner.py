@@ -553,9 +553,11 @@ def neutralize_closing_refs(text: str, issue_number: int, queue_repo: str, ref=N
     """Rewrite 'Closes #N' (N = the queue issue) so merging doesn't close an unrelated issue in the target repo.
     `ref` names the task (default: the issue in the queue repo)."""
     return CLOSING_REF.sub(
-        lambda m: f"Queue issue: {ref(m.group(1)) if ref else f'{queue_repo}#{m.group(1)}'}"
-        if int(m.group(1)) == issue_number
-        else m.group(0),
+        lambda m: (
+            f"Queue issue: {ref(m.group(1)) if ref else f'{queue_repo}#{m.group(1)}'}"
+            if int(m.group(1)) == issue_number
+            else m.group(0)
+        ),
         text,
     )
 

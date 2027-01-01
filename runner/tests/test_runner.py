@@ -1284,12 +1284,15 @@ class ProposeLessonsTests(unittest.TestCase):
 
         r.gh_json = gh_json
         r.gh = lambda *a, **k: "basesha\n"
-        r.gh_write = lambda desc, *a, input=None, **k: r.writes.append((desc, a, input)) or (
-            "https://github.com/octo-owner/agentdiner/pull/99"
-            if a[:2] == ("pr", "create")
-            else json.dumps({"commit": {"sha": f"c{len(r.writes)}"}})
-            if "PUT" in a
-            else ""
+        r.gh_write = lambda desc, *a, input=None, **k: (
+            r.writes.append((desc, a, input))
+            or (
+                "https://github.com/octo-owner/agentdiner/pull/99"
+                if a[:2] == ("pr", "create")
+                else json.dumps({"commit": {"sha": f"c{len(r.writes)}"}})
+                if "PUT" in a
+                else ""
+            )
         )
         r.request_review = lambda repo, url: r.writes.append(("review", (url,), None))
         r.pr_comment = lambda repo, n, body: r.writes.append(("pr comment", (n,), body))
@@ -2627,15 +2630,18 @@ class ReviewRunTests(unittest.TestCase):
         said = self.answered([{"id": "F1", "action": "refused", "reason": "covered by test_app.py"}])
         self.assertIn("**F1** no test: refused. covered by test_app.py", said)
         self.assertIn("**F2** rename x: unanswered", said)
-        self.r.run_agent = lambda task, prompt, *a, **k: self.prompts.append(prompt) or (
-            "done",
-            None,
-            {
-                "status": "done",
-                "summary": "s",
-                "findings": [],
-                "settled": [{"id": "F1", "reason": "it is"}, {"id": "F2", "reason": "fine as it is"}],
-            },
+        self.r.run_agent = lambda task, prompt, *a, **k: (
+            self.prompts.append(prompt)
+            or (
+                "done",
+                None,
+                {
+                    "status": "done",
+                    "summary": "s",
+                    "findings": [],
+                    "settled": [{"id": "F1", "reason": "it is"}, {"id": "F2", "reason": "fine as it is"}],
+                },
+            )
         )
         self.writes.clear()
         self.assertEqual(self.r._review(self.task("agent/4-code", self.code_head), self.tmp)[0], "reviewed (clean)")
@@ -4837,8 +4843,8 @@ class AlreadyDoneTests(unittest.TestCase):
         r.read_json = lambda name, default: self.state.get(name, default)
         r.write_json = lambda name, data: self.state.__setitem__(name, data)
         r.state_lock = lambda name, wait=True: contextlib.nullcontext(True)
-        r.gh_write = lambda desc, *a, input=None, check=True: self.writes.append((desc, input)) or json.dumps(
-            {"id": 31}
+        r.gh_write = lambda desc, *a, input=None, check=True: (
+            self.writes.append((desc, input)) or json.dumps({"id": 31})
         )
         r.mirror = lambda repo: Path(d.name) / "m.git"
         r.default_branch = lambda repo: "main"
@@ -6265,8 +6271,8 @@ class ContinueTests(unittest.TestCase):
         r.bot_email = lambda: "b@x"
         r.issue_comments = lambda n: ("please finish step 3", "")
         self.prompts = []
-        r.run_agent = (
-            lambda task, prompt, *a: self.prompts.append(prompt) or self.__dict__.get("agent") or ("done", "", result)
+        r.run_agent = lambda task, prompt, *a: (
+            self.prompts.append(prompt) or self.__dict__.get("agent") or ("done", "", result)
         )
         r.collect_agent_branch = lambda *a, **k: ("ref", self.__dict__.get("commits", 0), [])
         r.file_proposed = lambda *a: None
@@ -6445,10 +6451,13 @@ class ContinueTests(unittest.TestCase):
                 self.assertEqual(r.held_for_pr("o/app", 7)[0], 12)
                 shutil.rmtree(r.work)  # the work dirs are pruned after a week: the mirror still has the commit
                 seen = []
-                r.run_agent = lambda task, prompt, clone, *a: seen.append(git(clone, "rev-parse", "HEAD")) or (
-                    "failed",
-                    "",
-                    {},
+                r.run_agent = lambda task, prompt, clone, *a: (
+                    seen.append(git(clone, "rev-parse", "HEAD"))
+                    or (
+                        "failed",
+                        "",
+                        {},
+                    )
                 )
                 r.repos["o/app"] = {"allow_workflows": True}
                 r._followup(
