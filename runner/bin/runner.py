@@ -1020,6 +1020,7 @@ PREVIEW_MARKER = N.mark("preview")
 
 
 LOCAL_PREVIEW_KEYS = ("host", "link_host")
+LOCAL_HUB_KEYS = ("host", "port")
 HOSTNAME = re.compile(r"(?=.{1,253}$)[A-Za-z0-9]([A-Za-z0-9-]{0,61}[A-Za-z0-9])?(\.[A-Za-z0-9]([A-Za-z0-9-]{0,61}[A-Za-z0-9])?)*")
 IPV4 = re.compile(r"(25[0-5]|2[0-4]\d|1?\d?\d)(\.(25[0-5]|2[0-4]\d|1?\d?\d)){3}")
 
@@ -1029,17 +1030,18 @@ SELF_CHANNELS = ("main", "edge", "test", "stable")  # run-queue.sh has them too
 
 def merge_local_config(cfg: dict, local_text: str | None) -> list[str]:
     """Apply the server-only <home>/local.toml to cfg in place. It holds what shouldn't be in git: the server's
-    LAN address (`[preview] host`), the name used in links (`link_host`) and the release channel the server runs
-    (`[self] channel`, read by run-queue.sh). Nothing else may be set there, so it
+    LAN address (`[preview] host`), the name used in links (`link_host`), the release channel the server runs
+    (`[self] channel`, read by run-queue.sh), and where other runners connect (`[hub]`). Nothing else may be set there, so it
     can't quietly loosen a guardrail. Returns problems (and ignores the offending keys)."""
+    cfg.pop("hub", None)
     if local_text is None:
         return []
     try:
         local = tomllib.loads(local_text)
     except tomllib.TOMLDecodeError as e:
         return [f"local.toml: {e}"]
-    problems = [f"local.toml: [{k}] is not allowed (only [preview] {', '.join(LOCAL_PREVIEW_KEYS)} and [self] channel)"
-                for k in local if k not in ("preview", "self")]
+    problems = [f"local.toml: [{k}] is not allowed (only [preview] {', '.join(LOCAL_PREVIEW_KEYS)}, [self] channel "
+                f"and [hub] {', '.join(LOCAL_HUB_KEYS)})" for k in local if k not in ("preview", "self", "hub")]
     for key, val in (local.get("self") or {}).items():  # read by run-queue.sh: which ref the server runs
         if key != "channel":
             problems.append(f"local.toml: [self] {key} is not allowed (only channel)")
@@ -1047,6 +1049,15 @@ def merge_local_config(cfg: dict, local_text: str | None) -> list[str]:
             problems.append(f"local.toml: [self] channel must be one of {', '.join(SELF_CHANNELS)}")
         else:
             cfg.setdefault("self", {})["channel"] = val
+    for key, val in (local.get("hub") or {}).items():
+        if key not in LOCAL_HUB_KEYS:
+            problems.append(f"local.toml: [hub] {key} is not allowed (only {', '.join(LOCAL_HUB_KEYS)})")
+        elif key == "host" and not (isinstance(val, str) and IPV4.fullmatch(val)):
+            problems.append("local.toml: [hub] host must be an IPv4 address")
+        elif key == "port" and not (type(val) is int and 1024 <= val <= 65535):
+            problems.append("local.toml: [hub] port must be a number from 1024 to 65535")
+        else:
+            cfg.setdefault("hub", {})[key] = val
     pv = cfg.setdefault("preview", {})
     for key, val in (local.get("preview") or {}).items():
         if key not in LOCAL_PREVIEW_KEYS:
@@ -4175,14 +4186,15 @@ class Runner:
         """Why a runner can't work now, or ""."""
         if name == LOCAL_LANE:
             return ""
-        if not (self.state / "hub").is_dir() or name not in self.hub.names():
+        if not (self.state / "hub").is_dir():
             return "not set up"
-        import wire
+        import hub
+        try:
+            if why := self.hub.away(name):
+                return why
+        except hub.HubError as e:
+            return str(e)
         seen = self.hub.seen(name)
-        if time.time() - seen["at"] > wire.ONLINE_S:
-            return "offline"
-        if seen.get("protocol") != wire.PROTOCOL:
-            return "on another version"
         unfit = self.read_json(UNFIT_FILE, {}).get(name) or {}
         if unfit.get("boot") == seen.get("boot") and (at := parse_time(unfit.get("at"))) and utcnow() - at < UNFIT_FOR:
             return unfit["why"]

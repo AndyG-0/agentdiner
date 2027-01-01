@@ -14,6 +14,7 @@ import json
 import os
 import re
 import ssl
+import subprocess
 import tarfile
 import tempfile
 from pathlib import Path
@@ -38,6 +39,8 @@ HEADS_MAX = 1000
 RUNNER_NAME = re.compile(r"[a-z0-9][a-z0-9-]{0,31}")
 SHA = re.compile(r"[0-9a-f]{40}(?:[0-9a-f]{24})?")
 CODE = "cqj_"
+ANOTHER_VERSION = 409  # the hub's answer to a worker that has to update first
+# GET /version and GET /code are how a worker of any older version gets there: what they answer must never change.
 
 
 def write_json(path: Path, data: object) -> None:
@@ -50,6 +53,20 @@ def write_json(path: Path, data: object) -> None:
     except BaseException:
         Path(tmp).unlink(missing_ok=True)
         raise
+
+
+def commit_of(app: Path) -> str:
+    """The commit that is checked out in <home>/app, or "" if it isn't a checkout."""
+    if not (app / ".git").exists():
+        return ""
+    env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
+    cmd = ["git", "-C", str(app), "rev-parse", "--verify", "--quiet", "HEAD"]
+    return subprocess.run(cmd, capture_output=True, text=True, env=env).stdout.strip()
+
+
+def version_of(commit: str, settings: str) -> str:
+    """What the hub and its workers must have in common: the code, and the settings of the agent's image."""
+    return f"{commit} {hashlib.sha256(settings.encode()).hexdigest()[:16]}" if commit else ""
 
 
 def read_json(path: Path) -> Any:

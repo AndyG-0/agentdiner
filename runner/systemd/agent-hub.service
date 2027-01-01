@@ -1,0 +1,21 @@
+[Unit]
+Description=agentdiner hub (where the other runners of this server fetch their work)
+After=network-online.target
+Wants=network-online.target
+# Keep trying while the LAN address isn't up yet after a boot.
+StartLimitIntervalSec=0
+
+[Service]
+Environment=CLAUDE_RUNNER_HOME=/srv/claude-runner
+ExecStart=/usr/bin/python3 /srv/claude-runner/app/runner/bin/hub_service.py
+# It exits when the code or local.toml changes, so an update takes effect by itself.
+Restart=always
+RestartSec=5
+# 78 = no [hub] in local.toml: run `agentdiner runner add`
+RestartPreventExitStatus=78
+NoNewPrivileges=true
+Nice=10
+MemoryMax=512M
+
+[Install]
+WantedBy=default.target

@@ -62,9 +62,9 @@ Contents: [How it works](#how-it-works) · [Safety model](#safety-model) · [Usi
    Then check the **window**: inside the last 48 h before the reset, everything runs. Outside it, only
    issues labelled `run-now` and the work on open PRs run.
 2. **Lock.** `flock` on `state/lane-local.lock`, so runs never overlap. A second run exits at once. Each run also shares
-   `state/lock`, which an update, a rollback or a move of the tasks needs for itself. (`runner.py --lane NAME` is a second
-   run next to the first, for the work on several runners, which isn't finished: don't use it yet. What each works on
-   is in `state/claims.json`, and two never work on the same repo at once.)
+   `state/lock`, which an update, a rollback or a move of the tasks needs for itself. With
+   [more runners](#more-runners), each has a run of its own next to this one (`runner.py --lane NAME`). What each works on
+   is in `state/claims.json`, and two never work on the same repo at once.
 3. **Recover.** An issue left `in-progress` by a crash or reboot is marked `blocked` with a comment. It is not retried.
    What another runner worked on when it went away goes back to `ready` instead; after two such losses, that runner
    doesn't get the task again unless you chose it for the task.
@@ -196,7 +196,7 @@ the work.
 | **`run-now`** | **Run it at the next timer fire (within 15 min), even outside the burn window.** Works alone or with `ready`; on a `proposed` issue it also approves it. It uses this week's capacity right away. Added during a pause, it [overrides the pause](#run-one-task-during-a-pause) for this issue; added before, it waits. Usage-limit cooldowns still apply. |
 | `allow-workflows` | Lets this issue, and follow-ups on its PR, change `.github/workflows/` (only if you add it). Not needed on repos with `allow_workflows = true`. The change is still held for `approve-workflows`. |
 | `cli:<name>` | The agent CLI for this issue's runs, such as `cli:claude` (only if you add it): see [Several agent CLIs](#several-agent-clis). |
-| `runner:<name>` | The only runner that may work on this issue, such as `runner:big-pc`, or `runner:local` for the server itself (only if you add it). The issue waits while that runner is away. Not in use until more than one runner can be set up. |
+| `runner:<name>` | The only runner that may work on this issue, such as `runner:big-pc`, or `runner:local` for the server itself (only if you add it). The issue waits while that runner is away: see [More runners](#more-runners). |
 | `model:opus` / `model:sonnet` | The model for this issue's runs, instead of the configured one (only if you add it): see [Which model runs what](#which-model-runs-what). |
 | `workflow-review` | Set by the runner: a workflow change is held, not pushed. Review the diff in the last comment. |
 | `approve-workflows` | You add it to push exactly the held commit. Nothing else is needed. The agent does not run again, so this also works outside the burn window and during a usage-limit cooldown. During a pause, only a commit for a PR that is already open is pushed, and with `mode: stop` none. |
@@ -1479,10 +1479,67 @@ Run these as the runner's user.
 | `agentdiner doctor --public` | The same for a public bug report: accounts, repos and addresses from your settings are replaced. Read it before you post it. |
 | `agentdiner update` | Updates now instead of before the next run, rebuilds the image if needed, and installs changed systemd units. `--then-hold` stays at that version afterwards. |
 | `agentdiner rollback` | Goes back to the version that ran before, or to a tag or commit you name, and holds the code there (`state/app-pin`). Your settings still update. `agentdiner update` ends the hold. |
+| `agentdiner runner add <name>`, `runner list`, `runner remove <name>` | Other machines that do this server's work: see [More runners](#more-runners). |
 | `agentdiner rollback --old-install` | Only for a server that ran claude-queue before: turns its old services on again and the new ones off. |
 
 Update and rollback refuse while a run is in progress. A rollback also refuses a version that can't read the databases,
 because a newer version has changed them since.
+
+### More runners
+
+Another Linux machine, or Windows with WSL2, can work on your tasks too. It may be off at times. The server stays the
+**hub**: it picks the tasks, checks the results and does everything on GitHub. The other machine, the **worker**, only
+runs the agent and the tests. It connects to the hub over HTTPS in your own network, and nothing connects to it.
+
+Each runner does one task at a time, and two never work on the same repo at once. All of them share the usage limits, the
+burn window, the pause and `max_open_prs`, so a second runner gets more done at once but gives you no more usage.
+
+**What the worker can do.** It gets the code of the repos it works on, and it has its own login for Claude. It never gets
+a GitHub token. It runs the code that the hub sends it, so **whoever controls the hub controls the worker's user**: give
+that user nothing else, as on the server.
+
+**1. Prepare the machine.** Do [step 1 of the server setup](#server-setup-one-time) there, without the GitHub CLI, and as
+the new user clone agentdiner into `app`, but don't run `setup`. In WSL, use a distribution of its own with systemd on. Keep the
+machine's clock right. If you use the [firewall rules](#server-setup-one-time), add this line to the worker's, above `limit`:
+```
+ip daddr HUB_IP tcp dport 18090 accept
+```
+If the server has a firewall for incoming connections, it must let the worker in on TCP port 18090.
+
+**2. On the server**, as the runner's user:
+```
+agentdiner runner add big-pc
+```
+The first time, this writes `[hub]` with `host` and `port` into `local.toml` and starts `agent-hub.service`. The address is
+the one of the dashboard, or what you give with `--host`. It has to stay the same: after a change, every worker has to
+be removed, added and joined again. The command prints a join code that works once, for 15 minutes.
+
+**3. On the worker**, as its user, in the folder that has `app`:
+```
+app/agentdiner worker join <code>
+```
+It checks the machine, joins, and starts `agentdiner-worker.service`, which builds the agent's image. Then put the login there
+as it says: run `claude setup-token` again for this machine, with the same account.
+
+**4. See whether it is ready:** `agentdiner runner list` on the server, `agentdiner doctor` on the worker.
+
+| `runner list` says | What it means |
+|---|---|
+| `ready`, `working on a task` | It gets work at the next run, or at once when it comes online. |
+| `offline` | Nothing heard for a minute. It gets no new tasks; the others go on. |
+| `updating` | It is getting the hub's version or building the image. This goes by itself. |
+| `can't update: …` | It tries again every 10 minutes. The reason is in `journalctl --user -u agentdiner-worker` there. |
+| `on another version` | It is too old or too new to work with this hub. It should update by itself; if not, look at the same log. |
+
+- **Versions:** the worker always has the hub's code and image settings, also after a rollback. `agentdiner update` is only
+  for the hub.
+- **When it goes away during a task:** if it is back within 10 minutes, as after a short sleep, the task goes on.
+  Otherwise the task goes back to `ready`, and starts from the beginning.
+- **A certain runner for a task:** the label `runner:big-pc`, or `runner:local` for the server.
+- **To stop it for a while:** `systemctl --user stop agentdiner-worker` on the worker. To remove it:
+  `agentdiner runner remove big-pc` on the server.
+- **Logs:** `journalctl --user -u agent-hub` and `-u agentdiner-lane@big-pc` on the server, and `-u agentdiner-worker` on the
+  worker.
 
 ### Testing, from safest to real
 
