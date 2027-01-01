@@ -4,7 +4,7 @@
 Runs as the `claude-preview` user, which has no GitHub credential. The runner (`claude-runner`, which holds the bot
 token) talks to it only through files in the spool directory:
 
-    <spool>/code/       runner.py, names.py, previewer.py, previewer.json   written by the runner, run from here
+    <spool>/code/       cq_contract.py, previewer.py, previewer.json   written by the runner, run from here
     <spool>/requests/   <id>.json (+ <id>.bundle, a git bundle)   written by the runner
     <spool>/results/    <id>.json                                 written by the previewer, read by the runner
 
@@ -34,7 +34,15 @@ import urllib.request
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-import runner as R  # noqa: E402  (shipped next to this file in <spool>/code/)
+try:
+    import cq_contract as C  # noqa: E402  (shipped next to this file in <spool>/code/)
+except ModuleNotFoundError as e:
+    # A runner from before cq_contract.py, still running after it pulled this version, ships this file without it.
+    # Its next run ships both. Requests stay in the spool, and the timer starts the previewer again.
+    if __name__ != "__main__" or e.name != "cq_contract":
+        raise
+    print("no cq_contract.py yet: the runner writes it on its next run")
+    sys.exit(0)
 
 log = logging.getLogger("claude-preview")
 
@@ -60,20 +68,20 @@ def check_request(req) -> str | None:
         return "missing requested_at"
     if str(req["id"]).startswith("edge-"):
         if req["action"] == "up":
-            if not re.fullmatch(R.REPO_PATTERN, str(req.get("repo", ""))) or req["id"] != R.edge_id(req["repo"]):
+            if not re.fullmatch(C.REPO_PATTERN, str(req.get("repo", ""))) or req["id"] != C.edge_id(req["repo"]):
                 return "bad repo"
             ports = req.get("ports")
             if not isinstance(ports, dict) or not ports or not all(
                     isinstance(k, str) and isinstance(v, int) and not isinstance(v, bool) for k, v in ports.items()):
                 return "bad ports"
     if req["action"] == "up":
-        if not re.fullmatch(R.REPO_PATTERN, str(req.get("repo", ""))):
+        if not re.fullmatch(C.REPO_PATTERN, str(req.get("repo", ""))):
             return "bad repo"
         if not SHA_RE.fullmatch(str(req.get("sha", ""))):
             return "bad sha"
         if req.get("bundle") != f"{req['id']}.bundle":
             return "bad bundle name"
-        if req.get("profile", "demo") not in R.PREVIEW_PROFILES:
+        if req.get("profile", "demo") not in C.PREVIEW_PROFILES:
             return "bad profile"
         if not isinstance(req.get("pin", False), bool):
             return "bad pin"
@@ -206,7 +214,7 @@ def parse_secrets_env(text: str) -> dict[str, str]:
         k, v = k.strip().removeprefix("export ").strip(), v.strip()
         if len(v) >= 2 and v[0] == v[-1] and v[0] in "'\"":
             v = v[1:-1]
-        if R.SECRET_NAME.fullmatch(k):
+        if C.SECRET_NAME.fullmatch(k):
             out[k] = v
     return out
 
@@ -231,7 +239,7 @@ def redact(text: str, values) -> str:
 def preview_env(pid: str, ports: dict[str, int], host: str, profile: str = "demo") -> dict[str, str]:
     env = {"PREVIEW_ID": pid, "PREVIEW_PROFILE": profile}
     for name, port in ports.items():
-        env[R.preview_url_var(name)] = f"http://{host}:{port}"
+        env[C.preview_url_var(name)] = f"http://{host}:{port}"
     return env
 
 
@@ -292,12 +300,12 @@ class Previewer:
         wd = self.home / "work" / pid
         edge = pid.startswith("edge-")
         entry = self.state["edges" if edge else "previews"].get(pid) or {}
-        compose_file = wd / "edge-compose.json" if edge else wd / "src" / R.PREVIEW_DIR / "compose.yaml"
+        compose_file = wd / "edge-compose.json" if edge else wd / "src" / C.PREVIEW_DIR / "compose.yaml"
         # a service limited to one profile only exists for compose under that --profile; `down` names them all, so a
         # switch from one profile to the other leaves nothing behind. The e2e service is added only to build it and
         # to `run` it, never to `up`.
-        profiles = [*R.PREVIEW_PROFILES, R.PREVIEW_E2E_PROFILE] if args[:1] == ("down",) else \
-            [entry.get("profile") or "demo", *([R.PREVIEW_E2E_PROFILE] if e2e else [])]
+        profiles = [*C.PREVIEW_PROFILES, C.PREVIEW_E2E_PROFILE] if args[:1] == ("down",) else \
+            [entry.get("profile") or "demo", *([C.PREVIEW_E2E_PROFILE] if e2e else [])]
         cmd = [*self.cfg["compose_cmd"], "-p", pid, "-f", str(compose_file),
                "-f", str(wd / "override.json"), *(x for pr in profiles for x in ("--profile", pr)), *args]
         # This service is a oneshot: when it exits, systemd kills every process left in its cgroup. The containers
@@ -470,7 +478,7 @@ class Previewer:
             contract, compose, problems = self.load_contract(wd / "src")
         if problems:
             self.mark(pid, "failed")
-            self.result(pid, "failed", problems=problems, log_tail=R.log_tail(logf.read_text(), 60, 4000),
+            self.result(pid, "failed", problems=problems, log_tail=C.log_tail(logf.read_text(), 60, 4000),
                         cause="repo" if contract or compose else "server")
             return True
         for old in pick_evictions(pid, self.state["previews"], int(self.cfg["max_previews"])):
@@ -496,7 +504,7 @@ class Previewer:
             self.mark(pid, "building", seeded=False)
         egress = req.get("egress")
         if egress is not None:
-            egress = [str(h) for h in egress if R.EGRESS_HOST.fullmatch(str(h))]
+            egress = [str(h) for h in egress if C.EGRESS_HOST.fullmatch(str(h))]
             if not self.cfg.get("gate_image"):
                 self.mark(pid, "failed")
                 self.result(pid, "failed", problems=["preview_egress is set, but the previewer has no gate_image"],
@@ -516,7 +524,7 @@ class Previewer:
             if p.returncode != 0:
                 self.mark(pid, "failed")
                 self.result(pid, "failed", problems=[f"{step} failed"], ports=ports,
-                            log_tail=R.log_tail(logf.read_text(), 80, 6000), cause="repo")
+                            log_tail=C.log_tail(logf.read_text(), 80, 6000), cause="repo")
                 return True
         urls = {s: f"http://{link}:{port}/" for s, port in ports.items()}
         bad = self.wait_healthy(contract, ports, int(contract.get("startup_timeout_s", 180)))
@@ -524,7 +532,7 @@ class Previewer:
             self.compose(pid, "logs", "--tail", "80", env=env, timeout=60, logf=logf)
             self.mark(pid, "failed")
             self.result(pid, "failed", problems=[f"not healthy in time: {', '.join(bad)}"], ports=ports, urls=urls,
-                        log_tail=R.log_tail(logf.read_text(), 80, 6000), cause="repo")
+                        log_tail=C.log_tail(logf.read_text(), 80, 6000), cause="repo")
             return True
         if contract.get("seed") and not self.state["previews"][pid].get("seeded"):
             svc, _, cmd = contract["seed"].partition(":")
@@ -532,7 +540,7 @@ class Previewer:
             if p.returncode != 0:
                 self.mark(pid, "failed")
                 self.result(pid, "failed", problems=["seed failed"], ports=ports, urls=urls,
-                            log_tail=R.log_tail(logf.read_text(), 80, 6000), cause="repo")
+                            log_tail=C.log_tail(logf.read_text(), 80, 6000), cause="repo")
                 return True
             self.mark(pid, "building", seeded=True, secrets_digest=digest)
         now = dt.datetime.now(dt.UTC).isoformat(timespec="seconds")
@@ -567,9 +575,9 @@ class Previewer:
             subprocess.run([self.cfg["compose_cmd"][0], "rm", "-f", name], capture_output=True, env=self.env(),
                            timeout=120, check=False)
             return {"status": "timeout", "detail": f"still running after {timeout} s (e2e_timeout_s)",
-                    "log_tail": redact(R.log_tail(logf.read_text(), 80, 6000), self._secret_values)}
+                    "log_tail": redact(C.log_tail(logf.read_text(), 80, 6000), self._secret_values)}
         took = f"{time.monotonic() - started:.0f} s"
-        tail = redact(R.log_tail(logf.read_text(), 80, 6000), self._secret_values)
+        tail = redact(C.log_tail(logf.read_text(), 80, 6000), self._secret_values)
         if p.returncode == 0:
             return {"status": "passed", "detail": took, "log_tail": tail}
         return {"status": "failed", "detail": f"exit {p.returncode} after {took}", "log_tail": tail}
@@ -653,15 +661,15 @@ class Previewer:
 
     def load_contract(self, src: Path) -> tuple[dict, dict, list[str]]:
         import yaml  # PyYAML (python3-yaml); only the previewer needs it
-        d = src / R.PREVIEW_DIR
+        d = src / C.PREVIEW_DIR
         if not (d / "preview.toml").is_file() or not (d / "compose.yaml").is_file():
             return {}, {}, ["no .preview/preview.toml and .preview/compose.yaml in this commit"]
-        contract, problems = R.parse_preview_contract((d / "preview.toml").read_text())
+        contract, problems = C.parse_preview_contract((d / "preview.toml").read_text())
         try:
             compose = yaml.safe_load((d / "compose.yaml").read_text())
         except yaml.YAMLError as e:
             return contract, {}, problems + [f"compose.yaml: {e}"[:500]]
-        return contract, compose, problems + R.lint_preview(compose, contract)
+        return contract, compose, problems + C.lint_preview(compose, contract)
 
     def wait_healthy(self, contract: dict, ports: dict[str, int], timeout_s: int) -> list[str]:
         """Exposed services that never answered 2xx on their health_path before the timeout."""
@@ -683,7 +691,7 @@ class Previewer:
     def down(self, pid: str, why: str) -> bool:
         wd = self.home / "work" / pid
         entry = self.state["previews"].get(pid)
-        if (wd / "override.json").exists() and (wd / "src" / R.PREVIEW_DIR / "compose.yaml").exists():
+        if (wd / "override.json").exists() and (wd / "src" / C.PREVIEW_DIR / "compose.yaml").exists():
             self.compose(pid, "down", "-v", "--remove-orphans", timeout=300, logf=wd / "log.txt")
         shutil.rmtree(wd, ignore_errors=True)
         e2e = stored_e2e(entry)
@@ -746,7 +754,7 @@ class Previewer:
         if not problems:
             contract, compose, problems = self.load_contract(new_src)
         if not problems:
-            problems = R.edge_problems(compose, contract, self.cfg.get("ghcr_owner", ""))
+            problems = C.edge_problems(compose, contract, self.cfg.get("ghcr_owner", ""))
         try:
             erange = parse_port_range(self.cfg.get("edge_ports", "18000-18049"))
         except ValueError as e:
@@ -763,7 +771,7 @@ class Previewer:
         if problems:
             shutil.rmtree(new_src, ignore_errors=True)
             self.edge_result(eid, "failed", problems=problems, cause="repo" if contract else "server",
-                             log_tail=R.log_tail(logf.read_text(), 40, 3000), running=entry.get("status") == "up")
+                             log_tail=C.log_tail(logf.read_text(), 40, 3000), running=entry.get("status") == "up")
             self.save()
             return True
         profile = req.get("profile") or "live"
@@ -803,7 +811,7 @@ class Previewer:
             self.save()
             if reason == "commit" or entry.get("status") != "up":
                 self.edge_result(eid, "failed", problems=[why], cause="registry", running=entry.get("status") == "up",
-                                 log_tail=R.log_tail(logf.read_text(), 40, 3000))
+                                 log_tail=C.log_tail(logf.read_text(), 40, 3000))
             return True
         cur = entry.get("images") or {}
         if reason == "check" and (new == cur or new == entry.get("bad")):
@@ -821,7 +829,7 @@ class Previewer:
             self.edge_result(eid, "up", reason=reason, images=short(new), urls=urls, entry=contract["entry"],
                              entry_url=urls[contract["entry"]], login=contract.get("login"), deployed_at=now)
             return True
-        tail = R.log_tail(logf.read_text(), 80, 6000)
+        tail = C.log_tail(logf.read_text(), 80, 6000)
         if cur and cur != new:
             back, why2 = self.edge_start(eid, contract, compose, cur)
             entry.update(status="up" if back else "failed", bad=new)
@@ -845,7 +853,7 @@ class Previewer:
         for svc, iid in ids.items():
             if self.engine("tag", iid, local[svc], timeout=60, logf=logf).returncode != 0:
                 return False, f"can't tag the image for {svc}"
-        ecompose = R.edge_compose(compose, contract, local)
+        ecompose = C.edge_compose(compose, contract, local)
         self._secret_values = []
         secret_files, missing, why = ({}, [], None) if entry.get("profile") == "demo" else \
             self.materialize_secrets(entry["repo"], contract, wd, edge=True)
@@ -855,7 +863,7 @@ class Previewer:
             secret_files.setdefault(svc, {}).update(files)
         egress = entry.get("egress")
         if egress is not None:
-            egress = [str(h) for h in egress if R.EGRESS_HOST.fullmatch(str(h))]
+            egress = [str(h) for h in egress if C.EGRESS_HOST.fullmatch(str(h))]
             if not self.cfg.get("gate_image"):
                 return False, "preview_egress is set, but the previewer has no gate_image"
             shutil.copyfile(Path(__file__).with_name("cq-gate.py"), wd / "cq-gate.py")

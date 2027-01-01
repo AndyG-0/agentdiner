@@ -28,7 +28,9 @@ systemd-run --user --scope --quiet --collect true 2>/dev/null || {
 	echo "previewer's run. Usually the user D-Bus session is missing (apt install dbus-user-session, then log out and in)." >&2
 	exit 1
 }
-test -r /srv/cq-spool/code/previewer.py || echo "note: no previewer.py yet; the runner ships it on its next run" >&2
+for f in cq_contract.py previewer.py; do
+	test -r "$units/$f" || echo "note: no $f yet; the runner ships it on its next run" >&2
+done
 
 mkdir -p ~/.config/systemd/user /srv/claude-preview/state /srv/claude-preview/work
 mkdir -p /srv/claude-preview/secrets && chmod 700 /srv/claude-preview/secrets   # live-profile keys, <owner>__<name>.env
