@@ -237,7 +237,9 @@ def preview_env(pid: str, ports: dict[str, int], host: str, profile: str = "demo
 
 def expired(entry: dict, now: dt.datetime, ttl_days: float) -> bool:
     at = entry.get("deployed_at")
-    return bool(at) and entry.get("status") in ACTIVE and now - dt.datetime.fromisoformat(at) > dt.timedelta(days=ttl_days)
+    if not at:
+        return False
+    return entry.get("status") in ACTIVE and now - dt.datetime.fromisoformat(at) > dt.timedelta(days=ttl_days)
 
 
 # ---- the service -----------------------------------------------------------------------------------------------
@@ -465,7 +467,8 @@ class Previewer:
                   pinned=bool(req.get("pin")), e2e=None)
         self.result(pid, "building", profile=profile)
         problems = self.checkout(req, wd / "src", logf)
-        contract, compose = {}, {}
+        contract: dict = {}
+        compose: dict = {}
         if not problems:
             contract, compose, problems = self.load_contract(wd / "src")
         if problems:
@@ -742,7 +745,8 @@ class Previewer:
         new_src = wd / "src-new"
         shutil.rmtree(new_src, ignore_errors=True)
         problems = self.checkout(req, new_src, logf)
-        contract, compose = {}, {}
+        contract: dict = {}
+        compose: dict = {}
         if not problems:
             contract, compose, problems = self.load_contract(new_src)
         if not problems:
