@@ -59,6 +59,10 @@ CASES = {
     "pushed, no test_cmd": (lambda c: commit(c, "a.py"), {"tests": None}),
     "pushed, runs at startup": (lambda c: commit(c, ".vscode/tasks.json", "{}\n"), {}),
     "env file": (lambda c: commit(c, ".env", "A=1\n"), {}),
+    "env file, taken back": (
+        lambda c: (commit(c, ".env", "A=1\n"), git(c, "revert", "--no-edit", "HEAD"), commit(c, "a.py")),
+        {},
+    ),
     "env file and workflow": (lambda c: (commit(c, ".env", "A=1\n"), commit(c, WF + "new.yml", "on: push\n")), {}),
     "forced dependency": (lambda c: commit(c, "package.json", '{\n  "overrides": {\n    "x": "1.0.0"\n  }\n}\n'), {}),
     "workflow": (lambda c: commit(c, WF + "new.yml", "on: push\n"), {}),
@@ -244,6 +248,51 @@ class PublishPathTests(unittest.TestCase):
                         },
                         {"<NEW>"},
                     )
+
+
+class EnvHistoryTests(unittest.TestCase):
+    """Runner.env_history: a push publishes each commit, so each one counts."""
+
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.repo = Path(tmp.name)
+        git(self.repo, "init", "-q", "-b", "main")
+        commit(self.repo, "README.md")
+        git(self.repo, "switch", "-q", "-c", "work")
+
+    def problems(self, *revs):
+        return runner.Runner.__new__(runner.Runner).env_history(self.repo, *(revs or ("work", "^main")))
+
+    def test_a_token_in_a_template_taken_back(self):
+        commit(self.repo, ".env.example", "KEY=\n")
+        self.assertEqual(self.problems(), [])
+        commit(self.repo, ".env.example", "KEY=ghp_" + "a1B2" * 9 + "\n")
+        commit(self.repo, ".env.example", "KEY=\n")
+        self.assertIn("looks like a real token", "".join(self.problems()))
+
+    def test_a_first_commit(self):
+        git(self.repo, "switch", "-q", "--orphan", "other")
+        commit(self.repo, ".env.example", "KEY=ghp_" + "a1B2" * 9 + "\n")
+        self.assertEqual(len(self.problems("other", "^main")), 1)
+
+    def test_a_merge(self):
+        commit(self.repo, "a.py")
+        git(self.repo, "switch", "-q", "main")
+        commit(self.repo, ".env")  # already public, so it's no reason to refuse the work
+        git(self.repo, "switch", "-q", "work")
+        git(self.repo, "merge", "-q", "--no-commit", "main")
+        git(self.repo, "commit", "-qm", "merge")
+        self.assertEqual(self.problems(), [])
+        commit(self.repo, "b.py")
+        git(self.repo, "switch", "-q", "main")
+        commit(self.repo, "c.py")
+        git(self.repo, "switch", "-q", "work")
+        git(self.repo, "merge", "-q", "--no-commit", "main")
+        commit(self.repo, ".env.local")  # added by the merge itself
+        git(self.repo, "rm", "-q", ".env.local")
+        git(self.repo, "commit", "-qm", "gone")
+        self.assertEqual(["`.env.local`" in p for p in self.problems()], [True])
 
 
 if __name__ == "__main__":

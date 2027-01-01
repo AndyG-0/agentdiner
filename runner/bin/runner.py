@@ -5488,11 +5488,7 @@ class Runner:
             return False
         if not allow_wf and self.touches_workflows(mirror, base, sha):
             return False
-        for c in run([*git, "rev-list", "--no-merges", f"{base}..{sha}"]).stdout.split():
-            files = git_paths(mirror, "diff-tree", "--root", "--no-commit-id", "-r", c)
-            if self.env_check(mirror, f"{c}^", c, files):
-                return False
-        return True
+        return not self.env_history(mirror, sha, f"^{base}")
 
     @staticmethod
     def touches_workflows(mirror: Path, base: str, ref: str) -> bool:
@@ -5521,6 +5517,20 @@ class Runner:
                 diff = file_diff(mirror, base, ref, f)
                 added[f] = "\n".join(ln[1:] for ln in diff.splitlines() if ln.startswith("+") and not ln.startswith("+++"))
         return env_problems(files, added)
+
+    def env_history(self, mirror: Path, *revs: str) -> list[str]:
+        """env_problems() for each commit of its own, because a push publishes them all, also what a later one takes
+        back. Of a merge, only what it changes itself: files that differ from every parent."""
+        out: dict[str, None] = {}
+        for c in run(["git", "-C", mirror, "rev-list", *revs]).stdout.split():
+            files = git_paths(mirror, "diff-tree", "--root", "--no-commit-id", "-r", "-c", c)
+            added = {}
+            for f in filter(is_env_template, files):
+                diff = run(["git", "--literal-pathspecs", "-C", mirror, "show", "--format=", "-m", "--first-parent", c,
+                            "--", f]).stdout
+                added[f] = "\n".join(ln[1:] for ln in diff.splitlines() if ln.startswith("+") and not ln.startswith("+++"))
+            out.update(dict.fromkeys(env_problems(files, added)))
+        return list(out)
 
     def dependency_check(self, task: Task, mirror: Path, base: str, ref: str, files: list[str]) -> list[str]:
         """dependency_override_problems() for base..ref. Only for maintenance work: a queue issue is the owner's own
@@ -6630,7 +6640,11 @@ class Runner:
         passed; None: untested). `files` is the PR's whole diff. What counts as a workflow change differs between a new
         branch and a follow-up, so the caller decides that, and words the refusal. The tests run last, and only on
         commits that nothing else refuses."""
-        if bad := self.env_check(mirror, base, ref, files):
+        bad = self.env_check(mirror, base, ref, files)
+        default = f"refs/heads/{self.default_branch(task.repo)}"
+        bad += [f"{p} (a later commit takes it back, but a push publishes every commit)"
+                for p in self.env_history(mirror, ref, f"^{base}", f"^{default}") if p not in bad]
+        if bad:
             return "environment", "of environment files:\n\n" + "\n".join(f"- {p}" for p in bad), None
         if bad := self.dependency_check(task, mirror, base, ref, files):
             return "dependency", ("it forces a transitive dependency (MAINTENANCE.md, Dependency policy):\n\n"

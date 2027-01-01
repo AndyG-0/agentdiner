@@ -271,6 +271,29 @@
   "state": {},
   "pinned": []
  },
+ "maintenance: env file, taken back": {
+  "returned": [
+   "rejected",
+   ""
+  ],
+  "cause": "environment",
+  "did": [
+   [
+    "file_proposed",
+    [
+     "p"
+    ]
+   ],
+   [
+    "propose_lessons",
+    [
+     "l"
+    ]
+   ]
+  ],
+  "state": {},
+  "pinned": []
+ },
  "maintenance: env file and workflow": {
   "returned": [
    "rejected",
@@ -791,6 +814,39 @@
     "comment",
     12,
     "@octo-owner I made changes but did not open a PR, because of environment files:\n\n- `.env` is an environment file; only templates (.example, .sample, .template, .dist) may be committed\n\nLogs: `ROOT/logs`. Reply on this issue with guidance and I'll try again."
+   ],
+   [
+    "set_state",
+    12,
+    "blocked"
+   ]
+  ],
+  "state": {},
+  "pinned": []
+ },
+ "issue: env file, taken back": {
+  "returned": [
+   "blocked",
+   ""
+  ],
+  "cause": "environment",
+  "did": [
+   [
+    "file_proposed",
+    [
+     "p"
+    ]
+   ],
+   [
+    "propose_lessons",
+    [
+     "l"
+    ]
+   ],
+   [
+    "comment",
+    12,
+    "@octo-owner I made changes but did not open a PR, because of environment files:\n\n- `.env` is an environment file; only templates (.example, .sample, .template, .dist) may be committed (a later commit takes it back, but a push publishes every commit)\n\nLogs: `ROOT/logs`. Reply on this issue with guidance and I'll try again."
    ],
    [
     "set_state",
@@ -1529,6 +1585,56 @@
     "o/app",
     7,
     "@octo-owner I made changes but did not push them, because of environment files:\n\n- `.env` is an environment file; only templates (.example, .sample, .template, .dist) may be committed\n\nLogs: `ROOT/logs` on the server. Reply on this PR with guidance and I'll try again."
+   ],
+   [
+    "comment",
+    12,
+    "I couldn't finish acting on your comment. See my reply on the PR: https://github.com/o/app/pull/7"
+   ],
+   [
+    "set_state",
+    12,
+    "blocked"
+   ]
+  ],
+  "state": {
+   "followups.json": {
+    "o/app#7": {
+     "ci_sha": "before",
+     "fixes_used": 1,
+     "feedback_at": "2026-12-25T03:00:00+00:00"
+    }
+   }
+  },
+  "pinned": []
+ },
+ "follow-up: env file, taken back": {
+  "returned": [
+   "blocked",
+   "https://github.com/o/app/pull/7"
+  ],
+  "cause": "environment",
+  "did": [
+   [
+    "file_proposed",
+    [
+     "p"
+    ]
+   ],
+   [
+    "propose_lessons",
+    [
+     "l"
+    ]
+   ],
+   [
+    "stop_review_fixes"
+   ],
+   [
+    "pr_comment",
+    "o/app",
+    7,
+    "@octo-owner I made changes but did not push them, because of environment files:\n\n- `.env` is an environment file; only templates (.example, .sample, .template, .dist) may be committed (a later commit takes it back, but a push publishes every commit)\n\nLogs: `ROOT/logs` on the server. Reply on this PR with guidance and I'll try again."
    ],
    [
     "comment",
@@ -2390,6 +2496,46 @@
     "o/app",
     7,
     "@octo-owner I made changes but did not push them, because of environment files:\n\n- `.env` is an environment file; only templates (.example, .sample, .template, .dist) may be committed\n\nLogs: `ROOT/logs` on the server. Reply on this PR with guidance and I'll try again."
+   ]
+  ],
+  "state": {
+   "followups.json": {
+    "o/app#7": {
+     "ci_sha": "before",
+     "fixes_used": 1,
+     "feedback_at": "2026-12-25T03:00:00+00:00"
+    }
+   }
+  },
+  "pinned": []
+ },
+ "follow-up without an issue: env file, taken back": {
+  "returned": [
+   "blocked",
+   "https://github.com/o/app/pull/7"
+  ],
+  "cause": "environment",
+  "did": [
+   [
+    "file_proposed",
+    [
+     "p"
+    ]
+   ],
+   [
+    "propose_lessons",
+    [
+     "l"
+    ]
+   ],
+   [
+    "stop_review_fixes"
+   ],
+   [
+    "pr_comment",
+    "o/app",
+    7,
+    "@octo-owner I made changes but did not push them, because of environment files:\n\n- `.env` is an environment file; only templates (.example, .sample, .template, .dist) may be committed (a later commit takes it back, but a push publishes every commit)\n\nLogs: `ROOT/logs` on the server. Reply on this PR with guidance and I'll try again."
    ]
   ],
   "state": {
