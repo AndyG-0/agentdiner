@@ -1,4 +1,4 @@
-"""Tests for which agent CLI gets a task (docs/manual.md, "Several agent CLIs"), and for the limits of each."""
+"""Tests for which agent CLI gets a task (docs/reference/agent-clis.md), and for the limits of each."""
 
 import datetime as dt
 import json

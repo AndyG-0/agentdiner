@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Install (or update) the dashboard's systemd user units. Run as the runner's user; safe to re-run. It creates the
-# password on the first run and keeps it afterwards. See docs/manual.md, "Dashboard".
+# password on the first run and keeps it afterwards. See docs/guides/dashboard.md.
 # Usage: install-dashboard.sh [--new-password]
 set -euo pipefail
 home="${CLAUDE_RUNNER_HOME:-/srv/claude-runner}"

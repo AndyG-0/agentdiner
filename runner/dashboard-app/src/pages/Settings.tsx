@@ -149,6 +149,8 @@ function Runners() {
               {r.problems.map((p) => <div key={`${p.id} ${p.cli} ${p.text}`} className="problem">
                 <div>{p.text}</div>
                 <Fix hint={p.hint} command={p.command} what={p.text} />
+                <div className="quiet"><SafeLink
+                  url={`${status.version.source}/blob/main/docs/guides/fix-a-runner.md#${p.id}`}>More about this problem</SafeLink></div>
               </div>)}
               {several && <div className="bar">
                 {removing === r.name ? <>
@@ -171,7 +173,7 @@ function Runners() {
       {made && <ShownOnce title={`The join code for ${made.name}`} label="Join code" value={`app/agentdiner worker join ${made.code}`}
         onDone={() => setMade(null)}>
         Run this on {made.name} within 15 minutes, as its own user for this. <SafeLink
-          url={`${status.version.source}/blob/main/docs/manual.md#more-runners`}>The manual</SafeLink> says how to set that up first. It works once and isn't shown again. Whoever has it can take part in your tasks.
+          url={`${status.version.source}/blob/main/docs/guides/more-runners.md`}>The guide</SafeLink> says how to set that up first. It works once and isn't shown again. Whoever has it can take part in your tasks.
       </ShownOnce>}
       <form onSubmit={(e) => void add(e)}>
         <h3>Add a runner</h3>
