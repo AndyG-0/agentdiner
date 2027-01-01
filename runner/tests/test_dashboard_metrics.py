@@ -81,12 +81,21 @@ class Reports(unittest.TestCase):
         self.assertEqual(got["start"], "2026-12-14T07:00:00Z")
 
     def test_outcomes(self) -> None:
-        ends = ("review", "review (workflow token)", "reviewed", "no-op", "blocked (setup)", "usage_limit", "timeout")
+        ends = (
+            "review",
+            "review (workflow token)",
+            "reviewed",
+            "no-op",
+            "blocked (setup)",
+            "usage_limit",
+            "timeout",
+            "runner-lost",
+        )
         for i, outcome in enumerate(ends):
             self.task(i + 1, outcome, effort="bug")
         self.task(20, "review", task_kind="followup", effort="bug")
         got = self.report()
-        bug = {"kind": "bug", "pr": 2, "done": 2, "blocked": 1, "limit": 1, "failed": 1}
+        bug = {"kind": "bug", "pr": 2, "done": 2, "blocked": 1, "limit": 2, "failed": 1}
         self.assertEqual(got["kinds"], [bug, {**dict.fromkeys(bug, 0), "kind": "followup", "pr": 1}])
         self.assertEqual((got["totals"]["tasks"], got["totals"]["prs"]), (7, 2))
 

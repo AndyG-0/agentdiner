@@ -45,7 +45,7 @@ def outcome_group(outcome: str) -> str:
         return "pr"
     if outcome.startswith(("blocked", "gave up", "workflow-review", "needs_input")):
         return "blocked"
-    if outcome.startswith("usage_limit"):
+    if outcome.startswith(("usage_limit", "runner-lost")):  # both are due again
         return "limit"
     failed = ("failed", "timeout", "runner-error", "review-error", "rejected")
     return "failed" if outcome.startswith(failed) else "done"
@@ -223,7 +223,7 @@ class Report:
 
     @staticmethod
     def finished(tasks: list[dict]) -> int:
-        """A task that a usage limit stopped goes on later, and counts then."""
+        """A task that a usage limit stopped, or whose runner went away, goes on later, and counts then."""
         return sum(t["group"] != "limit" for t in tasks)
 
     def finished_with(self, tasks: list[dict]) -> dict:

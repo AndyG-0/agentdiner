@@ -66,6 +66,8 @@ Contents: [How it works](#how-it-works) · [Safety model](#safety-model) · [Usi
    run next to the first, for the work on several runners, which isn't finished: don't use it yet. What each works on
    is in `state/claims.json`, and two never work on the same repo at once.)
 3. **Recover.** An issue left `in-progress` by a crash or reboot is marked `blocked` with a comment. It is not retried.
+   What another runner worked on when it went away goes back to `ready` instead; after two such losses, that runner
+   doesn't get the task again unless you chose it for the task.
 4. **Pick**, deterministically: [follow-ups](#pr-follow-ups) on the open PRs of `run-now` issues first (your review
    feedback, failed CI, merge conflicts), then `run-now` issues, then follow-ups on the bot's other open PRs,
    then new work: standards uplifts, then `ready` issues (security, bugs, features, maintenance), then due maintenance
@@ -194,6 +196,7 @@ the work.
 | **`run-now`** | **Run it at the next timer fire (within 15 min), even outside the burn window.** Works alone or with `ready`; on a `proposed` issue it also approves it. It uses this week's capacity right away. Added during a pause, it [overrides the pause](#run-one-task-during-a-pause) for this issue; added before, it waits. Usage-limit cooldowns still apply. |
 | `allow-workflows` | Lets this issue, and follow-ups on its PR, change `.github/workflows/` (only if you add it). Not needed on repos with `allow_workflows = true`. The change is still held for `approve-workflows`. |
 | `cli:<name>` | The agent CLI for this issue's runs, such as `cli:claude` (only if you add it): see [Several agent CLIs](#several-agent-clis). |
+| `runner:<name>` | The only runner that may work on this issue, such as `runner:big-pc`, or `runner:local` for the server itself (only if you add it). The issue waits while that runner is away. Not in use until more than one runner can be set up. |
 | `model:opus` / `model:sonnet` | The model for this issue's runs, instead of the configured one (only if you add it): see [Which model runs what](#which-model-runs-what). |
 | `workflow-review` | Set by the runner: a workflow change is held, not pushed. Review the diff in the last comment. |
 | `approve-workflows` | You add it to push exactly the held commit. Nothing else is needed. The agent does not run again, so this also works outside the burn window and during a usage-limit cooldown. During a pause, only a commit for a PR that is already open is pushed, and with `mode: stop` none. |
@@ -1054,7 +1057,7 @@ tasks, so an edit takes effect within one task.
 | File | What's in it |
 |---|---|
 | `config.toml` | `[preview]` (per-PR previews); `[edge]` (edge copies); `[standards]`; `[issues]` (closing issues, status comments, queueing low-risk proposals); `[automerge]` (with the auto-merge levels per kind of work) and `[digest]` (see [Reviewing fast](#reviewing-fast)); `[tasks]` (see [Where tasks live](#where-tasks-live)); `[notify]` (see [Notifications](#notifications)); owner and bot logins; limits (turns, timeout, PR cap); `[cli]`, with the login, pinned version and burn window of each agent CLI (see [Several agent CLIs](#several-agent-clis)) and its model, also per kind of work (see [Which model runs what](#which-model-runs-what)); container caps; `[egress]` (see [What a run may reach](#what-a-run-may-reach)); `[followup]`; `[chat]` (see [Talking about a task](#talking-about-a-task)); `[dream]`. |
-| `repos.toml` | The allowlist. Per repo: `setup_cmd`, `test_cmd` (the clean re-run gate, mirroring CI minus e2e/docker/rust/mobile), `test_network` (see [Adding a repo](#adding-a-repo)), `egress` (see [What a run may reach](#what-a-run-may-reach)), extra `allowed_tools`, `maintenance`, `priority` (see [Repo priority](#repo-priority)), `e2e_ci` (the CI job that is the e2e gate, see [Previews](#previews)), `cli`, `cli_kinds` and `review` (see [Several agent CLIs](#several-agent-clis)), and `auto_merge` (overrides `[automerge.levels]` in `config.toml`). |
+| `repos.toml` | The allowlist. Per repo: `setup_cmd`, `test_cmd` (the clean re-run gate, mirroring CI minus e2e/docker/rust/mobile), `test_network` (see [Adding a repo](#adding-a-repo)), `egress` (see [What a run may reach](#what-a-run-may-reach)), extra `allowed_tools`, `maintenance`, `priority` (see [Repo priority](#repo-priority)), `e2e_ci` (the CI job that is the e2e gate, see [Previews](#previews)), `cli`, `cli_kinds` and `review` (see [Several agent CLIs](#several-agent-clis)), `runner` (the only runners that may work on it), and `auto_merge` (overrides `[automerge.levels]` in `config.toml`). |
 | `MAINTENANCE.md` | Maintenance items: cadence, mode and the instructions Claude gets. |
 | `STANDARDS.md` | The standard every repo is scored against, and how each gap gets fixed. |
 | `memory/` | Your preferences, approved lessons and per-repo notes, sent with every prompt (see [Memory](#memory)). |
@@ -1298,7 +1301,7 @@ The dashboard's **Metrics** page (the chart icon at the top) shows the last 7, 3
 | Part | What it shows |
 |---|---|
 | Totals | Finished tasks, opened PRs, agent time and estimated cost, compared with the same number of days before once those are recorded |
-| Problem points | The tasks that stopped before they were done (failed, or waiting for you), by why: how many, how many in the period before, the time and cost of their runs, and the newest one. Stops by a usage limit don't count. |
+| Problem points | The tasks that stopped before they were done (failed, or waiting for you), by why: how many, how many in the period before, the time and cost of their runs, and the newest one. Stops by a usage limit, or because a runner went away, don't count. |
 | Tools agents couldn't use | Commands that the permission rules refused, or that aren't in the image: in how many runs, how often, in which repos, and the newest one. See below. |
 | Addresses agents asked for | What runs reached for on the network, those not on the list first: in how many runs, how often, in which repos, and the newest one. See [What a run may reach](#what-a-run-may-reach). |
 | Results over time | How tasks ended, per day (per week from 90 days on) |
@@ -1328,7 +1331,7 @@ The dashboard's **Metrics** page (the chart icon at the top) shows the last 7, 3
   run counts with that run and PR.
 - "Refused by a check" is for tasks without a record of which check it was.
 - A resumed session can report its earlier runs again. The page leaves those out when no number is lower than before.
-- A task that a usage limit stopped counts once it is finished, in the session in which it finished.
+- A task that a usage limit stopped, or whose runner went away, counts once it is finished, in the session in which it finished.
 
 `state/metrics.db` (SQLite, `runner/bin/metrics.py`) keeps one row for:
 

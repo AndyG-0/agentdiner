@@ -14,7 +14,7 @@ type Metrics = Schemas["Metrics"];
 const RANGES = [[7, "7 days"], [30, "30 days"], [90, "90 days"], [365, "1 year"]] as const;
 const ENDS: [keyof Omit<Schemas["MetricsKind"], "kind">, string, Colour][] = [
   ["pr", "PR", "blue"], ["done", "Done without a PR", "aqua"], ["blocked", "Needs you", "yellow"],
-  ["limit", "Stopped by a limit", "violet"], ["failed", "Failed", "rose"],
+  ["limit", "Interrupted", "violet"], ["failed", "Failed", "rose"],
 ];
 const RESULTS: [keyof Omit<Schemas["MetricsPrSource"], "source">, string, Colour][] = [
   ["merged", "Merged", "blue"], ["open", "Still open", "grey"], ["closed", "Closed without merging", "rose"],

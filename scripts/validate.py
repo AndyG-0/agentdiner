@@ -273,7 +273,7 @@ REPO_KEYS = {"setup_cmd": str, "test_cmd": str, "test_network": bool, "allowed_t
              "preview_profile": str, "e2e_ci": str, "coverage_cmd": str, "coverage_floor": (int, float, dict),
              "coverage_max_drop": (int, float), "preview_egress": list, "egress": list, "standards_na": list, "standards": bool,
              "edge_ports": dict, "edge_profile": str, "auto_merge": (str, dict), "priority": int,
-             "cli": (str, list), "cli_kinds": dict, "review": dict}
+             "cli": (str, list), "cli_kinds": dict, "review": dict, "runner": (str, list)}
 
 
 def is_level(value) -> bool:
@@ -362,6 +362,10 @@ def check_repos(cfg: dict) -> None:
                 err(where, f"{key} must be a {' or '.join(k.__name__ for k in kinds)}")
         for problem in routing.check_repo(name, entry, cfg, cli_kinds(items)):
             err(*problem.split(": ", 1))
+        chosen = entry.get("runner", [])
+        for runner_name in [chosen] if isinstance(chosen, str) else chosen if isinstance(chosen, list) else []:
+            if not isinstance(runner_name, str) or not runner.LANE_NAME.fullmatch(runner_name):
+                err(where, f"runner: {runner_name!r} is no name of a runner (lower-case letters, digits and -)")
         prio = entry.get("priority")
         if isinstance(prio, int) and not isinstance(prio, bool) and not 1 <= prio <= 99:
             err(where, "priority must be 1 (first) to 99 (last)")

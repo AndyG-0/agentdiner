@@ -123,8 +123,8 @@ pids_limit = 1024
 
 
 class PriorityTests(unittest.TestCase):
-    def problems(self, value):
-        toml = (validate.INSTANCE / "repos.toml").read_text() + f'\n[repo."o/x"]\npriority = {value}\n'
+    def problems(self, value, key="priority"):
+        toml = (validate.INSTANCE / "repos.toml").read_text() + f'\n[repo."o/x"]\n{key} = {value}\n'
         with tempfile.TemporaryDirectory() as d:
             for name in ("MAINTENANCE.md", "STANDARDS.md"):
                 (Path(d) / name).write_text((validate.ROOT / name).read_text())
@@ -132,7 +132,13 @@ class PriorityTests(unittest.TestCase):
             validate.errors.clear()
             with mock.patch.multiple(validate, ROOT=Path(d), INSTANCE=Path(d)):
                 validate.check_repos({})
-        return [e for e in validate.errors if "priority" in e]
+        return [e for e in validate.errors if key in e]
+
+    def test_runners(self):
+        for ok in ('"big-pc"', '["big-pc", "local"]'):
+            self.assertEqual(self.problems(ok, "runner"), [])
+        for bad in ("1", '"Big PC"', '["big-pc", 2]'):
+            self.assertEqual(len(self.problems(bad, "runner")), 1, bad)
 
     def test_range_and_type(self):
         for ok in ("1", "50", "99"):

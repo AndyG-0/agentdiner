@@ -32,7 +32,7 @@ export const taskStatus = (t: Pick<Schemas["Task"], "type" | "status">): [string
 
 const OUTCOMES: Record<string, string> = {
   review: "PR ready", usage_limit: "stopped by a usage limit", "no-op": "nothing to change",
-  "runner-error": "runner error", "review (workflow token)": "workflow change pushed",
+  "runner-error": "runner error", "runner-lost": "its runner went away", "review (workflow token)": "workflow change pushed",
 };
 /** How a run ended. `effort`: of its task, as a plan or an answer has no PR. */
 export const outcome = (name: string | null, effort?: string) =>
