@@ -54,7 +54,7 @@ export function PrItem({pr: p, local}: {pr: Schemas["StatusPr"] | Schemas["Pr"];
 }
 
 /** A finished run. Its activity log opens in place. */
-export function RunItem({run: r}: {run: Schemas["TaskRun"] | Schemas["FinishedRun"]}) {
+export function RunItem({run: r, effort}: {run: Schemas["TaskRun"] | Schemas["FinishedRun"]; effort?: Schemas["Effort"]}) {
   const cli = cliName(r.cli, useStatus().data?.clis);
   const [open, setOpen] = useState(false);
   const bad = r.needs_you || r.outcome === "runner-error";
@@ -64,7 +64,7 @@ export function RunItem({run: r}: {run: Schemas["TaskRun"] | Schemas["FinishedRu
       <div className="meta">
         {"effort" in r && <Effort effort={r.effort} />}<span>{clock(r.at)}</span>{r.minutes !== null && <span>{span(r.minutes)}</span>}
         {cli && <span>{cli}</span>}
-        <Tone tone={bad ? "bad" : r.outcome === "usage_limit" ? "warn" : ""}>{outcome(r.outcome)}</Tone>
+        <Tone tone={bad ? "bad" : r.outcome === "usage_limit" ? "warn" : ""}>{outcome(r.outcome, effort ?? ("effort" in r ? r.effort ?? "" : ""))}</Tone>
         {r.has_log && r.log && <button type="button" className="link" aria-expanded={open} onClick={() => setOpen(!open)}>
           {open ? "Hide activity" : "Activity"}
         </button>}

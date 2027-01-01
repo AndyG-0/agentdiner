@@ -78,7 +78,7 @@ Contents: [How it works](#how-it-works) · [Safety model](#safety-model) · [Usi
      issue and set its label. The PR starts with **How to test this** (the agent's `test_plan`), and with a
      **Startup or setup may have changed** banner when it touches a Containerfile, compose file, `.env.example`,
      Makefile, `dev.sh`, `.preview/` or migrations.
-   - Research answers go in a comment.
+   - Research answers and plans go in a comment.
    - Each run adds a row to `RUN_LOG.md`.
 8. **Loop.** `git pull` the config, then go back to step 1. The run stops when there's no more work,
    a usage limit is hit, or a PAUSE appears. It also stops when the pull changed `runner.py`, since the run would
@@ -152,13 +152,31 @@ window is closed.
 
 ### Adding a task (from your phone)
 
-GitHub app or mobile web → your queue repo → **New issue** → pick **Code task**, **Research task** or **New project**.
+GitHub app or mobile web → your queue repo → **New issue** → pick **Code task**, **Plan**, **Research task** or
+**New project**.
 The form sets `ready` and the type label. The next run inside the burn window picks it up.
 With tasks on the server, use **New task** on the [dashboard](#the-task-pages) instead: the same forms.
-Plain issues work too: add the `ready` and `code`/`research` labels, and put a line `repo: owner/name` in the body.
+Plain issues work too: add the `ready` and `code`/`plan`/`research` labels, and put a line `repo: owner/name` in the body.
 
 Good tasks are specific: what to change, where, and how you'll know it's done. A vague issue usually comes
 back `blocked` with a question, which costs one round trip.
+
+### Plans
+
+For larger work, have a plan made first. A **Plan** task reads the repo (read-only) and posts how it would do the work:
+the approach, the files to change, the steps and how to check them. It changes nothing.
+
+1. Read the plan. To change it, say what on the task and, on the dashboard, press **Continue**. On GitHub the comment
+   alone is enough. You get a complete new version.
+2. Approve it. On the dashboard, press **Approve plan**, or **Approve and run now**; you choose the kind of work and the
+   model there. On GitHub, add the `approve-plan` label. The type labels of the plan (`bug`, `security`, `chore`) go along.
+3. The runner files a code task with the plan as its text, queues it, and closes the plan with a link to it.
+
+Approving makes the plan your instruction to the next agent, so read it as if you had written it. You approve exactly the
+version you saw: the button is refused if a newer one came in, and the label if you added it before the newest version or
+commented after it. HTML comments and invisible characters in a plan are made visible or taken out. A plan waits as long
+as it takes; it is never closed as answered. One over 40,000 characters can't be approved: ask for a shorter one, or split
+the work.
 
 ### Labels
 
@@ -169,13 +187,14 @@ back `blocked` with a question, which costs one round trip.
 | `review` | A PR is open, or the answer is posted. Comment on the PR or the issue, or add `ready`, to have the bot work on it again (see [PR follow-ups](#pr-follow-ups)). The bot closes it for you: see [When an issue closes](#when-an-issue-closes). |
 | `blocked` | Read the last comment and reply on the issue (or on its PR): the reply alone starts the next attempt. Only your comments go into it. Adding `ready` works too, without a comment. |
 | `done` | Set by the bot when it closes the issue: its PR was merged, the work was already done, or its answer got no reply. To start again, reopen it and replace `done` with `ready`. |
-| `code` / `research` / `new-repo` | Task type. Research never commits; its answer goes in a comment. New project: see [New repos](#new-project-repos). |
+| `code` / `plan` / `research` / `new-repo` | Task type. Research never commits; its answer goes in a comment. Plan: see [Plans](#plans). New project: see [New repos](#new-project-repos). |
 | **`run-now`** | **Run it at the next timer fire (within 15 min), even outside the burn window.** Works alone or with `ready`; on a `proposed` issue it also approves it. It uses this week's capacity right away. Added during a pause, it [overrides the pause](#run-one-task-during-a-pause) for this issue; added before, it waits. Usage-limit cooldowns still apply. |
 | `allow-workflows` | Lets this issue, and follow-ups on its PR, change `.github/workflows/` (only if you add it). Not needed on repos with `allow_workflows = true`. The change is still held for `approve-workflows`. |
 | `cli:<name>` | The agent CLI for this issue's runs, such as `cli:claude` (only if you add it): see [Several agent CLIs](#several-agent-clis). |
 | `model:opus` / `model:sonnet` | The model for this issue's runs, instead of the configured one (only if you add it): see [Which model runs what](#which-model-runs-what). |
 | `workflow-review` | Set by the runner: a workflow change is held, not pushed. Review the diff in the last comment. |
 | `approve-workflows` | You add it to push exactly the held commit. Nothing else is needed. The agent does not run again, so this also works outside the burn window and during a usage-limit cooldown. During a pause, only a commit for a PR that is already open is pushed, and with `mode: stop` none. |
+| `approve-plan` | You add it to a finished plan: the runner files and queues a code task with it. See [Plans](#plans). |
 | `proposed` | Filed by the bot (from maintenance or the dream). Comment on it to ask questions: the bot answers within about 15 minutes, even outside the burn window, without starting the work. To approve it, add `ready` (runs in the window) or `run-now` (runs now). Or close it. Low-risk ones get `ready` by themselves: see [Proposals](#proposals). |
 | `needs-user` | A proposal only you can carry out (a GitHub setting, deleting branches, a key). It says what to do. Close it when it's done. |
 | `maintenance` / `dream` | Where a `proposed` issue came from. |
@@ -243,7 +262,7 @@ The groups, first to last. A group beats repo priority: a security fix for a P90
 | Standards uplifts | The bot's "Standards uplift" issues, once `ready`, together with the uplift PR runs ([Standards](#standards-one-bar-for-every-repo)). They skip the open-PR cap. |
 | Security | Label `security` |
 | Bugs | Label `bug` |
-| Features | Everything else, also `research`, `new-repo` and `release` |
+| Features | Everything else, also `plan`, `research`, `new-repo` and `release` |
 | Maintenance | Label `chore`. Not `maintenance`, which only says that a maintenance run found it. |
 
 With labels from several groups, the first group counts. The bot labels its own proposals; add the label yourself on
@@ -359,7 +378,7 @@ last comment there. What happens depends on the issue:
 | The issue… | What your comment does |
 |---|---|
 | has an open bot PR | Feedback on that PR, as above (same branch, new commits) |
-| has no open PR: a research answer, a `needs_input` question, a PR you merged or closed, "no changes needed" | The issue **runs again** with your comments as the newest instruction, as if relabelled `ready`. Code changes go on a new branch and PR. |
+| has no open PR: a research answer, a plan, a `needs_input` question, a PR you merged or closed, "no changes needed" | The issue **runs again** with your comments as the newest instruction, as if relabelled `ready`. Code changes go on a new branch and PR. |
 | is `proposed` (filed by the bot, not approved yet) | Answered at the next timer fire, **even outside the burn window** (only PAUSE and cooldowns hold it back). A **read-only discussion**: the bot answers your questions on the issue, and writes out a revised proposal if you asked for changes. It never commits, never changes labels and never starts the work. **You approve it by adding `ready` or `run-now`.** |
 
 So you can ask a follow-up question on a research answer, reply to "I need input", or question a proposal,
@@ -430,7 +449,7 @@ It closes queue issues itself (as "completed", with the `done` label and a comme
   changes, and closes the issue with the evidence. It stays in `review` if part is missing, the bot isn't sure, you
   commented during the run, or it has an open PR.
 - **It was answered with no PR** (research, or no changes for another reason) and you haven't replied for
-  `auto_close_days` (7).
+  `auto_close_days` (7). A plan stays open until you approve or close it.
 
 When **its PR is closed without merging**, the issue goes to `blocked` with a comment, and is never closed for you.
 Reply with what to change, or close it yourself. Settings: `[issues]` in `config.toml` (`close_on_merge`, `close_fixed`,
@@ -544,7 +563,7 @@ The goal: you read closely only what's risky, and the rest takes a minute or mer
   The Confidence comment says when it will merge. `cq:hold`, a comment or making it a draft stops it. It merges
   with `--match-head-commit`, and says so on the PR; the queue issue then closes as usual.
 - **A cap on open PRs:** a `ready` code issue waits while its repo has `max_open_prs_per_repo_issues` (4) open bot
-  PRs. Merging or closing one lets the next start. `run-now` skips the cap, and research isn't capped.
+  PRs. Merging or closing one lets the next start. `run-now` skips the cap, and research and plans aren't capped.
 - **Grouped dependency updates:** `deps-dependabot` runs weekly and combines the open Dependabot PRs (up to 10)
   into one bot PR, listing the ones it supersedes. It leaves out GitHub Actions bumps, because a maintenance run may
   not change workflows: merge those Dependabot PRs yourself.
@@ -625,7 +644,7 @@ suite, release channels (edge, optional test, stable) with promotion and generat
   - `fix: owner`: you do it (a GitHub setting, or `repos.toml`). These are flagged but never hold work back.
 - **The gate.** While a repo has gaps the bot can close, its new feature issues wait, with "held: standards uplift
   first" in the digest and the issue's status. Issues labelled `bug` or `security` (`hold_labels_exempt`), `run-now`,
-  research, follow-ups on open PRs and other maintenance still go ahead. `[standards] gate = false` turns it off.
+  research, plans, follow-ups on open PRs and other maintenance still go ahead. `[standards] gate = false` turns it off.
 - **Saying no.** Close the uplift PR without merging, or the uplift issue as *not planned*, and every item it covered
   is left alone for `decline_days` (90). After `max_attempts` (2) runs that leave an item unmet, it is left to you
   and stops holding work back.
@@ -824,7 +843,7 @@ the rules under [Labels](#labels) apply unchanged.
 | A PR | See the risk, checks, review, files and comments, and open the preview. **Comment**, **Hold** (adds `cq:hold`) and **Merge**. Diffs are read on GitHub. |
 
 - Tasks, runs and PRs are marked with the sort of work: standards uplift, security fix, bug fix, feature, maintenance,
-  research, new project or release. A code task without a type label counts as a feature.
+  research, plan, new project or release. A code task without a type label counts as a feature.
 - An approval counts only for the held commit you were shown. If it changed meanwhile, you're asked to look again.
 - Only a PR's page here counts as opened, not GitHub's. It is kept on the server, so your phone and computer agree.
 - **Merge** merges only the commit you were shown. If something isn't green, it asks a second time. A PR that changes
@@ -953,6 +972,7 @@ nothing is sent until the server has a topic. It only ever sends one of these se
 |---|---|
 | Something needs you | A task is blocked, gave up, or has a workflow commit waiting for your approval. |
 | A pull request is ready | A PR of the bot turned all green. |
+| A plan is ready | A plan task finished, and waits for your approval. |
 | An answer is ready | A research task finished, or a reply to your message is still unread after a minute. |
 
 The same message is sent at most once per 15 minutes. Setup (no restart needed):

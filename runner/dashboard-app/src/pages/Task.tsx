@@ -3,7 +3,7 @@ import {useQueryClient} from "@tanstack/react-query";
 import {useLocation, useNavigate} from "react-router";
 import {type Schemas, request} from "../api/client";
 import {useStatus, useTask} from "../api/queries";
-import {Effort, Field, ModelOptions, Note, Pending, Risk, Tone, nothing} from "../components/bits";
+import {Effort, Field, KindOptions, ModelOptions, Note, Pending, Risk, Tone, nothing} from "../components/bits";
 import {Activity} from "../components/Activity";
 import {CommentForm} from "../components/CommentForm";
 import {Copy} from "../components/Copy";
@@ -12,14 +12,14 @@ import {Markdown} from "../components/Markdown";
 import {SafeLink} from "../components/SafeLink";
 import {dropDraft, getDraft, setDraft} from "../lib/drafts";
 import {useSend, useTitle, useVisible} from "../lib/hooks";
-import {MODELS, type Model, despitePause, prLink, taskStatus} from "../lib/labels";
+import {type Kind, MODELS, type Model, despitePause, prLink, taskStatus} from "../lib/labels";
 import {clock} from "../lib/time";
 
 type Task = Schemas["TaskDetail"];
 type Action = Exclude<Task["actions"][number], "comment" | "edit">;
 type Edit = {title: string; body: string; version: number};
 
-type Button = [Exclude<Action, "approve_push" | "set_model"> | "edit", string];
+type Button = [Exclude<Action, "approve_push" | "approve_plan" | "set_model"> | "edit", string];
 const ACTIONS: Button[] = [
   ["queue", "Queue"], ["run_now", "Run now"], ["unqueue", "Take out of the queue"], ["close", "Close"], ["reopen", "Reopen"],
 ];
@@ -46,6 +46,7 @@ const CHAT_HINTS: Partial<Record<Task["status"], string>> = {
   idle: "Ask about it, or say \"go ahead\" to start the work.",
   closed: "A message doesn't reopen it.",
 };
+const PLAN_HINT = "Ask about the plan, or say what to change and press Continue: that writes a new version of it.";
 const EMPTY_FIELD = /^### [^\n]{1,100}\n\n_No response_\n*/gm;
 
 /** Tell the server that the user has seen the newest answer. */
@@ -100,6 +101,10 @@ export function TaskPage({n}: {n: number}) {
   const can = (action: Task["actions"][number]) => task.actions.includes(action);
   const act = (action: Action, more?: {sha?: string; model?: Model}) =>
     void send(() => request("post", "/tasks/{n}/actions", {params: {n}, body: {action, ...more}}));
+  const approvePlan = async (plan: {sha: string; effort: Kind; model: Model; run_now: boolean}) => {
+    const got = await send(() => request("post", "/tasks/{n}/actions", {params: {n}, body: {action: "approve_plan", ...plan}}));
+    if (got) void navigate(`/task/${got.number}`, {state: {said: got.message}});
+  };
   const {chat} = task;
   const run = status?.task?.url === task.url ? status.task : null;
   const goesOn = ["review", "blocked", "approve"].includes(task.status);
@@ -163,6 +168,8 @@ export function TaskPage({n}: {n: number}) {
       </section>
       {task.held && <Held held={task.held} busy={busy}
         onApprove={can("approve_push") && task.held.sha ? () => act("approve_push", {sha: task.held?.sha ?? ""}) : undefined} />}
+      {task.plan && <Plan key={task.plan.sha} plan={task.plan} busy={busy} runNow={despitePause("Approve and run now", status)}
+        onApprove={(more) => void approvePlan({sha: task.plan?.sha ?? "", ...more})} />}
       <div className="copy-all"><Copy text={conversation} label="Copy conversation" /></div>
       <ol className="timeline" aria-label="Conversation">
         <li className={`card comment${task.author === "You" ? " mine" : ""}`}>
@@ -170,7 +177,7 @@ export function TaskPage({n}: {n: number}) {
             <Copy text={() => asked} what="Copy the request" /></div>
           <Markdown text={asked} />
         </li>
-        {stream.map(({item: i, run: r}, at) => r ? <li key={r.log ?? `run${at}`} className="card run"><ul className="list"><RunItem run={r} /></ul></li>
+        {stream.map(({item: i, run: r}, at) => r ? <li key={r.log ?? `run${at}`} className="card run"><ul className="list"><RunItem run={r} effort={task.effort} /></ul></li>
           : i.kind === "event" ? <li key={i.id} className="event">{i.who} {i.text} <time>{clock(i.at)}</time></li>
           : <li key={i.id} className={`card ${i.kind}${i.who === "You" ? " mine" : ""}`}>
             <div className="meta">
@@ -200,7 +207,7 @@ export function TaskPage({n}: {n: number}) {
       <div ref={end} className="end" />
       {can("comment") && !editing && <CommentForm draftKey={`comment:${n}`} busy={busy} chat={chat.enabled}
         help={task.masked ? "Something that looks like a token is hidden here, so this text can't be edited."
-          : (chat.enabled ? CHAT_HINTS : HINTS)[task.status] ?? ""}
+          : task.plan ? PLAN_HINT : (chat.enabled ? CHAT_HINTS : HINTS)[task.status] ?? ""}
         onSend={async (text) => Boolean(
           await send(() => request("post", "/tasks/{n}/messages", {params: {n}, body: {text}})))} />}
     </div>
@@ -312,6 +319,32 @@ function Held({held: h, busy, onApprove}: {held: NonNullable<Task["held"]>; busy
       <ul>{h.files?.map((f) => <li key={f}><code>{f}</code></li>)}</ul>
       {h.tests_ok === false && <p className="error">The tests failed.</p>}
       {onApprove && <button type="button" className="primary" disabled={busy} onClick={onApprove}>Approve this commit</button>}
+    </section>
+  );
+}
+
+/** A plan that waits for approval. It shows the plan as plain text: that is exactly what the next agent gets. */
+function Plan({plan, busy, runNow, onApprove}: {
+  plan: NonNullable<Task["plan"]>; busy: boolean; runNow: string;
+  onApprove: (more: {effort: Kind; model: Model; run_now: boolean}) => void;
+}) {
+  const [effort, setEffort] = useState<Kind>("feature");
+  const [model, setModel] = useState<Model>("");
+  return (
+    <section className="card held" aria-label="Plan">
+      <h2>The plan is ready</h2>
+      <p>Approving it files a code task with this plan and closes this one. The agent that gets it follows it as your instructions.</p>
+      <details><summary>The plan as the agent gets it</summary><pre className="plan">{plan.text}</pre></details>
+      <Field label="Kind of work" help="Security and bug fixes run before features, maintenance after them.">
+        <select value={effort} onChange={(e) => setEffort(e.target.value as Kind)}><KindOptions /></select>
+      </Field>
+      <Field label="Model" help="Default: what the settings say for this kind of work.">
+        <select value={model} onChange={(e) => setModel(e.target.value as Model)}><ModelOptions /></select>
+      </Field>
+      <div className="bar">
+        <button type="button" className="primary" disabled={busy} onClick={() => onApprove({effort, model, run_now: false})}>Approve plan</button>
+        <button type="button" disabled={busy} onClick={() => onApprove({effort, model, run_now: true})}>{runNow}</button>
+      </div>
     </section>
   );
 }

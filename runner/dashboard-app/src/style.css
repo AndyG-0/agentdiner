@@ -88,6 +88,7 @@ main { margin-top: 10px; }
 .card { background: var(--card); border: 1px solid var(--line); border-radius: 10px; padding: 14px 16px; min-width: 0; }
 .stack { display: grid; gap: 14px; grid-template-columns: minmax(0, 1fr); max-width: 860px; }
 .narrow { max-width: 860px; }
+.plan { max-height: 480px; overflow-y: auto; white-space: pre-wrap; overflow-wrap: anywhere; }
 .grid { display: grid; gap: 14px; grid-template-columns: minmax(0, 1fr); align-items: start; }
 @media (min-width: 820px) {
   .grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }

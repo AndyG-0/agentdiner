@@ -316,6 +316,7 @@
                     "enum": [
                       "code",
                       "research",
+                      "plan",
                       "new-repo",
                       "release"
                     ]
@@ -556,6 +557,7 @@
                       "run_now",
                       "unqueue",
                       "approve_push",
+                      "approve_plan",
                       "allow_workflows",
                       "block_workflows",
                       "set_model",
@@ -567,7 +569,7 @@
                   },
                   "sha": {
                     "type": "string",
-                    "description": "For approve_push: the held commit you were shown."
+                    "description": "For approve_push: the held commit you were shown. For approve_plan: the plan's, from the task's plan."
                   },
                   "model": {
                     "type": "string",
@@ -576,7 +578,21 @@
                       "opus",
                       "sonnet"
                     ],
-                    "description": "For set_model. Empty: the configured one."
+                    "description": "For set_model, and for approve_plan: the new task's. Empty: the configured one."
+                  },
+                  "effort": {
+                    "type": "string",
+                    "enum": [
+                      "feature",
+                      "bug",
+                      "security",
+                      "maintenance"
+                    ],
+                    "description": "For approve_plan: the new task's. Default: feature."
+                  },
+                  "run_now": {
+                    "type": "boolean",
+                    "description": "For approve_plan: the new task doesn't wait for the burn window or a pause."
                   },
                   "comment": {
                     "type": "integer",
@@ -1710,6 +1726,7 @@
           "feature",
           "maintenance",
           "research",
+          "plan",
           "new-repo",
           "release"
         ],
@@ -1724,6 +1741,7 @@
           "feature",
           "maintenance",
           "research",
+          "plan",
           "new-repo",
           "release",
           ""
@@ -1752,6 +1770,7 @@
             "enum": [
               "code",
               "research",
+              "plan",
               "new-repo",
               "release"
             ]
@@ -1830,6 +1849,7 @@
             "enum": [
               "code",
               "research",
+              "plan",
               "new-repo",
               "release"
             ]
@@ -1959,6 +1979,7 @@
             "enum": [
               "code",
               "research",
+              "plan",
               "new-repo",
               "release"
             ]
@@ -2074,6 +2095,30 @@
             ],
             "description": "The commit that waits for your approval."
           },
+          "plan": {
+            "anyOf": [
+              {
+                "type": "object",
+                "properties": {
+                  "sha": {
+                    "type": "string"
+                  },
+                  "text": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "sha",
+                  "text"
+                ],
+                "additionalProperties": false
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The plan that waits for your approval. Approving it files a code task with this text."
+          },
           "actions": {
             "type": "array",
             "items": {
@@ -2083,6 +2128,7 @@
                 "run_now",
                 "unqueue",
                 "approve_push",
+                "approve_plan",
                 "allow_workflows",
                 "block_workflows",
                 "set_model",
@@ -2206,6 +2252,7 @@
           "github_url",
           "prs",
           "held",
+          "plan",
           "actions",
           "timeline",
           "seen",

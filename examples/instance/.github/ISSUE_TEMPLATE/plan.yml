@@ -1,0 +1,24 @@
+name: Plan
+description: Claude reads the repo and posts a plan. Approve it, and it becomes a code task.
+labels: ["plan", "ready"]
+body:
+  - type: input
+    id: repo
+    attributes:
+      label: Repository
+      description: owner/name, must be listed in repos.toml (it is cloned read-only)
+      placeholder: owner/name
+    validations:
+      required: true
+  - type: textarea
+    id: goal
+    attributes:
+      label: What you want
+      description: The result you are after, and why.
+    validations:
+      required: true
+  - type: textarea
+    id: constraints
+    attributes:
+      label: Constraints / out of scope
+      description: Optional. What the plan must keep to or leave alone.

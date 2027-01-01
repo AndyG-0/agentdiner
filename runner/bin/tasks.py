@@ -35,7 +35,7 @@ STATUS_MARKS = (STATUS_MARK, *(N.mark("status", old) for old in N.OLD_NAMES))
 GITHUB_TEXT_MAX = 60_000  # GitHub refuses a body or comment over 65,536 characters
 ISSUE_URL = re.compile(r"/issues/(\d+)$")
 # Labels that approve or start something. They count only when the owner adds them, so a move never carries them over.
-APPROVAL_LABELS = ("ready", "run-now", "allow-workflows", "approve-workflows")
+APPROVAL_LABELS = ("ready", "run-now", "allow-workflows", "approve-workflows", "approve-plan")
 IMPORT_FIELDS = "number,title,body,author,labels,comments,createdAt,updatedAt,closedAt,state,stateReason,url"
 
 

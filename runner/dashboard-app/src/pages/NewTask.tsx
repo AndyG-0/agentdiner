@@ -2,19 +2,17 @@ import {useRef, useState} from "react";
 import {useNavigate} from "react-router";
 import {type Schemas, request} from "../api/client";
 import {useForms, useStatus} from "../api/queries";
-import {Field, ModelOptions, Note, Pending} from "../components/bits";
+import {Field, KindOptions, ModelOptions, Note, Pending} from "../components/bits";
 import {useDraft} from "../lib/drafts";
 import {useSend, useTitle} from "../lib/hooks";
-import {EFFORTS, type Model, despitePause} from "../lib/labels";
+import {type Kind, type Model, despitePause} from "../lib/labels";
 
 type Type = Schemas["Task"]["type"];
-type Kind = Extract<Schemas["Effort"], "feature" | "bug" | "security" | "maintenance">;
 type Draft = {type: Type; effort?: Kind; model?: Model; title: string; fields: Record<string, string>};
 type FormField = Schemas["Form"]["fields"][number];
 const EMPTY: Draft = {type: "code", title: "", fields: {}};
-const KINDS: Kind[] = ["feature", "bug", "security", "maintenance"];
 const TITLES: Partial<Record<Type, string>> = {
-  code: "Show why a login failed", research: "Pick a PDF export library", "new-repo": "Plant watering tracker",
+  code: "Show why a login failed", plan: "Sign in with a passkey", research: "Pick a PDF export library", "new-repo": "Plant watering tracker",
 };
 
 export function NewTask() {
@@ -64,7 +62,7 @@ export function NewTask() {
         <p className="quiet">{form?.help}</p>
         {type === "code" && <Field label="Kind of work" help="Security and bug fixes run before features, maintenance after them.">
           <select value={draft.effort ?? "feature"} onChange={(e) => setDraft({...draft, effort: e.target.value as Kind})}>
-            {KINDS.map((k) => <option key={k} value={k}>{EFFORTS[k]}</option>)}
+            <KindOptions />
           </select>
         </Field>}
         {form?.fields.map((f) => (

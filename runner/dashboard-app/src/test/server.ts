@@ -82,7 +82,7 @@ export const task = (some: Partial<Schemas["Task"]> = {}): Schemas["Task"] => ({
 
 export const detail = (some: Partial<Schemas["TaskDetail"]> = {}): Schemas["TaskDetail"] => ({
   ...task(), body: "### Repository\n\nme/app\n\n### Notes\n\n_No response_\n\n### Task\n\nIt **fails**.", author: "You", version: 3,
-  github_url: null, prs: [], held: null, actions: ["run_now", "unqueue", "edit", "close", "comment"], timeline: [],
+  github_url: null, prs: [], held: null, plan: null, actions: ["run_now", "unqueue", "edit", "close", "comment"], timeline: [],
   seen: {comment: 0, event: 0}, runs: [], masked: false, addresses: [],
   chat: {enabled: true, state: "idle", log: "", wait: "", offer: "", start: ""}, ...some,
 });

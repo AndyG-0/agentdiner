@@ -69,6 +69,36 @@ FORMS: dict[str, dict[str, Any]] = {
             },
         ],
     },
+    "plan": {
+        "label": "Plan",
+        "help": "The agent reads the repo and posts a plan. Approve it, and it becomes a code task.",
+        "fields": [
+            {
+                "id": "repo",
+                "label": "Repository",
+                "required": True,
+                "kind": "repo",
+                "help": REPO_HELP,
+                "example": "owner/name",
+            },
+            {
+                "id": "goal",
+                "label": "What you want",
+                "required": True,
+                "kind": "text",
+                "help": "The result you are after, and why.",
+                "example": "Let people sign in with a passkey, next to the password. Existing accounts keep working.",
+            },
+            {
+                "id": "constraints",
+                "label": "Constraints / out of scope",
+                "required": False,
+                "kind": "text",
+                "help": "What the plan must keep to or leave alone.",
+                "example": "No new service. The mobile app comes later.",
+            },
+        ],
+    },
     "research": {
         "label": "Research",
         "help": "A question. The answer is posted on the task.",
@@ -184,6 +214,7 @@ EVENT_TEXT = {
     "needs-user": "marked it as something only you can do",
     "workflow-review": "held a workflow change for approval",
     "approve-workflows": "approved the held commit",
+    "approve-plan": "approved the plan",
     "allow-workflows": "allowed workflow changes",
     "model:opus": "chose the model Opus",
     "model:sonnet": "chose the model Sonnet",
@@ -212,6 +243,7 @@ class Desk:
 
     def __init__(self, store: Any, queue: Path, state: Path, chat: bool = False, preview_host: str = ""):
         self.store, self.queue, self.state = store, queue, state
+        self.plans = R.Plans(state)
         self.preview_host = preview_host  # the server's address, for the bot's links on PR pages
         self.chat = chat  # [chat] enabled: `runner.py --chat` answers messages
 
@@ -322,6 +354,8 @@ class Desk:
         events, held = self.store.events(number), self.held()
         row, labels = self.row(task, held, self.store.unread()), label_names(task)
         rec = held.get(str(number)) if row["status"] in ("approve", "queued") else None
+        actions = self.actions(row, labels)
+        plan = self.plans.get(number) if "approve_plan" in actions else None
         return {
             **row,
             "body": task["body"],
@@ -334,7 +368,8 @@ class Desk:
                 if row["repo"]
             ],
             "held": {k: rec.get(k) for k in ("sha", "repo", "branch", "files", "tests_ok")} if rec else None,
-            "actions": self.actions(row, labels) + (["undo_start"] if self.pending_start(number) else []),
+            "plan": {"sha": plan["sha"], "text": plan["text"]} if plan else None,
+            "actions": actions + (["undo_start"] if self.pending_start(number) else []),
             "timeline": self.timeline(number, task["comments"], events),
             "chat": self.chat_state(number, row, labels),
             "addresses": self.addresses(row),
@@ -422,6 +457,8 @@ class Desk:
             out.append("comment")
         if row["status"] != "closed" and row["type"] in ("code", "new-repo"):
             out.append("block_workflows" if R.ALLOW_WORKFLOWS in labels else "allow_workflows")
+        if row["status"] == "review" and row["type"] == "plan" and self.plans.get(row["number"]):
+            out.append("approve_plan")
         if row["status"] != "closed" and row["type"] != "release":  # a release doesn't run Claude
             out.append("set_model")
         return out
@@ -782,6 +819,27 @@ class Desk:
         self.store.reopen(number)
         self.store.label(number, remove=f"done,ready,{R.RUN_NOW}")  # nothing starts until the owner says so
         return "Reopened. Press Queue to start it.", False
+
+    def approve_plan(self, number: int, data: dict) -> tuple[int, str]:
+        """File and queue the code task that carries out a plan. Returns (its number, what to tell the owner)."""
+        effort, model = data.get("effort", "feature"), self.model(data.get("model", ""))
+        if effort not in list(EFFORTS):
+            raise Refused("Bad request.", 400)
+        task = self.view(number)
+        if "approve_plan" not in task["actions"]:
+            raise Refused("The task has changed meanwhile, so that isn't possible any more.")
+        self.check_repo(task["repo"], "code")
+        self.store.undo_start(number)
+        now = data.get("run_now") is True
+        labels = ["code", "ready", EFFORTS[effort], MODELS[model], R.RUN_NOW if now else ""]
+        try:
+            filed = self.plans.file(
+                self.store, task, task["repo"], str(data.get("sha")), [n for n in labels if n], self.store.owner
+            )
+        except LookupError:
+            raise Refused("The plan has changed. Read the new one first.") from None
+        R.close_plan(self.store, number, filed)
+        return filed, f"Approved. Task {filed} carries out the plan."
 
     def edit(self, task: dict, data: dict) -> str:
         title, body, version = clean(data.get("title")), clean(data.get("body")), data.get("version")

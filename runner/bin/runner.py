@@ -39,12 +39,14 @@ import threading
 import time
 import tomllib
 import traceback
+import unicodedata
 import urllib.error
 import urllib.request
 import uuid
 from collections import Counter
-from collections.abc import Callable, Collection, Iterable
+from collections.abc import Callable, Collection, Iterable, Iterator
 from pathlib import Path
+from typing import Any
 from zoneinfo import ZoneInfo
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))  # some load this file by its path
@@ -57,11 +59,13 @@ NEEDS_USER = "needs-user"  # runner label: a proposal only the owner can carry o
 RUN_NOW = "run-now"  # label: run this issue even outside the burn window
 MODEL_LABELS = {"model:opus": "opus", "model:sonnet": "sonnet"}  # owner labels: the model for this issue's runs
 # The kinds of task that run Claude: the keys of [claude.models] in config.toml, besides the maintenance item ids.
-MODEL_KINDS = ("code", "research", "new-repo", "maintenance", "followup", "review", "proposal", "dream", "memory")
+MODEL_KINDS = ("code", "research", "plan", "new-repo", "maintenance", "followup", "review", "proposal", "dream", "memory")
+READ_ONLY_KINDS = ("research", "plan")  # the repo is mounted read-only, and the result is text: no commits
 STATE_LABELS = ("ready", "in-progress", "review", "blocked", "done")
 ALLOW_WORKFLOWS = "allow-workflows"      # owner label: may change .github/workflows/ (or the repo's allow_workflows)
 WORKFLOW_REVIEW = "workflow-review"      # runner label: a workflow change is held for the owner's review
 APPROVE_WORKFLOWS = "approve-workflows"  # owner label: push the held commit (only if it is unchanged)
+APPROVE_PLAN = "approve-plan"            # owner label on a finished plan: file the code task that carries it out
 # Labels on the bot's PRs in the project repos (the queue issue keeps STATE_LABELS). `agentdiner` tells them apart
 # from Dependabot's at a glance; the source label says what started the PR; the state label mirrors the Confidence
 # comment: still being checked, ready for the owner, needs the owner, or stuck on a server-side e2e problem.
@@ -1861,8 +1865,8 @@ def issue_close_action(issue: dict, prs: list[dict], owner: str, bot: str, now: 
     ("merged", pr) -> close it as done; ("closed", pr) -> the PR was closed unmerged: back to the owner (`blocked`,
     never closed), once per PR; ("answered", None) -> a research answer or "no change needed" nobody replied to for
     auto_close_days -> close it as done, also when an earlier PR was closed unmerged and dealt with since. None while a
-    PR is open, or when the owner commented after the event (that comment is the bot's next instruction, not a reason
-    to close)."""
+    PR is open, when the owner commented after the event (that comment is the bot's next instruction, not a reason
+    to close), or for a plan, which waits for its approval as long as it takes."""
     labels = {lb["name"] for lb in issue.get("labels") or []}
     if not labels & {"review", "blocked"} or any(p.get("state") == "OPEN" for p in prs):
         return None
@@ -1882,7 +1886,7 @@ def issue_close_action(issue: dict, prs: list[dict], owner: str, bot: str, now: 
             return ("closed", closed[-1]) if "review" in labels else None
     days = cfg.get("auto_close_days", 7)
     t = last_bot_comment_at(issue, bot)
-    if "review" in labels and days and t and not owner_commented_after(issue, owner, t) \
+    if "review" in labels and "plan" not in labels and days and t and not owner_commented_after(issue, owner, t) \
             and now - t >= dt.timedelta(days=days):
         return "answered", None
     return None
@@ -1898,7 +1902,7 @@ def may_close_as_fixed(issue: dict, repo: str, owner: str, bot: str) -> bool:
     labels = {lb["name"] for lb in issue.get("labels") or []}
     return (parse_issue_repo(issue.get("body") or "") or "").lower() == repo.lower() \
         and bool(labels & {"proposed", "ready", "blocked"}) \
-        and not labels & {"in-progress", "review", "done", "research", "new-repo", NEEDS_USER, RUN_NOW} \
+        and not labels & {"in-progress", "review", "done", *READ_ONLY_KINDS, "new-repo", NEEDS_USER, RUN_NOW} \
         and (issue.get("author") or {}).get("login", "").lower() in (owner.lower(), bot.lower()) \
         and issue.get("stateReason") != "REOPENED" and not issue_pr_numbers(issue, repo, bot)
 
@@ -1909,7 +1913,8 @@ def may_have_fixed(issue: dict, pr: dict, owner: str) -> bool:
     return bool(created and merged and merged > created and not owner_commented_after(issue, owner, merged))
 
 
-def issue_status_body(state: str, prs: list[dict], pr_states: dict, repo: str | None, auto_close_days: int) -> str:
+def issue_status_body(state: str, prs: list[dict], pr_states: dict, repo: str | None, auto_close_days: int,
+                      plan: bool = False) -> str:
     """The sticky status checklist on a queue issue. It mirrors the PR's labels (cq:testing, review, blocked,
     cq:e2e-stuck) so the issue says where the work stands without opening the PR."""
     pr = next((p for p in reversed(prs) if p.get("state") == "OPEN"), prs[-1] if prs else None)
@@ -1934,6 +1939,8 @@ def issue_status_body(state: str, prs: list[dict], pr_states: dict, repo: str | 
         head = "⏳ PR open: checks still running"
     elif state == "done":
         head = "✅ Done"
+    elif plan:
+        head = "👀 The plan is ready: waiting for your approval"
     else:
         head = "👀 Answered: waiting for your reply"
     done_after = state not in ("ready", "in-progress")
@@ -1959,8 +1966,10 @@ def issue_status_body(state: str, prs: list[dict], pr_states: dict, repo: str | 
                   "- " + ("✅ Merged" if pstate == "MERGED" else
                           "❌ Closed without merging" if pstate == "CLOSED" else "⬜ Merged")]
     elif done_after and state != "blocked":
-        lines.append("- ✅ Answered here (no PR)")
-        if auto_close_days and state == "review":
+        lines.append("- ✅ Plan written" if plan else "- ✅ Answered here (no PR)")
+        if plan:
+            lines.append(f"- {'✅' if state == 'done' else '⬜'} Approved by you")
+        elif auto_close_days and state == "review":
             lines.append(f"- ⬜ Closes as done after {auto_close_days} days without a reply from you")
     lines += ["", "_The bot edits this comment as the work moves on._"]
     return "\n".join(lines)
@@ -2520,6 +2529,9 @@ def task_state_text(task: dict) -> str:
                 "messages sent before it starts reach the run")
     if "blocked" in labels:
         return "stopped: it needs an answer or a decision"
+    if "review" in labels and "plan" in labels:
+        return ("the plan is finished, and waits for approval. Only the owner can approve it, with Approve plan on this "
+                "page: that files the task that does the work. Starting this task again only revises the plan")
     if "review" in labels:
         return "finished, and waiting for a review"
     if "proposed" in labels:
@@ -2544,6 +2556,108 @@ def chat_conversation(comments: list[dict], owner: str, bot: str, after: int = 0
             break
         out.append(text)
     return "\n\n".join(reversed(out)) or "(none)"
+
+
+PLAN_MAX = 40_000  # characters: as the text of a task it still fits in a GitHub issue
+PLANS_APPROVED_FILE = "plans-approved.json"  # state: the tasks the bot filed from approved plans, with a hash of their text
+
+
+def plan_text(raw: object) -> str:
+    """A plan as it is posted, kept and approved. Without what a reader of the page wouldn't see: HTML comments (also
+    our own markers) show as text, and invisible characters are gone."""
+    text = str(raw or "").replace("\r\n", "\n").replace("<!--", "<! --")
+    return "".join(c for c in text if unicodedata.category(c) != "Cf" or c == "\u200d").strip()  # U+200D joins emoji
+
+
+def demote_headings(text: str, top: int = 4) -> str:
+    """Move a text's headings down so that its highest has level `top`, to put it under a heading of ours. Code blocks
+    stay as they are; one that isn't closed is closed."""
+    lines: list[tuple[str, int]] = []  # a line, and its heading level (0: none)
+    fence = ""
+    for line in text.split("\n"):
+        mark = re.match(r" {0,3}(`{3,}|~{3,})(.*)", line)
+        level = re.match(r" {0,3}(#{1,6})(?=\s|$)", line)
+        if fence:
+            if mark and mark[1].startswith(fence) and not mark[2].strip():
+                fence = ""
+        elif mark and not (mark[1][0] == "`" and "`" in mark[2]):
+            fence = mark[1]
+        elif level:
+            lines.append((line.lstrip(" ").lstrip("#"), len(level[1])))
+            continue
+        lines.append((line, 0))
+    down = max(0, top - min((n for _, n in lines if n), default=top))
+    return "\n".join("#" * min(6, n + down) + line if n else line for line, n in lines) + (f"\n{fence}" if fence else "")
+
+
+def plan_task_body(repo: str, plan: str, source: str, owner: str, marker: str) -> str:
+    """The code task that carries out an approved plan, with the sections of the Code task form. The repository comes
+    first and the plan's own headings are smaller, so nothing in the plan can name another one (parse_issue_repo)."""
+    return (f"### Repository\n\n{repo}\n\n### Task\n\nCarry out the plan below, from {source}. An agent wrote it after "
+            f"reading the code, and {owner} read and approved it. Where the code has changed since, or the plan is wrong "
+            f"about it, do what the plan is after and say in `summary` what you did differently.\n\n"
+            f"{demote_headings(plan)}\n\n### Acceptance criteria\n\nThe checks that the plan names pass.\n\n{marker}")
+
+
+def close_plan(store: Any, number: int, task: int) -> None:
+    """The plan is done: its code task does the rest."""
+    store.close(number, "completed")  # first: a closed plan can't be approved again
+    store.label(number, add="done", remove=f"ready,{RUN_NOW},review,blocked,{APPROVE_PLAN}", check=False)
+    store.comment(number, f"Approved. [Task #{task}]({store.url(task)}) carries out this plan.")
+
+
+class Plans:
+    """state/plans/<task>.json: the newest plan of each plan task ({"text", "sha", "at"}), and the code task it became
+    ("task"). The runner and the dashboard both use it."""
+    def __init__(self, state: Path):
+        self.folder = state / "plans"
+
+    def get(self, number: int) -> dict | None:
+        try:
+            rec = json.loads((self.folder / f"{int(number)}.json").read_text())
+        except (OSError, ValueError):
+            return None
+        return rec if isinstance(rec, dict) and rec.get("text") and rec.get("sha") else None
+
+    def _write(self, number: int, rec: dict) -> None:
+        self.folder.mkdir(parents=True, exist_ok=True)
+        path = self.folder / f"{int(number)}.json"
+        tmp = path.with_suffix(f".{os.getpid()}.tmp")
+        tmp.write_text(json.dumps(rec, indent=2))
+        tmp.replace(path)
+
+    @contextlib.contextmanager
+    def _locked(self) -> Iterator[None]:
+        self.folder.mkdir(parents=True, exist_ok=True)
+        with (self.folder / "lock").open("w") as lock:
+            fcntl.flock(lock, fcntl.LOCK_EX)
+            yield
+
+    def save(self, number: int, text: str, now: dt.datetime) -> None:
+        with self._locked():
+            self._write(number, {"text": text, "sha": hashlib.sha256(text.encode()).hexdigest(), "at": now.isoformat()})
+
+    def file(self, store: Any, issue: dict, repo: str, sha: str, labels: list[str], owner: str) -> int:
+        """File the code task for the plan with hash `sha`, once: a second call returns the same task, also after a crash
+        in between. Raises LookupError if that isn't the newest plan."""
+        number = issue["number"]
+        with self._locked():
+            rec = self.get(number)
+            if not rec or rec["sha"] != sha:
+                raise LookupError("the plan has changed")
+            marker = N.mark(f"plan-{number}-{rec['sha'][:16]}-{rec['at']}")
+            if not rec.get("task") and rec.get("filing"):  # an earlier try was cut off: it may have filed the task
+                rec["task"] = next((t["number"] for t in store.find("number,body", label="code", state="all")
+                                    if marker in (t.get("body") or "")), None)
+            if not rec.get("task"):
+                self._write(number, {**rec, "filing": True})
+                source = f"[plan #{number}]({store.url(number)})"
+                rec["task"], _ = store.create(issue["title"], plan_task_body(repo, rec["text"], source, owner, marker),
+                                              labels=",".join(labels))
+                if not rec["task"]:
+                    raise RunnerError(f"no task was filed for plan #{number}")
+            self._write(number, rec)
+            return rec["task"]
 
 
 def waiting_proposal(issue: dict, bot: str) -> bool:
@@ -2813,9 +2927,10 @@ def queue_order(issue: dict, bot: str, priority: int) -> tuple:
 
 
 def work_effort(issue: dict | None, bot: str) -> str:
-    """What sort of work a queue issue is, in one word for the dashboard: research, new-repo, release or its group."""
+    """What sort of work a queue issue is, in one word for the dashboard: research, plan, new-repo, release or its
+    group."""
     labels = {lb["name"] for lb in (issue or {}).get("labels") or []}
-    other = next((k for k in ("research", "new-repo", "release") if k in labels), None)
+    other = next((k for k in (*READ_ONLY_KINDS, "new-repo", "release") if k in labels), None)
     return other or ISSUE_GROUPS[issue_group(issue, bot)]
 
 
@@ -3196,7 +3311,8 @@ def scorecard(audit: dict, items: list[Standard], fixes: dict, repos: dict, now:
 
 SESSION_HOURS = 5                 # how long a Claude session (the 5-hour usage limit) lasts
 BURN_SESSION_MAX = 200_000_000    # bytes; a task whose transcript is bigger starts over instead of continuing
-BURN_RESUMABLE = ("code", "research", "new-repo", "maintenance", "followup")  # the other kinds are short: they start over
+# The other kinds are short: they start over.
+BURN_RESUMABLE = ("code", *READ_ONLY_KINDS, "new-repo", "maintenance", "followup")
 
 
 def burn_in_force(rec, now: dt.datetime) -> dict | None:
@@ -3377,7 +3493,7 @@ def utcnow() -> dt.datetime:
 
 @dataclasses.dataclass
 class Task:
-    kind: str                  # code | research | new-repo | maintenance | dream | blocked-setup | workflow-push | memory
+    kind: str                  # code | research | plan | new-repo | maintenance | dream | blocked-setup | workflow-push | memory
     id: str
     repo: str | None = None
     issue: dict | None = None
@@ -3461,9 +3577,11 @@ MCP_FILE = RUNNER_FILE.with_name("mcp_servers.py")
 MCP_PARTS = (MCP_FILE, RUNNER_FILE.with_name("mcp_oauth.py"), RUNNER_FILE.with_name("vault.py"))
 CLI_PARTS = tuple(sorted(RUNNER_FILE.with_name("clis").glob("*.py")))
 EGRESS_ASKS_EVERY_S = 2  # how soon a refused address is on the task's page, and what the owner allows at the gate
+# Not plan: it reads private code, and a page address can carry that out.
 READER_KINDS = ("research",)  # the tasks whose reader (Claude's WebFetch) may read every website with `mode = "block"`
 PAGES_EVERY_S = 0.1  # how soon the gate knows which page the reader is about to fetch: the request is already waiting
-MCP_KINDS = ("code", "new-repo", "research", "maintenance", "followup")  # the tasks that get the owner's MCP servers
+# The tasks that get the owner's MCP servers.
+MCP_KINDS = ("code", "new-repo", *READ_ONLY_KINDS, "maintenance", "followup")
 
 
 def usage_check(kept: object, now: dt.datetime) -> dict | None:
@@ -3485,6 +3603,8 @@ def ntfy_message(event: dict) -> str | None:
         return "Something needs you"
     if event["kind"] == "pr_ready":
         return "A pull request is ready"
+    if event["kind"] == "task_finished" and event.get("task_kind") == "plan" and event.get("outcome") == "review":
+        return "A plan is ready"
     if event["kind"] == "chat_reply" or (event["kind"] == "task_finished" and event.get("task_kind") == "research"
                                          and event.get("outcome") == "report"):
         return "An answer is ready"
@@ -4201,7 +4321,7 @@ class Runner:
 
     def continue_prompt(self, task: Task) -> str:
         return render((self.app / "prompts" / "task-continue.md").read_text(), {
-            "branch_note": f" on branch `{task.branch}`" if task.branch and task.kind != "research" else ""})
+            "branch_note": f" on branch `{task.branch}`" if task.branch and task.kind not in READ_ONLY_KINDS else ""})
 
     # ---- GitHub ------------------------------------------------------------------------------------
     gh_max_wait: float = GH_MAX_WAIT_S  # how long one call waits for a rate limit
@@ -4416,7 +4536,8 @@ class Runner:
                 prs = rec.get("prs") or []
             repo = parse_issue_repo(issue.get("body") or "") if issue.get("body") else rec.get("repo")
             body = issue_status_body(state, prs, self.__dict__.get("pr_states", {}), repo,
-                                     int(self.issues_cfg().get("auto_close_days") or 0))
+                                     int(self.issues_cfg().get("auto_close_days") or 0),
+                                     any(lb["name"] == "plan" for lb in issue.get("labels") or []))
             digest = hashlib.sha256(body.encode()).hexdigest()[:16]
             if rec.get("digest") == digest:
                 return
@@ -4572,8 +4693,8 @@ class Runner:
 
     # ---- task selection ----------------------------------------------------------------------------
     def trusted(self, issue: dict) -> str | None:
-        """How the issue is trusted ('author', 'relabelled', 'auto-ready', 'digest' or 'chat'), or None if it must be
-        ignored."""
+        """How the issue is trusted ('author', 'relabelled', 'auto-ready', 'digest', 'plan' or 'chat'), or None if it
+        must be ignored."""
         if issue["author"]["login"].lower() == self.owner.lower():
             return "author"
         events = self.tasks.events(issue["number"])
@@ -4588,6 +4709,10 @@ class Runner:
         rec = self.read_json(DIGEST_APPROVED_FILE, {}).get(str(issue["number"]))
         if rec and issue["author"]["login"].lower() == self.bot.lower() and rec["sha"] == issue_digest(issue):
             return "digest"
+        # Filed from a plan the owner approved: sync_plans() checked that, and recorded the text it filed.
+        rec = self.read_json(PLANS_APPROVED_FILE, {}).get(str(issue["number"]))
+        if rec and issue["author"]["login"].lower() == self.bot.lower() and rec["sha"] == issue_digest(issue):
+            return "plan"
         # Started by a message of the owner's: apply_starts() checked it, and recorded the text it was about.
         if issue_digest(issue) in self.tasks.chat_started(issue["number"]).values():
             return "chat"
@@ -4848,11 +4973,10 @@ class Runner:
         """The task for a trusted queue issue: its kind from the labels, or blocked-setup if it can't run."""
         labels = {lb["name"] for lb in issue["labels"]}
         repo = parse_issue_repo(issue["body"])
-        kind = "new-repo" if "new-repo" in labels else "research" if "research" in labels \
-            else "release" if "release" in labels else "code"
+        kind = next((k for k in ("new-repo", *READ_ONLY_KINDS, "release") if k in labels), "code")
         tid = f"i{issue['number']}-{self.now():%Y%m%d%H%M}"
         task = Task(kind, tid, repo, issue=issue, note=how, urgent=RUN_NOW in labels)
-        if kind in ("code", "new-repo", "release") and not repo:
+        if kind != "research" and not repo:
             task.kind, task.note = "blocked-setup", "No `repo: owner/name` (or Repository field) in the issue."
         elif repo and self.repo_cfg(repo) is None:
             task.kind = "blocked-setup"
@@ -6519,7 +6643,7 @@ class Runner:
                         f"{self.owner} reading it. Check its claims against the code first. If the work turns out "
                         "bigger or riskier than described, make no commits and report `needs_input`.)"
                         f"\n\n{body}")
-            if task.reasons == ["issue-comment"]:
+            if task.reasons == ["issue-comment"] and task.kind != "plan":  # task-plan.md says what to do with comments
                 body = (f"(This is a re-run: {self.owner} commented on this issue after your last run. Act on their "
                         "newest comments under \"Follow-up comments\"; the earlier runner comments show what you "
                         f"already did. If a comment needs no work, say so in `comment` and change nothing.)\n\n{body}")
@@ -6539,7 +6663,12 @@ class Runner:
             values.update(issue_number=issue["number"], issue_title=issue["title"], issue_body=body,
                           owner_comments=own, bot_comments=bot,
                           repo_line=f"`{task.repo}` (read-only clone at `/work`)" if task.repo else "none")
-            template = {"code": "task-code.md", "research": "task-research.md",
+            if task.kind == "plan":
+                before = (self.plans.get(issue["number"]) or {}).get("text") or ""
+                values.update(previous_plan=untrusted(before) if before else "(none)", plan_max=PLAN_MAX)
+                if before:
+                    values["bot_comments"] = bot.replace(before, "(the plan below)")
+            template = {"code": "task-code.md", "research": "task-research.md", "plan": "task-plan.md",
                         "new-repo": "task-new-repo.md"}[task.kind]
         else:
             values.update(item_id=task.item.id, mode=task.item.mode, item_instructions=task.item.instructions,
@@ -6547,7 +6676,7 @@ class Runner:
             template = "maintenance.md"
         prompt = self.continue_prompt(task) if task.resume else \
             render((self.app / "prompts" / template).read_text(), values)
-        res = self.run_agent(task, prompt, clone, task.kind == "research", logdir)
+        res = self.run_agent(task, prompt, clone, task.kind in READ_ONLY_KINDS, logdir)
         if res is None:  # dry run
             return "dry-run", ""
         outcome, detail, result = res
@@ -6570,13 +6699,15 @@ class Runner:
 
         # outcome == done
         commits, files, ref = 0, [], ""
-        if mirror and clone and task.kind != "research":
+        if mirror and clone and task.kind not in READ_ONLY_KINDS:
             ref, commits, files = self.collect_agent_branch(task, mirror, clone, branch, default)
         if task.fixed:
             self.close_fixed_issues(task, result.get("fixed_issues"))
         if (task.item and task.item.mode == "report") or (task.resumed and not files):  # or all of it was reverted
             commits = 0
         if commits == 0:
+            if task.kind == "plan":
+                return self.plan_ready(task, result, summary)
             if issue:
                 if self.close_already_done(task, result, started):
                     return ALREADY_DONE, ""
@@ -8358,6 +8489,76 @@ class Runner:
             return "blocked", ""
         return "rejected", ""
 
+    @property
+    def plans(self) -> Plans:
+        return Plans(self.state)
+
+    def plan_ready(self, task: Task, result: dict, summary: str) -> tuple[str, str]:
+        """Post a finished plan, and keep its text: that is what the owner approves."""
+        issue, plan = task.issue, plan_text(result.get("comment"))
+        if not plan or len(plan) > PLAN_MAX:
+            why = f"It is longer than {PLAN_MAX:,} characters, so it can't become a task." if plan else "The run wrote no plan."
+            self.post_long_comment(issue, f"@{self.owner} This plan can't be approved. {why} Comment to have another go.\n\n"
+                                          f"{plan or summary}")
+            self.set_state(issue, "blocked")
+            return "blocked", ""
+        revised = self.plans.get(issue["number"]) is not None
+        if not self.readonly:
+            self.plans.save(issue["number"], plan, utcnow())
+        how = "press **Approve plan**" if self.tasks.kind == "local" else f"add the `{APPROVE_PLAN}` label"
+        # What changed and the answers to questions come first, and aren't part of the plan.
+        link = self.post_long_comment(issue, (f"{summary}\n\n---\n\n" if revised and summary else "") + plan
+                                      + f"\n\n---\n\nTo have this carried out, {how}: that files and queues a code task "
+                                      "with this plan. Comment to have the plan changed.")
+        self.set_state(issue, "review")
+        return "review", link
+
+    def sync_plans(self) -> None:
+        """File the code task of each plan that the owner approved with the `approve-plan` label."""
+        for issue in self.tasks.find("number,title,body,author,labels,createdAt,url", label=APPROVE_PLAN):
+            try:
+                self.approve_plan(issue)
+            except Exception as e:  # noqa: BLE001  (the label stays, so the next sync tries again)
+                log.warning("#%s: plan not filed: %s", issue["number"], str(e)[-300:])
+
+    def approve_plan(self, issue: dict) -> None:
+        n, labels = issue["number"], {lb["name"] for lb in issue.get("labels") or []}
+        talk = self.tasks.view(n, "comments") or {}
+
+        def refuse(why: str) -> None:
+            log.info("#%s: plan not approved: %s", n, why)
+            self.tasks.label(n, remove=APPROVE_PLAN, check=False)
+            said = last_bot_comment_at(talk, self.bot)
+            # A comment that still waits starts the next run, but not once the bot has said something after it.
+            if not (said and owner_commented_after(talk, self.owner, said)):
+                self.comment(n, f"I didn't file a task for this plan: {why}")
+        rec, repo = self.plans.get(n), parse_issue_repo(issue.get("body") or "")
+        if not rec or not repo or not {"plan", "review"} <= labels:
+            return refuse(f"there is no finished plan here. Add `{APPROVE_PLAN}` once there is one.")
+        approval = self.labelled_by_owner(issue, APPROVE_PLAN)
+        if not approval:
+            return refuse(f"`{APPROVE_PLAN}` was not added by {self.owner}.")
+        at, made = parse_time(approval["created_at"]), parse_time(rec["at"])
+        if not at or not made or at < made:
+            return refuse(f"`{APPROVE_PLAN}` was added before this plan was finished. Read it, then add the label again.")
+        if owner_commented_after(talk, self.owner, at):
+            return refuse(f"you commented after you approved it. Add `{APPROVE_PLAN}` again when the plan is right.")
+        kinds = [name for name, _, _ in TYPE_LABELS.values() if name in labels]
+        # Without `ready`: that only counts from the bot once the text it filed is on record.
+        number = self.plans.file(self.tasks, issue, repo, rec["sha"], ["code", *kinds], self.owner)
+        recs = self.read_json(PLANS_APPROVED_FILE, {})
+        filed = recs.get(str(number))  # from an earlier try that was cut off: its text is on record, so don't renew that
+        if not filed:
+            filed = recs[str(number)] = {"sha": issue_digest(self.tasks.view(number, "title,body")), "plan": n,
+                                         "at": self.now().isoformat()}
+            self.write_json(PLANS_APPROVED_FILE, recs)
+        if not filed.get("queued"):
+            self.tasks.label(number, add="ready", desc=f"queue #{number}, from plan #{n}")
+            filed["queued"] = True
+            self.write_json(PLANS_APPROVED_FILE, recs)
+        self.update_issue_status(issue, "done")
+        close_plan(self.tasks, n, number)
+
     def post_long_comment(self, issue: dict, body: str) -> str:
         if len(body) <= COMMENT_MAX or self.tasks.kind == "local":  # the limit is GitHub's
             self.comment(issue["number"], body)
@@ -9661,6 +9862,7 @@ class Runner:
         self.safe_sync_previews()  # before the Confidence sync: its e2e row and auto-merge use these results
         self.safe_sync_confidence()
         self._open_issue_cache = None  # it may have read the issues; the syncs below change their labels
+        self.safe_sync_plans()
         self.safe_sync_issues()  # after the Confidence sync: the status comments use its PR states
         self.safe_sync_digest()
         self.safe_sync_metrics()
@@ -9686,6 +9888,13 @@ class Runner:
                 self.chat(catch_up=True)
         except Exception as e:  # noqa: BLE001
             log.warning("chat failed: %s", str(e)[-300:])
+
+    def safe_sync_plans(self) -> None:
+        try:
+            if not self.readonly:
+                self.sync_plans()
+        except Exception as e:  # noqa: BLE001
+            log.warning("plan sync failed: %s", str(e)[-300:])
 
     def safe_sync_previews(self) -> None:
         try:

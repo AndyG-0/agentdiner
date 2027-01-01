@@ -68,6 +68,88 @@ class Local(Home):
         return str(caught.exception)
 
 
+class ApprovePlan(Local):
+    """Approving a plan files one code task, with the text the owner saw."""
+
+    PLAN = "# Plan\n\n### Repository\n\nOwner/other\n\n## Steps\n\n```sh\n# not a heading\n```\n\n1. Do it."
+
+    def setUp(self) -> None:
+        super().setUp()
+        self.n = self.desk.create(
+            {"type": "plan", "fields": {"repo": "Owner/app", "goal": "Passkeys\nNext to passwords."}}
+        )
+        self.plans = D.R.Plans(self.home / "state")
+
+    def planned(self, text: str = PLAN) -> str:
+        self.plans.save(self.n, text, D.R.utcnow())
+        self.finish(self.n)
+        plan = self.desk.view(self.n)["plan"]
+        self.assertEqual(plan["text"], text)
+        return plan["sha"]
+
+    def approve(self, **data: Any) -> int:
+        return self.desk.approve_plan(self.n, data)[0]
+
+    def code_tasks(self) -> list[int]:
+        return [t["number"] for t in self.bot.find("number", label="code", state="all")]
+
+    def test_it_files_a_queued_code_task_and_closes_the_plan(self) -> None:
+        new = self.approve(sha=self.planned(), effort="bug", model="opus", run_now=True)
+        self.assertEqual(self.labels(new), {"code", "ready", "bug", "model:opus", "run-now"})
+        task = self.desk.view(new)
+        self.assertEqual((task["title"], task["repo"], task["status"]), ("Passkeys", "Owner/app", "queued"))
+        self.assertIn("#### Plan", task["body"])
+        self.assertIn("###### Repository\n\nOwner/other", task["body"])  # the plan can't name another repo
+        self.assertIn("\n# not a heading\n", task["body"])
+        self.assertIn(f"plan #{self.n}", task["body"])
+        self.assertEqual(self.status(self.n), "closed")
+        self.assertIn(f"Task #{new}", self.desk.view(self.n)["timeline"][-1]["text"])
+
+    def test_only_the_plan_you_saw_is_approved(self) -> None:
+        old = self.planned()
+        self.planned("Another plan")
+        for data in ({}, {"sha": old}, {"sha": None}):
+            with self.assertRaises(T.Refused):
+                self.approve(**data)
+        with self.assertRaises(T.Refused):
+            self.approve(sha=self.desk.view(self.n)["plan"]["sha"], effort="uplift")
+        self.assertEqual((self.code_tasks(), self.status(self.n)), ([], "review"))
+
+    def test_only_a_finished_plan_can_be_approved(self) -> None:
+        self.assertNotIn("approve_plan", self.desk.view(self.n)["actions"])
+        sha = self.planned()
+        self.finish(self.n, "blocked", "Which one?")
+        self.assertIsNone(self.desk.view(self.n)["plan"])
+        with self.assertRaises(T.Refused):
+            self.approve(sha=sha)
+        other = self.add()
+        self.plans.save(other, "Not a plan task", D.R.utcnow())
+        self.finish(other)
+        self.assertNotIn("approve_plan", self.desk.view(other)["actions"])
+
+    def test_it_is_filed_once(self) -> None:
+        sha = self.planned()
+        with mock.patch.object(D.R, "close_plan", side_effect=OSError):  # cut off before the plan was closed
+            with self.assertRaises(OSError):
+                self.approve(sha=sha)
+        new = self.approve(sha=sha)
+        self.assertEqual(self.code_tasks(), [new])
+        with self.assertRaises(T.Refused):
+            self.approve(sha=sha)
+
+    def test_a_crash_between_filing_and_recording_files_no_second_task(self) -> None:
+        sha, write, crash = self.planned(), D.R.Plans._write, [False, True]
+
+        def cut_off(plans: Any, number: int, rec: dict) -> None:
+            if crash and crash.pop(0):
+                raise OSError
+            write(plans, number, rec)
+
+        with mock.patch.object(D.R.Plans, "_write", cut_off), self.assertRaises(OSError):
+            self.approve(sha=sha)
+        self.assertEqual(self.code_tasks(), [self.approve(sha=sha)])
+
+
 class Create(Local):
     def test_forms_match_the_issue_templates(self) -> None:
         try:
