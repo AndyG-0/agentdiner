@@ -591,11 +591,12 @@ describe("signed in", () => {
   });
 
   test("Settings shows a CLI with the owner's own model server", async () => {
-    serve({"GET /status": status({clis: [cli({name: "opencode", label: "OpenCode", state: "server", auth: "none"})]})});
+    serve({"GET /status": status({clis: [cli({name: "opencode", label: "OpenCode", state: "server", auth: "none", work: ["lint-fix", "docs-drift"]})]})});
     open("#/settings");
     const row = within(await screen.findByRole("listitem", {name: "OpenCode"}));
     expect(row.getByText("Its model server doesn't answer")).toBeTruthy();
     expect(row.getByText("your own model server")).toBeTruthy();
+    expect(row.getByText(/^Only for: lint-fix, docs-drift\./)).toBeTruthy();
   });
 
   test("Settings turns a CLI on and off, and says what follows", async () => {

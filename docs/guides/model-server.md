@@ -26,6 +26,9 @@ task_timeout_min = 360
 
 What is different from a CLI with a plan:
 
+- **It gets only routine maintenance**, as a model at home is usually much smaller than the one of a plan. To have it do that
+  work before the others, put it first in `[cli] order` or in the repo's `cli`. For more, or other work, set
+  [`work`](../reference/agent-clis.md#which-work-a-cli-gets), for example `work = ["maintenance", "research"]` or `work = "all"`.
 - All runners together do one task at a time with it. Two would only slow each other down.
 - OpenCode waits for an answer as long as the task may take. `task_timeout_min` is that time, at most 600 minutes. Every
   CLI can have it; it goes before the one in `[limits]` and a runner's own.

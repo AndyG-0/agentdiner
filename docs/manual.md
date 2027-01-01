@@ -76,6 +76,7 @@ the risk level set for their kind of work, which [merge themselves](guides/pull-
 - <a id="configuration"></a>[Configuration](reference/configuration.md)
     - <a id="which-model-runs-what"></a>[Which model runs what](reference/configuration.md#which-model-runs-what)
 - <a id="several-agent-clis"></a>[Several agent CLIs](reference/agent-clis.md)
+    - [Which work a CLI gets](reference/agent-clis.md#which-work-a-cli-gets)
     - <a id="limits-reviews-and-api-keys"></a>[Limits, reviews and API keys](reference/agent-clis.md#limits-reviews-and-api-keys)
     - <a id="codex-opencode-and-agy"></a>[Codex, OpenCode and agy](reference/agent-clis.md#codex-opencode-and-agy)
     - <a id="network-logins-and-limits"></a>[Network, logins and limits](reference/agent-clis.md#network-logins-and-limits)

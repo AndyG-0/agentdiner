@@ -68,6 +68,8 @@ cli = ["claude", "agy"]              # instead of the order above, for this repo
 cli_kinds = { research = ["agy"] }   # only for one kind of work
 ```
 
+If its model is only good enough for some work, say so with [`work`](../reference/agent-clis.md#which-work-a-cli-gets).
+
 Or put the label `cli:agy` on a single issue. A CLI that isn't on the list is never used instead, so `cli = ["agy"]` means that
 the repo waits while agy can't work. [Which CLI gets a task](../reference/agent-clis.md) has the full order of these settings.
 

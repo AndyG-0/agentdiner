@@ -858,6 +858,7 @@ class Dashboard:
                     "reason": reason,
                     "switched": setup.switched,
                     "note": self.cli_note(name),
+                    "work": None if setup.work is None else list(setup.work),
                     "auth": setup.auth,
                     "model": setup.model,
                     "version": setup.version,
@@ -873,12 +874,15 @@ class Dashboard:
         """What follows from a CLI being on or off, or "" if that is nothing special."""
         found, cli = clis.routing.setups(self.cfg), clis.CLIS[name]
         if found[name].enabled:
-            return (
-                ""
-                if cli.tested
-                else f"It gets a private repo only if repos.toml or the label {clis.routing.LABEL}{name} names it. "
-                "Its reviews don't count for merging a PR automatically."
-            )
+            notes = []
+            if all(s.work is not None for n, s in found.items() if s.enabled and n in clis.CLIS):
+                notes.append("No CLI that is on does every kind of work, so some tasks may wait.")
+            if not cli.tested:
+                notes.append(
+                    f"It gets a private repo only if repos.toml or the label {clis.routing.LABEL}{name} names it. "
+                    "Its reviews don't count for merging a PR automatically."
+                )
+            return " ".join(notes)
         if name == clis.DEFAULT:
             needs = set(R.CHAT_NEEDS)
             chat = any(s.enabled and n in clis.CLIS and needs <= clis.CLIS[n].can for n, s in found.items())
