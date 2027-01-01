@@ -186,6 +186,7 @@ class Record(Burn):
             self.r.write_json(R.UI_FILE, {"limits": limits(self.reset, used)})
             self.r.set_cooldown("session", self.now)
             self.assertEqual(self.r.read_json("cooldown.json", {})["until"], iso(until))
+            (self.r.state / "cooldown.json").unlink()
 
 
 class Loop(Burn):

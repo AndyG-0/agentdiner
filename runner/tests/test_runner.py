@@ -792,7 +792,7 @@ class WorkflowHoldTests(WorkflowRepoCase):
         r.owner, r.queue_repo, r.readonly = "octo-owner", "octo-owner/agentdiner", False
         r.read_json = lambda name, default: default
         r.write_json = lambda name, data: self.saved.update(data)
-        r.state_lock = lambda name: contextlib.nullcontext()
+        r.state_lock = lambda name, wait=True: contextlib.nullcontext(True)
         r.comment = lambda n, body: self.comments.append(body)
         r.gh_write = lambda what, *a, **k: self.writes.append(a)
         r.set_state = lambda issue, state: None
@@ -1043,7 +1043,7 @@ class ProposeLessonsTests(unittest.TestCase):
         r.writes, r.saved = [], {}
         r.read_json = lambda name, default: r.saved.get(name, default)
         r.write_json = lambda name, data: r.saved.__setitem__(name, data)
-        r.state_lock = lambda name: contextlib.nullcontext()
+        r.state_lock = lambda name, wait=True: contextlib.nullcontext(True)
 
         def gh_json(*args, check_ok=False):
             if args[:2] == ("pr", "list"):
@@ -1771,7 +1771,7 @@ class ReviewGateTests(unittest.TestCase):
                       "followups.json": {}, "previews.json": {}, "confidence.json": {}}
         r.read_json = lambda name, default: self.state.get(name, default)
         r.write_json = lambda name, data: self.state.__setitem__(name, data)
-        r.state_lock = lambda name: contextlib.nullcontext()
+        r.state_lock = lambda name, wait=True: contextlib.nullcontext(True)
         r.repo_cfg = lambda repo: r.repos.get(repo)
         r.preview_off_reason = lambda repo: "previews are off"
         r.repo_is_private = lambda repo: True
@@ -2006,7 +2006,7 @@ class ReviewRunTests(unittest.TestCase):
         self.state = {}
         r.read_json = lambda name, default: self.state.get(name, default)
         r.write_json = lambda name, data: self.state.__setitem__(name, data)
-        r.state_lock = lambda name: contextlib.nullcontext()
+        r.state_lock = lambda name, wait=True: contextlib.nullcontext(True)
         r.mirror = lambda repo: self.mirror
         r.default_branch = lambda repo: "main"
         r.repo_cfg = lambda repo: {}
@@ -2548,7 +2548,7 @@ class DefaultBranchTests(unittest.TestCase):
         self.state = {}
         r.read_json = lambda name, default: json.loads(json.dumps(self.state.get(name, default)))
         r.write_json = lambda name, data: self.state.__setitem__(name, json.loads(json.dumps(data)))
-        r.state_lock = lambda name: contextlib.nullcontext()
+        r.state_lock = lambda name, wait=True: contextlib.nullcontext(True)
         r.open_bot_prs = lambda repo: []
         r.proposal_cap = lambda: 0
         r.routed = lambda task, now: True
@@ -2950,7 +2950,7 @@ class StandardsRunnerTests(unittest.TestCase):
         self.state, self.calls, self.prs, self.issue = {}, [], [], {}
         r.read_json = lambda name, default: json.loads(json.dumps(self.state.get(name, default)))
         r.write_json = lambda name, data: self.state.__setitem__(name, json.loads(json.dumps(data)))
-        r.state_lock = lambda name: contextlib.nullcontext()
+        r.state_lock = lambda name, wait=True: contextlib.nullcontext(True)
         r.mirror = lambda repo: self.mirror_path
         r.default_branch = lambda repo: "main"
         r.repo_cfg = lambda repo: r.repos.get(repo)
@@ -3167,7 +3167,7 @@ class ReleaseIssueTests(unittest.TestCase):
         self.promote = {"name": "promote.yml"}
         r.read_json = lambda name, default: json.loads(json.dumps(self.state.get(name, default)))
         r.write_json = lambda name, data: self.state.__setitem__(name, json.loads(json.dumps(data)))
-        r.state_lock = lambda name: contextlib.nullcontext()
+        r.state_lock = lambda name, wait=True: contextlib.nullcontext(True)
         r.default_branch = lambda repo: "main"
         r.comment = lambda n, body: self.calls.append(("comment", n, body))
         r.set_state = lambda issue, st, prs=None: self.calls.append(("state", issue["number"], st))
@@ -3273,7 +3273,7 @@ class ProposalTests(unittest.TestCase):
         self.state, self.writes, self.filed = {}, [], {}
         r.read_json = lambda name, default: self.state.get(name, default)
         r.write_json = lambda name, data: self.state.__setitem__(name, data)
-        r.state_lock = lambda name: contextlib.nullcontext()
+        r.state_lock = lambda name, wait=True: contextlib.nullcontext(True)
 
         def gh_write(desc, *args, input=None, check=True):
             self.writes.append((desc, args, input, dict(self.state)))
@@ -3650,7 +3650,7 @@ class IssueLifecycleTests(unittest.TestCase):
         state, writes = {}, []
         r.read_json = lambda name, default: state.get(name, default)
         r.write_json = lambda name, data: state.__setitem__(name, data)
-        r.state_lock = lambda name: contextlib.nullcontext()
+        r.state_lock = lambda name, wait=True: contextlib.nullcontext(True)
         iss = self.issue(comments=[("octo-bot", "PR ready for review: https://github.com/o/app/pull/7",
                                     "2026-12-19T00:00:00Z")])
         r.waiting_issues = lambda: {12: iss}
@@ -3696,7 +3696,7 @@ class FixedIssuesTests(unittest.TestCase):
         self.state, self.writes, self.calls = {}, [], []
         r.read_json = lambda name, default: self.state.get(name, default)
         r.write_json = lambda name, data: self.state.__setitem__(name, data)
-        r.state_lock = lambda name: contextlib.nullcontext()
+        r.state_lock = lambda name, wait=True: contextlib.nullcontext(True)
         self.issues = [self.issue(12)]
         self.prs = [self.pr(7)]
 
@@ -3847,7 +3847,7 @@ class AlreadyDoneTests(unittest.TestCase):
         self.state, self.writes = {}, []
         r.read_json = lambda name, default: self.state.get(name, default)
         r.write_json = lambda name, data: self.state.__setitem__(name, data)
-        r.state_lock = lambda name: contextlib.nullcontext()
+        r.state_lock = lambda name, wait=True: contextlib.nullcontext(True)
         r.gh_write = lambda desc, *a, input=None, check=True: self.writes.append((desc, input)) or json.dumps({"id": 31})
         r.mirror = lambda repo: Path(d.name) / "m.git"
         r.default_branch = lambda repo: "main"
@@ -4047,7 +4047,7 @@ class ReviewStreamlineTests(unittest.TestCase):
         state = {}
         r.read_json = lambda name, default: state.get(name, default)
         r.write_json = lambda name, data: state.__setitem__(name, data)
-        r.state_lock = lambda name: contextlib.nullcontext()
+        r.state_lock = lambda name, wait=True: contextlib.nullcontext(True)
         def prop(n, repo="o/app", labels=("proposed", "maintenance"), author="octo-bot"):
             return {"number": n, "title": f"thing number {n}", "body": f"x\n\nrepo: {repo}\n",
                     "labels": [{"name": x} for x in labels], "author": {"login": author}}
@@ -4140,7 +4140,8 @@ class ReviewStreamlineTests(unittest.TestCase):
         self.state = {}
         r.read_json = lambda name, default: self.state.get(name, default)
         r.write_json = lambda name, data: self.state.__setitem__(name, data)
-        r.state_lock = lambda name: contextlib.nullcontext()
+        r.state_lock = lambda name, wait=True: contextlib.nullcontext(True)
+        r.picking = contextlib.nullcontext
         self.writes = []
 
         def gh_write(desc, *args, input=None, check=True):
@@ -4690,7 +4691,7 @@ class BundleTests(unittest.TestCase):
         self.state = {}
         r.read_json = lambda name, default: self.state.get(name, default)
         r.write_json = lambda name, data: self.state.__setitem__(name, data)
-        r.state_lock = lambda name: contextlib.nullcontext()
+        r.state_lock = lambda name, wait=True: contextlib.nullcontext(True)
         self.states, self.comments = {}, []
         r.set_state = lambda issue, st, prs=None: self.states.__setitem__(issue["number"], st)
         r.comment = lambda n, body: self.comments.append((n, body))
@@ -4760,7 +4761,7 @@ class ContinueTests(unittest.TestCase):
         self.state, self.writes = {}, []
         r.read_json = lambda name, default: self.state.get(name, default)
         r.write_json = lambda name, data: self.state.__setitem__(name, data)
-        r.state_lock = lambda name: contextlib.nullcontext()
+        r.state_lock = lambda name, wait=True: contextlib.nullcontext(True)
         r.gh_write = lambda desc, *a, input=None, check=True: self.writes.append((desc, input)) or ""
         self.issue = {"number": 12, "title": "t", "body": "repo: o/app", "url": "u", "createdAt": "2026-12-20T00:00:00Z",
                       "author": {"login": "octo-bot"}, "comments": []}
@@ -4944,7 +4945,7 @@ class ContinueTests(unittest.TestCase):
         self.state = {"followups.json": {}}
         r.read_json = lambda name, default: self.state.get(name, default)
         r.write_json = lambda name, data: self.state.__setitem__(name, data)
-        r.state_lock = lambda name: contextlib.nullcontext()
+        r.state_lock = lambda name, wait=True: contextlib.nullcontext(True)
         r.pr_comment = lambda repo, n, body: said.append(body)
         r.comment = lambda n, body: said.append(body)
         r.set_state = lambda issue, state: moved.append(state)
@@ -5326,7 +5327,7 @@ class MainLoop(unittest.TestCase):
         r.logs = self.tmp / "logs"
         r.cfg["window"] = {"hours": 48, "reset": "Tue 23:00 America/Hermosillo"}
         r.write_json = lambda name, data: self.state.update({name: json.loads(json.dumps(data, default=str))})
-        r.state_lock = lambda name: contextlib.nullcontext()
+        r.state_lock = lambda name, wait=True: contextlib.nullcontext(True)
         r.git_auth = lambda *a, **k: types.SimpleNamespace(returncode=0)
         r.safe_sync_issues = lambda: self.events.append("sync")
         r.safe_sync_standards = lambda: self.events.append("standards")

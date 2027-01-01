@@ -132,7 +132,7 @@ class PublishPathTests(unittest.TestCase):
         state = {"followups.json": {"o/app#7": {"ci_sha": "before"}}}
         r.read_json = lambda name, default: json.loads(json.dumps(state.get(name, default)))
         r.write_json = lambda name, data: state.__setitem__(name, json.loads(json.dumps(data)))
-        r.state_lock = lambda name: contextlib.nullcontext()
+        r.state_lock = lambda name, wait=True: contextlib.nullcontext(True)
         r.mirror, r.default_branch, r.bot_email = lambda repo: mirror, lambda repo: "main", lambda: "b@x"
         r.issue_comments = lambda n: ("", "")
         r.maintenance_context = lambda task: ""

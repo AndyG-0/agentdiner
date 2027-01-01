@@ -61,7 +61,10 @@ Contents: [How it works](#how-it-works) · [Safety model](#safety-model) · [Usi
    With `mode: stop` in the file, open PRs [wait too](#stopping-it-kill-switches).
    Then check the **window**: inside the last 48 h before the reset, everything runs. Outside it, only
    issues labelled `run-now` and the work on open PRs run.
-2. **Lock.** `flock` on `state/lock`, so runs never overlap. A second run exits at once.
+2. **Lock.** `flock` on `state/lane-local.lock`, so runs never overlap. A second run exits at once. Each run also shares
+   `state/lock`, which an update, a rollback or a move of the tasks needs for itself. (`runner.py --lane NAME` is a second
+   run next to the first, for the work on several runners, which isn't finished: don't use it yet. What each works on
+   is in `state/claims.json`, and two never work on the same repo at once.)
 3. **Recover.** An issue left `in-progress` by a crash or reboot is marked `blocked` with a comment. It is not retried.
 4. **Pick**, deterministically: [follow-ups](#pr-follow-ups) on the open PRs of `run-now` issues first (your review
    feedback, failed CI, merge conflicts), then `run-now` issues, then follow-ups on the bot's other open PRs,
@@ -1008,6 +1011,7 @@ If nothing arrives, look for `notifier failed` in `logs/runner.log`. To send eve
     - `default-tests.json`: per repo, whether its default branch passes its own tests, and the issue about it;
     - `first-sweeps.json`: when each new repo's first maintenance began;
     - `cooldown.json`;
+    - `claims.json`: the task and repo that the runner works on now;
     - `session-burn.json`: the [session burn](#burning-one-session) that is on, and the task it still has to finish;
     - `ui.json` and `events.jsonl`: what the [dashboard](#dashboard) shows, and the last 500 events;
     - `dream.json`;

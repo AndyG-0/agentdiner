@@ -8,7 +8,8 @@ Type=oneshot
 Environment=CLAUDE_RUNNER_HOME=/srv/claude-runner
 ExecStart=/srv/claude-runner/app/runner/bin/run-queue.sh
 # A stop (systemctl --user stop agentdiner) must also kill the agent container, which runs in its own scope.
-ExecStopPost=/bin/sh -c 'podman ps -q --filter name=^cq- | xargs -r podman rm -f'
+# Only this lane's: runner.py --lane.
+ExecStopPost=/bin/sh -c 'podman ps -q --filter name=^cq- --filter label=agentdiner.lane=local | xargs -r podman rm -f'
 TimeoutStartSec=12h
 TimeoutStopSec=60
 # Be gentle with the server. The container has its own --cpus/--memory caps (config.toml [container]).
