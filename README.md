@@ -66,13 +66,16 @@ Then, as `agent-runner`:
 
 ```sh
 cd /srv/agent-runner
-git clone https://github.com/AndyG-0/agentdiner.git app
+git clone --branch stable https://github.com/AndyG-0/agentdiner.git app
 app/agentdiner setup
 ```
 
 Setup checks the server, asks for the bot's token, your repos and the hour your weekly limit resets, and tells you what to
 do on GitHub. You log in to the agent CLI yourself. It then builds the image, installs the services and starts the
 dashboard. The queue starts paused, and no PR is merged by itself. If setup stops, fix what it names and run it again.
+
+This installs the newest release, and the server then follows the releases. To get changes earlier, clone without
+`--branch stable`, or pick another [release channel](docs/manual.md#release-channels).
 
 | Command | What it does |
 |---|---|

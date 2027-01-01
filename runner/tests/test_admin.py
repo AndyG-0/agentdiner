@@ -438,6 +438,13 @@ class ChannelTests(test_instance.Folders):
         git(self.origin, "commit", "--quiet", "--allow-empty", "-m", "two")
         self.assertEqual(self.channel("--branch", "stable"), "stable")
 
+    def test_a_clone_of_test(self) -> None:
+        git(self.origin, "tag", "stable")
+        git(self.origin, "commit", "--quiet", "--allow-empty", "-m", "two")
+        git(self.origin, "tag", "test")
+        git(self.origin, "commit", "--quiet", "--allow-empty", "-m", "three")
+        self.assertEqual(self.channel("--branch", "test"), "test")
+
     def test_a_clone_of_another_tag(self) -> None:
         git(self.origin, "tag", "stable")
         git(self.origin, "commit", "--quiet", "--allow-empty", "-m", "two")

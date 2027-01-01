@@ -1,26 +1,26 @@
 # Promote: the `release-promote` item in STANDARDS.md, from docs/templates/promote.yml.
 #
-# Promotes the commit tagged `edge` to `stable` with scripts/release.sh (a copy of docs/templates/release.sh): no
-# rebuild, a vX.Y.Z GitHub release with generated notes (sorted by .github/release.yml), and the `stable` tag moved.
-# A server with `[self] channel = "stable"` in local.toml then checks that tag out (runner/bin/run-queue.sh).
+# Promotes the commit tagged `edge` to `test`, or the one tagged `test` to `stable`, with scripts/release.sh (a copy of
+# docs/templates/release.sh): no rebuild, a GitHub release with generated notes (sorted by .github/release.yml), and the
+# channel's tag moved. `test` gets a pre-release vX.Y.Z-rc.N, `stable` the release vX.Y.Z of that same commit.
+# A server with `[self] channel = "test"` or `"stable"` in local.toml checks that tag out (runner/bin/run-queue.sh).
 # Three ways to run it, all this same workflow:
 #   - the Actions tab: "Promote", then "Run workflow";
 #   - a release task in the queue (the runner runs `gh workflow run promote.yml -f channel=...`);
-#   - `gh workflow run promote.yml -f channel=stable` from a terminal.
+#   - `gh workflow run promote.yml -f channel=test` from a terminal.
 #
-# Fitted to this repo: no test channel (run-queue.sh follows only `edge` or `stable`), so `test` is not an option and
-# RELEASE_TEST_CHANNEL is "false"; no image, so RELEASE_IMAGES is empty and the template's ghcr.io login and
-# `packages: write` are left out. `contents: write` is the only write, it runs only from `workflow_dispatch` on the
-# default branch, and the inputs reach the shell only through `env`.
+# Fitted to this repo: no image, so RELEASE_IMAGES is empty and the template's ghcr.io login and `packages: write` are
+# left out. `contents: write` is the only write, it runs only from `workflow_dispatch` on the default branch, and the
+# inputs reach the shell only through `env`.
 name: Promote
 
 on:
   workflow_dispatch:
     inputs:
       channel:
-        description: Channel to promote to (stable takes edge)
+        description: Channel to promote to (test takes edge; stable takes test)
         type: choice
-        options: [stable]
+        options: [test, stable]
         required: true
       version:
         description: Version override, e.g. 1.4.0 (empty = from the merged PRs' labels)
@@ -53,7 +53,7 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           CHANNEL: ${{ inputs.channel }}
           VERSION: ${{ inputs.version }}
-          RELEASE_TEST_CHANNEL: "false"
+          RELEASE_TEST_CHANNEL: "true"
           RELEASE_IMAGES: ""
           RELEASE_ASSETS: ""
         run: |

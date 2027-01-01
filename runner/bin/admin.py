@@ -231,12 +231,12 @@ class Server:
         return {i["repository"]["full_name"].lower(): i["id"] for i in found or []}
 
     def cloned_channel(self) -> str:
-        """`stable` if app/ was cloned at that tag. Otherwise `main`, even when the tag exists: setup made the databases
-        and services with this code, and an older `stable` may not be able to read them."""
+        """`stable` or `test` if app/ was cloned at that tag. Otherwise `main`, even when the tags exist: setup made the
+        databases and services with this code, and an older release may not be able to read them."""
         if self.git(self.app, "symbolic-ref", "--quiet", "HEAD").returncode == 0:
             return "main"
-        stable = self.commit("refs/tags/stable")
-        return "stable" if stable and stable == self.commit() else "main"
+        head = self.commit()
+        return next((tag for tag in ("stable", "test") if head and self.commit(f"refs/tags/{tag}") == head), "main")
 
     def git(self, folder: Path, *args: str) -> subprocess.CompletedProcess[str]:
         """git with the bot's token, which only github.com gets."""
@@ -873,7 +873,7 @@ class Setup:
         channel = self.s.cloned_channel()
         local.write_text(
             f"# Only for this server, not in git.\n[preview]\nhost = {toml(host)}\n\n"
-            f"[self]\nchannel = {toml(channel)}  # which versions of agentdiner it gets: stable, edge or main\n"
+            f"[self]\nchannel = {toml(channel)}  # which versions of agentdiner it gets: stable, test, edge or main\n"
         )
         print(f"This server follows agentdiner's channel {channel}. Change it in {local}.")
 

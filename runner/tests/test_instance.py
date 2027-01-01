@@ -223,6 +223,16 @@ class RunQueueTests(Checkouts):
         self.start()
         self.assertEqual(self.versions(), ("two", "three"))
 
+    def test_each_channel_follows_its_tag(self) -> None:
+        for channel in ("test", "edge"):  # `stable` is at "one"
+            self.commit("app", channel)
+            git(self.sources["app"], "tag", channel)
+        self.commit("app", "newest")
+        for channel, version in (("stable", "one"), ("test", "test"), ("edge", "edge"), ("main", "newest")):
+            (self.home / "local.toml").write_text(f'[self]\nchannel = "{channel}"\n')
+            self.start()
+            self.assertEqual(self.versions()[0], version)
+
     def test_an_update_that_fails_does_not_stop_the_run(self) -> None:
         self.commit("queue", "three")
         shutil.rmtree(self.sources["app"])

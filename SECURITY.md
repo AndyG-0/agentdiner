@@ -13,4 +13,4 @@ Especially welcome are ways to:
 The [safety model](docs/manual.md#safety-model) says what each guardrail is meant to do. Two known limits: the agent
 can read the secrets of the MCP servers you give it, and its own CLI's login unless that CLI is Claude Code.
 
-Until the first release, only the newest commit on `main` gets fixes.
+The latest release and `main` get fixes. Older releases don't.
