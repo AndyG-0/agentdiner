@@ -65,6 +65,16 @@ class Contract(unittest.TestCase):
                 # npm chooses the right package by itself. Anything else has to name both.
                 self.assertTrue("npm install" in block or ("x64" in block and "arm64" in block), block)
 
+    def test_what_it_works_without(self) -> None:
+        import egress
+
+        for name, cli in clis.CLIS.items():
+            with self.subTest(name):
+                self.assertFalse(set(cli.unneeded) & set(cli.reaches(setup(name))), "needed or not?")
+                for host in cli.unneeded:
+                    self.assertRegex(host, r"^[a-z0-9.-]+$")  # one host, no rule
+                    self.assertFalse(egress.rule_problem(host))
+
     def test_another_machine_runs_the_same(self) -> None:
         import wire
 

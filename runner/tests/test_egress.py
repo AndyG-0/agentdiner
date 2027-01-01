@@ -446,6 +446,40 @@ class Gate(unittest.TestCase):
             self.assertFalse(owner.refused([ask]))  # so it comes again
         self.assertIsNone(self.r.task_owner(0))
 
+    def test_what_a_cli_works_without_is_no_question(self):
+        store = mock.Mock()
+        self.store(store)
+        cli = mock.Mock(unneeded=("extra.example.com",))
+        asks = [E.Ask("extra.example.com", False, 1), E.Ask("b.example.com", False, 1)]
+        self.assertTrue(self.r.task_owner(1, cli).refused(asks))
+        store.note_refused.assert_called_once_with(1, [("b.example.com", False, ())])
+        self.assertTrue(self.r.task_owner(1, cli).refused(asks[:1]))  # passed on, so it doesn't come again
+        self.r.task_owner(1).refused(asks[:1])  # a test run, or another CLI, may need it
+        store.note_refused.assert_called_with(1, [("extra.example.com", False, ())])
+
+    def test_what_a_cli_works_without_is_only_in_the_runs_record(self):
+        def host(name: str, **more: Any) -> dict:
+            return {
+                "host": name,
+                "port": 443,
+                "listed": False,
+                "lan": False,
+                "times": 1,
+                "failed": 0,
+                "refused": 1,
+                **more,
+            }
+
+        seen = {"hosts": [host("extra.example.com"), host("b.example.com")], "more": 0}
+        cli = mock.Mock(unneeded=("extra.example.com",))
+        with mock.patch.object(self.r, "note_hosts") as note:
+            self.r.note_egress(X.Net(seen=seen), self.logs, "o/app", cli=cli)
+        self.assertEqual([h["host"] for h in note.call_args.args[3]["hosts"]], ["b.example.com"])
+        self.assertEqual(json.loads((self.logs / "egress.json").read_text()), seen)
+        for more in ({"listed": True}, {"lan": True}, {"port": 8443}):
+            kept = {"hosts": [host("extra.example.com", **more)]}
+            self.assertEqual(E.worth_showing(kept, cli.unneeded), kept, more)
+
     def test_blocking_needs_its_gate(self):
         self.r.cfg["egress"]["mode"], self.fails = "block", "cq-1-check"
         with self.assertLogs("agentdiner", "WARNING"), self.assertRaisesRegex(X.ExecutorError, "it broke"):

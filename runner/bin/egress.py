@@ -466,6 +466,14 @@ def asks(record: dict | None) -> list[Ask]:
     return list(out.values())
 
 
+def worth_showing(record: dict, unneeded: Iterable[str]) -> dict:
+    """The record without what the run's CLI asks for but doesn't need (`unneeded` in clis/base.py). One that is on the list,
+    on a private network or on another port stays."""
+    skip = set(unneeded)
+    hosts = [h for h in record["hosts"] if h["listed"] or h["lan"] or h["port"] != 443 or h["host"] not in skip]
+    return {**record, "hosts": hosts}
+
+
 def page_rule(method: str, url: str) -> str:
     """The rule for one page and what is under it, whatever comes after the `?`. Empty if it can't have one."""
     try:

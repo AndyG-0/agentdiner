@@ -83,6 +83,9 @@ class Cli:
     ] = ()  # environment variables with its login: never passed on, see SECRET_ENV in runner.py
     can: frozenset[str] = frozenset()  # resume, mcp, no_tools, turn_cap, limit_report, permission_rules, cost, server
     hosts: tuple[str, ...] = ()  # what it has to reach for its AI service, whatever its settings: see reaches()
+    # Hosts that it asks for by itself but works without. They stay refused, and the owner isn't asked about them: only the
+    # run's own records have them. If a new version needs one, move it to `hosts`.
+    unneeded: tuple[str, ...] = ()
     login_over: re.Pattern[str] | None = None  # what its errors say when the login has ended
     reads_pages = False  # whether pages() can tell what its reader fetches
     watched = False  # whether stuck() has to see what it writes to stderr, while it runs
