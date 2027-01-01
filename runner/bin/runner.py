@@ -21,6 +21,7 @@ from __future__ import annotations
 import argparse
 import base64
 import contextlib
+import copy
 import dataclasses
 import datetime as dt
 import fcntl
@@ -3584,6 +3585,20 @@ PAGES_EVERY_S = 0.1  # how soon the gate knows which page the reader is about to
 MCP_KINDS = ("code", "new-repo", *READ_ONLY_KINDS, "maintenance", "followup")
 
 
+def merge_changes(now: dict, was: dict, new: dict) -> None:
+    """Make the changes between `was` and `new` in `now`, and leave everything else there as it is."""
+    for key in was.keys() - new.keys():
+        now.pop(key, None)
+    for key, value in new.items():
+        old = was.get(key)
+        if key in was and value == old:
+            continue
+        if isinstance(value, dict) and isinstance(old, dict) and isinstance(now.get(key), dict):
+            merge_changes(now[key], old, value)
+        else:
+            now[key] = copy.deepcopy(value)
+
+
 def usage_check(kept: object, now: dt.datetime) -> dict | None:
     """The request in USAGE_CHECK_FILE as {"asked_at", "error"}, or None. It waits or runs while `error` is None. After a
     check that worked there is no file."""
@@ -3776,9 +3791,9 @@ class Runner:
                               "\"local\" to finish them, then try again")
         local.backup(self.state / "backups", f"{self.now():%Y-%m-%d-%H%M%S}-before-github")
         again = store.export_all(github, local, STATE_LABELS)
-        self.write_json("issue-status.json", {  # status comments that were only here: GitHub gets new ones
-            k: r for k, r in self.read_json("issue-status.json", {}).items()
-            if int(r.get("comment_id") or 0) < store.LOCAL_COMMENT_START})
+        with self.update_json("issue-status.json") as recs:  # status comments that were only here: GitHub gets new ones
+            for key in [k for k, r in recs.items() if int(r.get("comment_id") or 0) >= store.LOCAL_COMMENT_START]:
+                del recs[key]
         store.use_store(self.state, "github")
         print("Tasks now live on GitHub.")
         if again:
@@ -3919,6 +3934,48 @@ class Runner:
         tmp.write_text(json.dumps(data, indent=2, default=str))
         tmp.replace(p)
 
+    @contextlib.contextmanager
+    def state_lock(self, name: str) -> Iterator[None]:
+        """Hold the lock of a state file, which other processes and threads respect. Not re-entrant."""
+        mine = (name, threading.get_ident())
+        held = self.__dict__.setdefault("_state_locks", set())
+        if mine in held:
+            raise RunnerError(f"{name} is being changed already")  # waiting for the lock would never end
+        with open(self.state / f".{name}.lock", "w") as lock:
+            fcntl.flock(lock, fcntl.LOCK_EX)
+            held.add(mine)
+            try:
+                yield
+            finally:
+                held.discard(mine)
+
+    @contextlib.contextmanager
+    def update_json(self, name: str) -> Iterator[dict]:
+        """Change a state file that other processes change too: `with self.update_json(name) as data`, then change `data`
+        in place. It is written at the end, unless that raises or nothing changed. The file is locked meanwhile, so
+        nothing slow belongs in there (GitHub, git, a container): that takes draft_json()."""
+        with contextlib.nullcontext() if self.readonly else self.state_lock(name):
+            data = self.read_json(name, {})
+            data = data if isinstance(data, dict) else {}
+            was = copy.deepcopy(data)
+            yield data
+            if data != was:
+                self.write_json(name, data)
+
+    def draft_json(self, name: str) -> tuple[dict, Callable[[], None]]:
+        """For changes to a state file that take long. Gives its content, to change in place, and what saves it: that puts
+        only what changed since the last save into the file, so what other processes wrote meanwhile stays."""
+        data = self.read_json(name, {})
+        data = data if isinstance(data, dict) else {}
+        was = copy.deepcopy(data)
+
+        def save() -> None:
+            nonlocal was
+            with self.update_json(name) as now:
+                merge_changes(now, was, data)
+            was = copy.deepcopy(data)
+        return data, save
+
     # ---- the agent CLIs ----------------------------------------------------------------------------
     # clis/routing.py says which ones a task may run on; here is which ones are free. What is known about each is in files
     # of its own. Claude's have the names they always had: cooldown.json, usage.json, and `limits` in the UI file.
@@ -3981,16 +4038,13 @@ class Runner:
         return max(0.0, setup.cap - float((self.read_json(SPEND_FILE, {}).get(cli) or {}).get(f"{now:%Y-%m-%d}", 0)))
 
     def spent(self, cli: str, usd: float, now: dt.datetime) -> None:
-        """Count what a run with an API key cost. Under a lock: chat replies run next to the tasks."""
+        """Count what a run with an API key cost. Chat replies run next to the tasks."""
         if self.budget(cli, now) is None or not usd > 0:
             return
-        with open(self.state / "spend.lock", "w") as lock:
-            fcntl.flock(lock, fcntl.LOCK_EX)
-            spend = self.read_json(SPEND_FILE, {})
+        with self.update_json(SPEND_FILE) as spend:
             days, day = spend.get(cli) or {}, f"{now:%Y-%m-%d}"
             days[day] = round(days.get(day, 0) + usd, 6)
             spend[cli] = dict(sorted(days.items())[-31:])
-            self.write_json(SPEND_FILE, spend)
 
     def for_all(self, reason: Callable[[str], str | None], now: dt.datetime) -> str | None:
         """What holds every CLI that could run something now, or None if one has no such reason. The reason given is that
@@ -4525,9 +4579,8 @@ class Runner:
         if self.readonly or not self.issues_cfg().get("status_comment"):
             return
         try:
-            recs = self.read_json("issue-status.json", {})
             key = str(issue["number"])
-            rec = recs.get(key) or {}
+            rec = self.read_json("issue-status.json", {}).get(key) or {}
             if prs is None and state in ("review", "blocked"):
                 # a task just ended: it may have linked a new PR in a comment this issue dict doesn't have yet
                 fresh = self.tasks.view(key, "number,body,comments", best_effort=True)
@@ -4549,8 +4602,8 @@ class Runner:
                 rec["comment_id"] = self.tasks.add_status(key, body)
             rec.update(digest=digest, prs=[{k: p.get(k) for k in ("number", "url", "state")} for p in prs],
                        repo=repo)
-            recs[key] = rec
-            self.write_json("issue-status.json", recs)
+            with self.update_json("issue-status.json") as recs:
+                recs[key] = rec
         except Exception as e:  # noqa: BLE001  (a status comment never blocks the queue)
             log.warning("status comment on #%s failed: %s", issue.get("number"), str(e)[-300:])
 
@@ -4642,8 +4695,7 @@ class Runner:
         if self.readonly:
             return
         digest = hashlib.sha256(json.dumps(PR_LABEL_DEFS, sort_keys=True).encode()).hexdigest()[:12]
-        done = self.read_json("pr-labels.json", {})
-        if done.get(repo) == digest:
+        if self.read_json("pr-labels.json", {}).get(repo) == digest:
             return
         ok = True
         for name, (color, desc) in PR_LABEL_DEFS.items():
@@ -4654,8 +4706,8 @@ class Runner:
                 log.warning("could not create label %s in %s: %s", name, repo, str(e)[-200:])
                 ok = False
         if ok:
-            done[repo] = digest
-            self.write_json("pr-labels.json", done)
+            with self.update_json("pr-labels.json") as done:
+                done[repo] = digest
 
     def label_pr(self, repo: str, number: int, add: list[str], remove: list[str]) -> None:
         """Best effort: a label that can't be set never fails the task (it is retried on the next run)."""
@@ -4951,23 +5003,20 @@ class Runner:
             return
         p = task.issue["number"]
         if outcome.startswith("review") and link:
-            recs = self.read_json(BUNDLES_FILE, {})
-            for b in task.bundle:
-                recs[str(b["number"])] = p
-            self.write_json(BUNDLES_FILE, recs)
+            with self.update_json(BUNDLES_FILE) as recs:
+                recs.update({str(b["number"]): p for b in task.bundle})
             for b in task.bundle:
                 self.comment(b["number"], f"PR ready for review: {link}\n\nDone together with #{p}. This closes when "
                                           f"that PR merges. To change it, comment on the PR or on #{p}.")
                 self.set_state(b, "review")
             return
-        nob = self.read_json(NO_BUNDLE_FILE, {})
+        if outcome != "usage_limit":
+            with self.update_json(NO_BUNDLE_FILE) as nob:
+                nob.update({str(b["number"]): self.now().isoformat() for b in task.bundle})
         for b in task.bundle:
-            if outcome != "usage_limit":
-                nob[str(b["number"])] = self.now().isoformat()
             self.comment(b["number"], f"The run shared with #{p} ended `{outcome}`, so this is back in the queue"
                                       f"{'' if outcome == 'usage_limit' else ' and runs on its own next time'}.")
             self.set_state(b, "ready")
-        self.write_json(NO_BUNDLE_FILE, nob)
 
     def issue_task(self, issue: dict, how: str) -> Task:
         """The task for a trusted queue issue: its kind from the labels, or blocked-setup if it can't run."""
@@ -5051,7 +5100,8 @@ class Runner:
         """Remember when a new repo's first maintenance began."""
         if task.kind == "maintenance" and task.item and task.item.id != FIXED_ISSUES \
                 and not self.had_maintenance(task.repo or ""):
-            self.write_json(SWEEPS_FILE, {**self.read_json(SWEEPS_FILE, {}), task.repo: self.now().isoformat()})
+            with self.update_json(SWEEPS_FILE) as sweeps:
+                sweeps[task.repo] = self.now().isoformat()
 
     def pick_uplift(self, now: dt.datetime, only: str | None = None) -> Task | None:
         """The standards uplift for the first repo (by priority) with gaps the bot can close with a PR: one run, one
@@ -5303,7 +5353,7 @@ class Runner:
         continues = self.continue_prs()
         repos = list(repos) + sorted({r for r, _ in continues if r not in repos and not only_pr})
         with_pr: set[int] = set()
-        states = self.read_json("followups.json", {})
+        states, save = self.draft_json("followups.json")
         gates = self.read_json(GATES_FILE, {})
         out, solved = [], False
         for repo in repos:
@@ -5344,7 +5394,7 @@ class Runner:
                                 conflicting=need["conflicting"], since=need["since"], asked=asked,
                                 note=need["help"] if give_up else "", blocks=need["blocks"]))
         if solved and not self.readonly:
-            self.write_json("followups.json", states)
+            save()
         for number, issue in sorted(waiting.items()):
             if number in with_pr:
                 continue
@@ -6016,10 +6066,8 @@ class Runner:
         for name, status in got.items():
             if status != "connected":
                 log.warning("MCP server %s: %s", name, status)
-        file = load_mcp().STATUS_FILE
-        old = self.read_json(file, {})
-        self.write_json(file, {**(old if isinstance(old, dict) else {}),
-                               **{name: {"status": status, "at": at.isoformat()} for name, status in got.items()}})
+        with self.update_json(load_mcp().STATUS_FILE) as known:
+            known.update({name: {"status": status, "at": at.isoformat()} for name, status in got.items()})
 
     def note_call(self, logdir: Path, kind: str, repo: str | None, model: str, started: dt.datetime, outcome: str,
                   out: str, cli: str = "", **more) -> None:
@@ -6321,8 +6369,7 @@ class Runner:
         repo = task.repo or ""
         if not (self.repo_cfg(repo) or {}).get("test_cmd"):
             return ""
-        states = self.read_json(DEFAULT_TESTS_FILE, {})
-        rec = states.get(repo, {})
+        rec = self.read_json(DEFAULT_TESTS_FILE, {}).get(repo, {})
         try:
             mirror, default = self.mirror(repo), self.default_branch(repo)
             sha = run(["git", "-C", mirror, "rev-parse", f"refs/heads/{default}"]).stdout.strip()
@@ -6334,13 +6381,14 @@ class Runner:
                 ok, text = self.suite(task, mirror, sha, logdir, "default-branch")
                 shutil.rmtree(self.work / task.id / "default-branch", ignore_errors=True)
                 rec = {**rec, "sha": sha, "ok": ok, "at": now.isoformat()}
-                states[repo] = rec
-                self.write_json(DEFAULT_TESTS_FILE, states)  # before the issue: if that fails, the tests don't run again
+                with self.update_json(DEFAULT_TESTS_FILE) as states:  # before the issue: if that fails, the tests don't run again
+                    states[repo] = rec
                 try:
                     self.report_default_branch(repo, default, rec, text)
                 except RunnerError as e:  # the answer still counts
                     log.warning("could not report the tests of %s: %s", repo, str(e)[-300:])
-                self.write_json(DEFAULT_TESTS_FILE, states)
+                with self.update_json(DEFAULT_TESTS_FILE) as states:
+                    states[repo] = rec
         except RunnerError as e:  # nothing known about the branch: the task itself finds out
             log.warning("could not test the default branch of %s: %s", repo, str(e)[-300:])
             return ""
@@ -6388,16 +6436,17 @@ class Runner:
         base = run(["git", "-C", mirror, "merge-base", f"refs/heads/{default}", ref], check=False).stdout.strip()
         if not base:
             return None
-        cache = self.read_json("coverage.json", {})
-        seen = cache.setdefault(task.repo, {})
-        if base not in seen:
+        rec = self.read_json("coverage.json", {}).get(task.repo, {}).get(base)
+        if rec is None:
             ok, text = self.suite(task, mirror, base, logdir, "coverage-base")
-            seen[base] = {"coverage": parse_coverage(text) if ok else None, "at": utcnow().isoformat()}
-            for old in sorted(seen, key=lambda k: seen[k].get("at", ""))[:-20]:
-                seen.pop(old)
-            self.write_json("coverage.json", cache)
+            rec = {"coverage": parse_coverage(text) if ok else None, "at": utcnow().isoformat()}
+            with self.update_json("coverage.json") as cache:
+                seen = cache.setdefault(task.repo, {})
+                seen[base] = rec
+                for old in sorted(seen, key=lambda k: seen[k].get("at", ""))[:-20]:
+                    seen.pop(old)
         task.base_sha = base
-        return seen[base].get("coverage")
+        return rec.get("coverage")
 
     # ---- data branch -------------------------------------------------------------------------------
     def ensure_data_clone(self) -> None:
@@ -6481,10 +6530,9 @@ class Runner:
         issue = task.issue
         commented = issue or (task.origin if task.kind == "proposal" else None)
         if commented and task.reasons == ["issue-comment"]:  # recorded first, so a crash can't repeat it
-            states = self.read_json("followups.json", {})
-            states[f"issue#{commented['number']}"] = {
-                "feedback_at": max(f["at"] for f in task.feedback).isoformat()}
-            self.write_json("followups.json", states)
+            with self.update_json("followups.json") as states:
+                states[f"issue#{commented['number']}"] = {
+                    "feedback_at": max(f["at"] for f in task.feedback).isoformat()}
         if task.kind == "blocked-setup":
             self.comment(issue["number"], f"@{self.owner} I can't start this yet.\n\n{task.note}")
             self.set_state(issue, "blocked")
@@ -6565,24 +6613,22 @@ class Runner:
 
     def record_rotation(self, task: Task, outcome: str) -> None:
         if task.item and task.kind == "maintenance":
-            rot = self.read_json("rotation.json", {})
             key = f"{task.repo}::{task.item.id}"
             rec = {"last": utcnow().isoformat(), "outcome": outcome}
-            if task.fixed:  # the newest merge compared; a failed run compares the same PRs again when it is next due
-                rec["merged_at"] = max(p["mergedAt"] for p in task.fixed[1]) if outcome == "report" \
-                    else rot.get(key, {}).get("merged_at")
-            rot[key] = rec
-            self.write_json("rotation.json", rot)
+            with self.update_json("rotation.json") as rot:
+                if task.fixed:  # the newest merge compared; a failed run compares the same PRs again when it is next due
+                    rec["merged_at"] = max(p["mergedAt"] for p in task.fixed[1]) if outcome == "report" \
+                        else rot.get(key, {}).get("merged_at")
+                rot[key] = rec
         if task.standards:  # every run counts as an attempt (a merged PR that leaves the item unmet too); after
-            st = self.read_json(STANDARDS_FILE, {})  # max_attempts it stops holding work back and goes to a person
-            for s in task.standards:
-                rec = st.setdefault("fixes", {}).setdefault(f"{task.repo}::{s.id}", {})
-                rec["last"], rec["outcome"] = utcnow().isoformat(), outcome
-                if outcome != "usage_limit":  # a usage limit says nothing about the item
-                    rec["attempts"] = rec.get("attempts", 0) + 1
-            if task.branch:  # so closing the PR unmerged declines every item it covered
-                st.setdefault("uplifts", {})[f"{task.repo}::{task.branch}"] = [s.id for s in task.standards]
-            self.write_json(STANDARDS_FILE, st)
+            with self.update_json(STANDARDS_FILE) as st:  # max_attempts it stops holding work back and goes to a person
+                for s in task.standards:
+                    rec = st.setdefault("fixes", {}).setdefault(f"{task.repo}::{s.id}", {})
+                    rec["last"], rec["outcome"] = utcnow().isoformat(), outcome
+                    if outcome != "usage_limit":  # a usage limit says nothing about the item
+                        rec["attempts"] = rec.get("attempts", 0) + 1
+                if task.branch:  # so closing the PR unmerged declines every item it covered
+                    st.setdefault("uplifts", {})[f"{task.repo}::{task.branch}"] = [s.id for s in task.standards]
 
     def _execute(self, task: Task, logdir: Path) -> tuple[str, str]:
         if task.kind == "dream":
@@ -6723,9 +6769,8 @@ class Runner:
         refused, why, tests_ok = self.check_commits(task, mirror, f"refs/heads/{default}", ref, files, logdir,
                                                     workflows and values["allow_workflows"] != "yes")
         if refused == "workflows" and task.bundle:  # only a run for one issue can be held: the others would wait on it
-            nob = self.read_json(NO_BUNDLE_FILE, {})
-            nob[str(issue["number"])] = self.now().isoformat()
-            self.write_json(NO_BUNDLE_FILE, nob)
+            with self.update_json(NO_BUNDLE_FILE) as nob:
+                nob[str(issue["number"])] = self.now().isoformat()
             self.comment(issue["number"], "This run was shared with other issues and changed `.github/workflows/`, which "
                          "only a run for a single issue may do. Nothing was pushed. This is back in the queue and runs "
                          "on its own next time.")
@@ -6838,11 +6883,10 @@ class Runner:
 
     def drop_held(self, number: int, repo: str | None) -> None:
         """Forget the commit held for this issue (pushed, or replaced by one that was), and its labels."""
-        held = self.read_json(PENDING_FILE, {})
-        rec = held.pop(str(number), None)
+        with self.update_json(PENDING_FILE) as held:
+            rec = held.pop(str(number), None)
         if rec is None:
             return
-        self.write_json(PENDING_FILE, held)
         self.tasks.label(number, remove=f"{APPROVE_WORKFLOWS},{WORKFLOW_REVIEW}", check=False)
         if not self.readonly:
             path = self.mirrors / (rec["repo"].replace("/", "__") + ".git")
@@ -6877,15 +6921,15 @@ class Runner:
             wf_diff, stat = wf_diff[:40_000].rpartition("\n")[0], stat[:5000].rpartition("\n")[0]
         if not self.readonly:
             run([*git, "update-ref", f"refs/pending/i{n}", sha])
-        held = self.read_json(PENDING_FILE, {})
-        held[str(n)] = {"repo": task.repo, "sha": sha, "branch": branch, "title": title, "pr_body": pr_body,
-                        "summary": summary, "files": files, "held_at": utcnow().isoformat(), "tests_ok": tests_ok,
-                        "cli": task.cli,
-                        "coverage": {"coverage": task.coverage, "base_coverage": task.base_coverage,
-                                     "base_sha": task.base_sha}}
+        rec = {"repo": task.repo, "sha": sha, "branch": branch, "title": title, "pr_body": pr_body,
+               "summary": summary, "files": files, "held_at": utcnow().isoformat(), "tests_ok": tests_ok,
+               "cli": task.cli,
+               "coverage": {"coverage": task.coverage, "base_coverage": task.base_coverage,
+                            "base_sha": task.base_sha}}
         if old:
-            held[str(n)]["pr"] = {"number": task.pr["number"], "url": task.pr["url"], "head": old, "note": pr_note}
-        self.write_json(PENDING_FILE, held)
+            rec["pr"] = {"number": task.pr["number"], "url": task.pr["url"], "head": old, "note": pr_note}
+        with self.update_json(PENDING_FILE) as held:
+            held[str(n)] = rec
         fence = "~" * max(4, 1 + max((len(m) for m in re.findall(r"~+", wf_diff + stat)), default=0))
 
         def listed(problems: list[str]) -> str:
@@ -7115,9 +7159,8 @@ class Runner:
         key = f"{task.repo}#{task.pr['number']}"
         found = self.review_findings(key)
         replies = normalize_replies(result.get("finding_replies"), found)
-        states = self.read_json("followups.json", {})
-        states.setdefault(key, {}).setdefault("review", {})["replies"] = replies
-        self.write_json("followups.json", states)
+        with self.update_json("followups.json") as states:
+            states.setdefault(key, {}).setdefault("review", {})["replies"] = replies
         return "\n\n" + replies_text(found, replies, not self.repo_is_private(task.repo)) if found else ""
 
     def stop_review_fixes(self, task: Task) -> None:
@@ -7125,11 +7168,11 @@ class Runner:
         the next run that acts on the owner's reply gets them again."""
         if "review" not in task.reasons:
             return
-        head, states = task.pr["headRefOid"], self.read_json("followups.json", {})
-        st = states.setdefault(f"{task.repo}#{task.pr['number']}", {})
-        rv = {k: v for k, v in (st.get("review") or {}).items() if k not in REVIEW_ROUND}
-        st["review"] = {**rv, "fix_sha": head, "stopped_sha": head}
-        self.write_json("followups.json", states)
+        head = task.pr["headRefOid"]
+        with self.update_json("followups.json") as states:
+            st = states.setdefault(f"{task.repo}#{task.pr['number']}", {})
+            rv = {k: v for k, v in (st.get("review") or {}).items() if k not in REVIEW_ROUND}
+            st["review"] = {**rv, "fix_sha": head, "stopped_sha": head}
 
     def _followup(self, task: Task, logdir: Path) -> tuple[str, str]:
         pr, repo = task.pr, task.repo
@@ -7160,11 +7203,10 @@ class Runner:
             run(["git", "-C", clone, "merge", "--quiet", "--ff-only", saved])
             task.resumed = True
         # Record before running, so a crash, a no-op or a failed fix never repeats on the same commit.
-        states = self.read_json("followups.json", {})
-        prev = states.get(key)
-        states[key] = followup_mark(prev or {}, task.reasons, head, task.failed, task.pending, task.conflicting,
-                                    task.feedback, self.fix_limits()[0], self.fix_severities())
-        self.write_json("followups.json", states)
+        with self.update_json("followups.json") as states:
+            prev = copy.deepcopy(states.get(key))
+            states[key] = followup_mark(states.get(key) or {}, task.reasons, head, task.failed, task.pending,
+                                        task.conflicting, task.feedback, self.fix_limits()[0], self.fix_severities())
         rcfg = self.repo_cfg(repo) or {}
         values: dict[str, object] = {
             "owner": self.owner, "repo": repo, "pr_ref": f"{repo}#{number}", "pr_url": pr["url"],
@@ -7179,12 +7221,11 @@ class Runner:
         outcome, detail, result = res
         again = self.start_over(task, logdir, outcome)
         if again or outcome == "usage_limit":  # not attempted: undo the record so a later run picks it up again
-            states = self.read_json("followups.json", {})
-            if prev is None:
-                states.pop(key, None)
-            else:
-                states[key] = prev
-            self.write_json("followups.json", states)
+            with self.update_json("followups.json") as states:
+                if prev is None:
+                    states.pop(key, None)
+                else:
+                    states[key] = prev
             if again:
                 return self._followup(task, logdir)
             self.limit_reached(task, detail)
@@ -7298,9 +7339,8 @@ class Runner:
         if task.issue and task.blocks:  # what is left can also be merged as it is: that isn't blocked
             self.comment(task.issue["number"], f"{msg}\n\nPR: {pr['url']}")
             self.set_state(task.issue, "blocked")
-        states = self.read_json("followups.json", {})
-        states.setdefault(f"{task.repo}#{pr['number']}", {})["gave_up_sha"] = pr["headRefOid"]
-        self.write_json("followups.json", states)
+        with self.update_json("followups.json") as states:
+            states.setdefault(f"{task.repo}#{pr['number']}", {})["gave_up_sha"] = pr["headRefOid"]
 
     # ---- independent review, gate records, Confidence comment ----------------------------------
     def review_cfg(self) -> dict:
@@ -7340,20 +7380,19 @@ class Runner:
         m = PR_URL.search(url or "")
         if not m or not sha or self.readonly:
             return
-        gates = self.read_json(GATES_FILE, {})
         cov = coverage or ({"coverage": task.coverage, "base_coverage": task.base_coverage, "base_sha": task.base_sha}
                            if task else {})
         key, at = f"{repo}#{m.group(1)}", utcnow().isoformat()
         cli = cli or (task.cli if task else "")
         extra = {**({"kind": kind} if kind else {}), **({"cli": cli} if cli else {})}
-        if kind == MEMORY_GATE:
-            was = gates.get(key) or {}
-            review = (self.read_json("followups.json", {}).get(key) or {}).get("review") or {}
-            waits = was.get("kind") == MEMORY_GATE and was.get("sha") != review.get("sha")
-            extra["since"] = (was.get("since") or was.get("at") if waits else None) or at
-        gates[key] = {"sha": sha, "tests": "passed" if tests_ok else "untested", "at": at, **extra,
-                      **{k: v for k, v in cov.items() if v}}
-        self.write_json(GATES_FILE, gates)
+        with self.update_json(GATES_FILE) as gates:
+            if kind == MEMORY_GATE:
+                was = gates.get(key) or {}
+                review = (self.read_json("followups.json", {}).get(key) or {}).get("review") or {}
+                waits = was.get("kind") == MEMORY_GATE and was.get("sha") != review.get("sha")
+                extra["since"] = (was.get("since") or was.get("at") if waits else None) or at
+            gates[key] = {"sha": sha, "tests": "passed" if tests_ok else "untested", "at": at, **extra,
+                          **{k: v for k, v in cov.items() if v}}
 
     def review_from(self, repo: str, pr: dict, gates: dict, st: dict) -> dt.datetime | None:
         """When the independent review of a head commit is due: one that the runner pushed and nobody reviewed yet, or
@@ -7380,10 +7419,8 @@ class Runner:
         return due is not None and self.now() >= due
 
     def save_review(self, key: str, review: dict) -> None:
-        states = self.read_json("followups.json", {})
-        st = states.setdefault(key, {})
-        st["review"] = review
-        self.write_json("followups.json", states)
+        with self.update_json("followups.json") as states:
+            states.setdefault(key, {})["review"] = review
 
     def _review(self, task: Task, logdir: Path) -> tuple[str, str]:
         """A second Claude run with a fresh context reviews the PR's head commit. It may run tests, but nothing it
@@ -7512,10 +7549,8 @@ class Runner:
         """High findings that no follow-up will act on (any more): the owner decides. Draft = the bot stops."""
         repo, n = task.repo, task.pr["number"]
         self.gh_write(f"draft {repo}#{n}", "pr", "ready", str(n), "-R", repo, "--undo", check=False)
-        states = self.read_json("followups.json", {})
-        st = states.setdefault(f"{repo}#{n}", {})
-        st["gave_up_sha"] = task.pr["headRefOid"]  # said here
-        self.write_json("followups.json", states)
+        with self.update_json("followups.json") as states:
+            states.setdefault(f"{repo}#{n}", {})["gave_up_sha"] = task.pr["headRefOid"]  # said here
         origin, ref = pr_origin(task.pr["headRefName"])
         msg = (f"@{self.owner} The independent review reports {high} high-severity finding(s) that I won't "
                "fix by myself (any more), so I made this PR a draft: it needs your call. "
@@ -7531,8 +7566,8 @@ class Runner:
         gates = self.read_json(GATES_FILE, {})
         states = self.read_json("followups.json", {})
         previews = self.read_json("previews.json", {})
-        posted = self.read_json("confidence.json", {})
-        automerge = self.read_json("automerge.json", {})
+        posted, save_posted = self.draft_json("confidence.json")
+        automerge, save_automerge = self.draft_json("automerge.json")
         fixes = self.cfg.get("followup", {}).get("enabled", True)
         # What the dashboard's PR page needs to know. With tasks on GitHub, it has no such page.
         page = fixes and self.tasks.kind == "local"
@@ -7622,8 +7657,10 @@ class Runner:
                 rec["digest"] = digest
         # forget closed PRs (their comment stays as the last word). A failed scan only costs a lookup next time.
         self.pr_states = {k: v for k, v in self.__dict__.get("pr_states", {}).items() if k in seen}
-        self.write_json("confidence.json", {k: v for k, v in posted.items() if k in seen})
-        self.write_json("automerge.json", {k: v for k, v in automerge.items() if k in seen})
+        for recs, save in ((posted, save_posted), (automerge, save_automerge)):
+            for key in recs.keys() - seen:
+                del recs[key]
+            save()
 
     def pr_effort(self, branch: str) -> str:
         """work_effort() for a bot PR, from the queue issue or maintenance item its branch names. Empty: not known."""
@@ -8054,10 +8091,9 @@ class Runner:
         if not approve and not close:
             return
         waiting = {i["number"]: i for i in self.open_queue_issues() if waiting_proposal(i, self.bot)}
-        recs = self.read_json(DIGEST_APPROVED_FILE, {})
-        for n in sorted(approve & set(waiting)):
-            recs[str(n)] = {"sha": issue_digest(waiting[n]), "at": self.now().isoformat()}
-        self.write_json(DIGEST_APPROVED_FILE, recs)
+        with self.update_json(DIGEST_APPROVED_FILE) as recs:
+            for n in sorted(approve & set(waiting)):
+                recs[str(n)] = {"sha": issue_digest(waiting[n]), "at": self.now().isoformat()}
         for n in sorted(approve & set(waiting)):
             log.info("#%s: approved in the digest", n)
             self.tasks.label(n, add="ready", desc=f"approve #{n} from the digest", check=False)
@@ -8094,9 +8130,8 @@ class Runner:
             return "dry-run", ""
         outcome, detail, result = res
         if outcome == "usage_limit":  # not answered: forget the record so a later run answers it
-            states = self.read_json("followups.json", {})
-            states.pop(f"issue#{issue['number']}", None)
-            self.write_json("followups.json", states)
+            with self.update_json("followups.json") as states:
+                states.pop(f"issue#{issue['number']}", None)
             self.limit_reached(task, detail)
             return "usage_limit", ""
         if outcome == "done":
@@ -8546,16 +8581,16 @@ class Runner:
         kinds = [name for name, _, _ in TYPE_LABELS.values() if name in labels]
         # Without `ready`: that only counts from the bot once the text it filed is on record.
         number = self.plans.file(self.tasks, issue, repo, rec["sha"], ["code", *kinds], self.owner)
-        recs = self.read_json(PLANS_APPROVED_FILE, {})
+        recs, save = self.draft_json(PLANS_APPROVED_FILE)
         filed = recs.get(str(number))  # from an earlier try that was cut off: its text is on record, so don't renew that
         if not filed:
             filed = recs[str(number)] = {"sha": issue_digest(self.tasks.view(number, "title,body")), "plan": n,
                                          "at": self.now().isoformat()}
-            self.write_json(PLANS_APPROVED_FILE, recs)
+            save()
         if not filed.get("queued"):
             self.tasks.label(number, add="ready", desc=f"queue #{number}, from plan #{n}")
             filed["queued"] = True
-            self.write_json(PLANS_APPROVED_FILE, recs)
+            save()
         self.update_issue_status(issue, "done")
         close_plan(self.tasks, n, number)
 
@@ -8769,7 +8804,7 @@ class Runner:
             run(["git", "-C", mirror, "bundle", "create", "--quiet", tmp, ref])
             self.write_spool(reqdir / f"{pid}.bundle", tmp.read_bytes())
             tmp.unlink()
-            states = self.read_json("previews.json", {})
+            states, save = self.draft_json("previews.json")
             req = {"v": 1, "id": pid, "action": "up", "repo": repo, "pr": number, "sha": sha,
                    "bundle": f"{pid}.bundle", "requested_at": utcnow().isoformat(), "profile": profile,
                    "pin": bool((states.get(pid) or {}).get("pin"))}
@@ -8783,11 +8818,11 @@ class Runner:
             e2e = bool(contract.get("e2e")) and profile == "demo"
             entry.update(sha=sha, status="requested", requested_at=req["requested_at"], posted="", profile=profile,
                          e2e=e2e, e2e_state="", pin_sent=req["pin"])
-            self.write_json("previews.json", states)
+            save()
             self.post_preview_comment(pid, entry, None)
             if e2e:  # pending from the start, so a CI failure waits for the e2e result instead of racing it
                 self.post_e2e_status(entry, "pending", "Waiting for the demo preview")
-            self.write_json("previews.json", states)
+            save()
         except Exception as e:  # noqa: BLE001
             log.warning("preview request for %s#%s failed: %s", repo, number, str(e)[-300:])
 
@@ -8903,7 +8938,7 @@ class Runner:
         if not self.preview_cfg().get("enabled"):
             return
         self.sync_preview_code()
-        states = self.read_json("previews.json", {})
+        states, save = self.draft_json("previews.json")
         results = self.preview_spool() / "results"
         retry: dict[tuple[str, int], tuple[str, str]] = {}  # e2e to run again, with the status to post if it can't
         for pid, entry in states.items():
@@ -8946,7 +8981,7 @@ class Runner:
                 (self.preview_spool() / "requests" / f"{pid}.bundle").unlink(missing_ok=True)
                 entry["status"] = "down-requested"
                 log.info("PR %s#%s closed: preview teardown requested", entry["repo"], entry["pr"])
-        self.write_json("previews.json", states)
+        save()
         for repo, number in switch:  # after the write: preview_pr records its own request
             self.preview_pr(repo, number)
         for (repo, number), got in retry.items():
@@ -8954,11 +8989,11 @@ class Runner:
                 continue
             log.info("%s#%s: the preview stopped before e2e finished: retrying once", repo, number)
             if self.preview_pr(repo, number) != 0:
-                states = self.read_json("previews.json", {})
+                states, save = self.draft_json("previews.json")
                 entry = states.get(preview_id(repo, number))
                 if entry:
                     self.post_e2e_status(entry, *got)
-                    self.write_json("previews.json", states)
+                    save()
         self.sync_preview_pins()
 
     def sync_preview_pins(self) -> None:
@@ -8967,7 +9002,7 @@ class Runner:
         take every slot (then the oldest pin goes, so e2e runs on new PRs never wait forever)."""
         if self.readonly:
             return
-        states = self.read_json("previews.json", {})
+        states, save = self.draft_json("previews.json")
         reqdir = self.preview_spool() / "requests"
         for repo in self.repos:
             if not self.preview_on(repo):
@@ -8986,19 +9021,19 @@ class Runner:
                         continue  # only the owner's label counts
                     entry = states.setdefault(pid, {"repo": repo, "pr": pr["number"]})
                     entry["pin"] = True
-                    self.write_json("previews.json", states)
+                    save()
                     if entry.get("status") in (None, "down", "expired", "evicted", "failed"):
                         log.info("%s#%s: `%s` label: bringing the preview back", repo, pr["number"], PREVIEW_KEEP)
                         self.preview_pr(repo, pr["number"])  # the request carries the pin
-                        states = self.read_json("previews.json", {})
+                        states, save = self.draft_json("previews.json")
                         continue
                 elif not labelled and entry.get("pin"):
                     entry["pin"] = False
-                    self.write_json("previews.json", states)
+                    save()
                 if entry and entry.get("status") == "up" and bool(entry.get("pin_sent")) != bool(entry.get("pin")):
                     self.send_pin(reqdir, pid, bool(entry.get("pin")))
                     entry["pin_sent"] = bool(entry.get("pin"))
-                    self.write_json("previews.json", states)
+                    save()
 
     def send_pin(self, reqdir: Path, pid: str, pinned: bool) -> None:
         """Pin or unpin a running preview. Only sent while it is `up`, so it never replaces a pending `up` request
@@ -9026,7 +9061,7 @@ class Runner:
         reqdir = self.preview_spool() / "requests"
         if not self.edge_cfg().get("enabled") or not pc.get("enabled") or not pc.get("host") or not reqdir.is_dir():
             return
-        states = self.read_json(self.EDGE_FILE, {})
+        states, save = self.draft_json(self.EDGE_FILE)
         for repo, st in states.items():
             try:
                 res = json.loads((self.preview_spool() / "results" / f"{edge_id(repo)}.json").read_text())
@@ -9050,7 +9085,7 @@ class Runner:
                 self.request_edge(repo, ports, states.setdefault(repo, {}))
             except Exception as e:  # noqa: BLE001
                 log.warning("edge request for %s failed: %s", repo, str(e)[-300:])
-        self.write_json(self.EDGE_FILE, states)
+        save()
 
     def request_edge(self, repo: str, ports: dict[str, int], st: dict) -> None:
         mirror = self.mirror(repo)
@@ -9260,9 +9295,8 @@ class Runner:
         is ignored. Best effort: if anything fails, it stays a proposal for the owner."""
         try:
             issue = self.tasks.view(number, "title,body")
-            recs = self.read_json(AUTO_READY_FILE, {})
-            recs[str(number)] = {"sha": issue_digest(issue), "at": self.now().isoformat()}
-            self.write_json(AUTO_READY_FILE, recs)
+            with self.update_json(AUTO_READY_FILE) as recs:
+                recs[str(number)] = {"sha": issue_digest(issue), "at": self.now().isoformat()}
             self.tasks.label(number, add="ready", desc=f"queue low-risk proposal #{number}")
         except Exception as e:  # noqa: BLE001
             log.warning("could not queue proposal #%s: %s", number, str(e)[-300:])
@@ -9378,9 +9412,8 @@ class Runner:
         rec = self.audit_repo(repo)
         if rec.get("error"):
             return []
-        st = self.read_json(STANDARDS_FILE, {})
-        st.setdefault("audit", {})[repo] = rec
-        self.write_json(STANDARDS_FILE, st)
+        with self.update_json(STANDARDS_FILE) as st:
+            st.setdefault("audit", {})[repo] = rec
         return self.std_debt(repo, now, st)
 
     def gate_hold(self, task: Task, now: dt.datetime, debt_cache: dict) -> list[Standard]:
@@ -9453,8 +9486,8 @@ class Runner:
         except Exception as e:  # noqa: BLE001
             return block(f"Dispatching `{PROMOTE_WORKFLOW}` on `{repo}` failed. The workflow-scoped bot token needs "
                          f"**Actions: write** on the repo (docs/manual.md, Release channels).\n\n```\n{str(e)[-800:]}\n```")
-        recs[str(n)] = {"repo": repo, "channel": channel, "version": version, "dispatched_at": at}
-        self.write_json(RELEASES_FILE, recs)
+        with self.update_json(RELEASES_FILE) as recs:
+            recs[str(n)] = {"repo": repo, "channel": channel, "version": version, "dispatched_at": at}
         self.comment(n, f"Started `{PROMOTE_WORKFLOW}` on `{repo}`: promote to {what}. I'll post the release here "
                         "when the run finishes.")
         self.set_state(issue, "review")
@@ -9469,7 +9502,7 @@ class Runner:
     def sync_releases(self) -> None:
         """Follow each dispatched promote run: on success comment the release link and close the issue as done; on
         failure mark it blocked with the run link. A run that never shows up within 30 minutes blocks too."""
-        recs = self.read_json(RELEASES_FILE, {})
+        recs, save = self.draft_json(RELEASES_FILE)
         pending = {k: r for k, r in recs.items() if not r.get("result")}
         if not pending or self.readonly:
             return
@@ -9508,7 +9541,7 @@ class Runner:
                                     "create`; fix the cause and relabel `ready` to try again.")
             changed = True
         if changed:
-            self.write_json(RELEASES_FILE, recs)
+            save()
 
     def latest_release(self, repo: str, rec: dict) -> dict | None:
         """The newest release of `repo` created since the dispatch, of the channel's kind (pre-release for test)."""
@@ -9540,7 +9573,7 @@ class Runner:
         c = self.standards_cfg
         if not c.get("enabled") or not self.standards:
             return
-        st = self.read_json(STANDARDS_FILE, {})
+        st, save = self.draft_json(STANDARDS_FILE)
         now = utcnow()
         last = st.get("checked_at")
         repos = self.standards_repos()
@@ -9566,7 +9599,7 @@ class Runner:
             repo, sid = key.split("::", 1)
             if self.std_row(st, repo).get(sid, ("", ""))[0] in ("met", "n/a"):
                 del fixes[key]
-        self.write_json(STANDARDS_FILE, st)
+        save()
         decline, attempts = self.std_limits()
         text = scorecard(audit, self.standards, fixes, self.repos, now, decline, attempts, c.get("gate", True))
         old = st.get("published", "")
@@ -9574,7 +9607,7 @@ class Runner:
         if body != old:
             if self.data_commit({"STANDARDS.md": text}, "standards: scorecard"):
                 st["published"] = body
-                self.write_json(STANDARDS_FILE, st)
+                save()
 
     def note_declined_fixes(self, repo: str, st: dict) -> None:
         """A standards uplift PR (or an older standards-fix PR) closed without merging means no, for decline_days, to
@@ -9681,15 +9714,14 @@ class Runner:
             if self.readonly:
                 return
             now = self.now()
-            snap = self.read_json(UI_FILE, {})
-            was, stopped = snap.get("stopped"), self.gate(now)
+            stopped, closed = self.gate(now), self.window_reason(now)
             timed = [c for c in self.usable(now) if self.setup(c).window.get("reset")]  # the first is what `closed` is about
             shown = next((c for c in timed if not self.blocked(c, now)), timed[0] if timed else "")
             reset, _ = self.reset_at(now, shown)
-            snap.update(fields, at=now.isoformat(), stopped=stopped, window={
-                "closed": self.window_reason(now), "hours": self.setup(shown).window.get("hours", 0),
-                "reset": reset.isoformat()})
-            self.write_json(UI_FILE, snap)
+            window = {"closed": closed, "hours": self.setup(shown).window.get("hours", 0), "reset": reset.isoformat()}
+            with self.update_json(UI_FILE) as snap:
+                was = snap.get("stopped")
+                snap.update(fields, at=now.isoformat(), stopped=stopped, window=window)
             if bool(was) != bool(stopped):
                 self.emit("paused" if stopped else "resumed", reason=stopped or was)
         except Exception as e:  # noqa: BLE001
@@ -9749,7 +9781,11 @@ class Runner:
         if not re.match(r"https?://[^/]", url) or not re.fullmatch(r"[A-Za-z0-9_-]{1,64}", topic):
             raise RunnerError("secrets/ntfy.env needs NTFY_TOPIC (letters, digits, - and _) and, for your own server, "
                               "NTFY_URL")
-        self.write_json(NTFY_FILE, {**sent, message: now.isoformat()})  # first: a server that is down isn't tried again
+        with self.update_json(NTFY_FILE) as sent:  # first: a server that is down isn't tried again
+            last = parse_time(sent.get(message))
+            if last and now - last < dt.timedelta(minutes=NTFY_EVERY_MIN):
+                return  # another process just sent it
+            sent[message] = now.isoformat()
         request = urllib.request.Request(f"{url.rstrip('/')}/{topic}", data=message.encode(), method="POST",
                                          headers={"Authorization": f"Bearer {token}"} if token else {})
         try:
@@ -10000,9 +10036,9 @@ class Runner:
         return bool(problem)
 
     def renew_reviews(self) -> None:
-        states = self.read_json("followups.json", {})
-        if not self.readonly and renew_reviews(states, self.fix_severities()):
-            self.write_json("followups.json", states)
+        if not self.readonly:
+            with self.update_json("followups.json") as states:
+                renew_reviews(states, self.fix_severities())
 
     def run_loop(self) -> int:
         if self.wrong_store():

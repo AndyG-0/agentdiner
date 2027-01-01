@@ -4,6 +4,7 @@ texts, with publish-path.json. That decides what may be pushed, so read the diff
     UPDATE_PUBLISH_PATH=1 python3 -m unittest discover -s runner/tests -k PublishPath
 """
 
+import contextlib
 import datetime as dt
 import importlib.util
 import json
@@ -131,6 +132,7 @@ class PublishPathTests(unittest.TestCase):
         state = {"followups.json": {"o/app#7": {"ci_sha": "before"}}}
         r.read_json = lambda name, default: json.loads(json.dumps(state.get(name, default)))
         r.write_json = lambda name, data: state.__setitem__(name, json.loads(json.dumps(data)))
+        r.state_lock = lambda name: contextlib.nullcontext()
         r.mirror, r.default_branch, r.bot_email = lambda repo: mirror, lambda repo: "main", lambda: "b@x"
         r.issue_comments = lambda n: ("", "")
         r.maintenance_context = lambda task: ""
