@@ -230,6 +230,14 @@ class Server:
         found, _ = self.api("user/repository_invitations?per_page=100")
         return {i["repository"]["full_name"].lower(): i["id"] for i in found or []}
 
+    def cloned_channel(self) -> str:
+        """`stable` if app/ was cloned at that tag. Otherwise `main`, even when the tag exists: setup made the databases
+        and services with this code, and an older `stable` may not be able to read them."""
+        if self.git(self.app, "symbolic-ref", "--quiet", "HEAD").returncode == 0:
+            return "main"
+        stable = self.commit("refs/tags/stable")
+        return "stable" if stable and stable == self.commit() else "main"
+
     def git(self, folder: Path, *args: str) -> subprocess.CompletedProcess[str]:
         """git with the bot's token, which only github.com gets."""
         helper = f"credential.https://github.com.helper={R.CRED_HELPER}"
@@ -862,12 +870,12 @@ class Setup:
         print("It is a web page with a password, for your home network or VPN. Don't open it to the internet.")
         valid = matches(R.IPV4.pattern, "192.168.1.10")
         host = ask("This server's address in that network", own_address(), valid)
-        stable = self.s.git(self.s.app, "ls-remote", "--tags", "origin", "refs/tags/stable").stdout.strip()
-        channel = "stable" if stable else "main"
+        channel = self.s.cloned_channel()
         local.write_text(
             f"# Only for this server, not in git.\n[preview]\nhost = {toml(host)}\n\n"
             f"[self]\nchannel = {toml(channel)}  # which versions of agentdiner it gets: stable, edge or main\n"
         )
+        print(f"This server follows agentdiner's channel {channel}. Change it in {local}.")
 
     def logins(self) -> None:
         step("The agents' logins")

@@ -650,7 +650,8 @@ Every repo ships through channels, and you pick the one you run:
   dispatches `promote.yml` with the workflow-scoped token, with no Claude run, follows the run, and closes the issue
   with the release link (or marks it `blocked` with the failed run). That token needs **Actions: write** on each repo
   (a fine-grained PAT; a classic one with `repo` and `workflow` scopes has it).
-- **Your server** follows `main` of agentdiner by default. Put `[self] channel = "stable"` (or `"edge"`) in
+- **Your server** follows what you cloned: setup writes `stable` into `local.toml` when `app/` was cloned at that tag,
+  otherwise `main`. To change it, put `[self] channel = "stable"` (or `"edge"`) in
   `local.toml` and `run-queue.sh` checks out that tag in `app/` instead, so the runner only changes when that channel is
   promoted. Your settings in `queue/` always follow `main`. agentdiner's
   `.github/workflows/edge.yml` moves `edge` after the tests pass on every push to `main`, and its **Promote** workflow
