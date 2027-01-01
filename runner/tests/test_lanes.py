@@ -268,6 +268,29 @@ class OtherRunners(Lanes):
         push = R.Task("workflow-push", "i1", "o/app", issue=task.issue)
         self.assertEqual(self.local.elsewhere(push), "")
 
+    def test_a_long_wait_is_told_once(self):
+        r, start = self.local, R.utcnow()
+        r.emit = mock.Mock()
+
+        def note(hours, waits, unsure=()):
+            with mock.patch.object(R, "utcnow", return_value=start + dt.timedelta(hours=hours)):
+                r.note_waits(set(waits), set(unsure))
+            return [c.kwargs["number"] for c in r.emit.call_args_list]
+
+        self.assertEqual(note(0, {1, 2}), [])
+        self.assertEqual(note(20, {2}, {1}), [])  # 1 waits for its repo just now
+        self.assertEqual(note(25, {1}), [1])  # 2 doesn't wait any more
+        self.assertEqual(note(50, {1, 2}), [1])
+        self.assertEqual(note(75, {1, 2}), [1, 2])
+        note(76, ())
+        self.assertEqual(json.loads((self.home / R.WAITS_FILE).read_text()), {})
+
+    def test_the_order_set_in_the_dashboard_comes_first(self):
+        self.local.cfg["runners"] = {"order": ["big-pc", "local"]}
+        self.assertEqual(self.local.runners(), ["big-pc", "local"])
+        W.write_json(self.home / R.ORDER_FILE, {"order": ["local", "gone"]})
+        self.assertEqual(self.local.runners(), ["local", "big-pc"])
+
     def test_only_the_owners_label_counts(self):
         self.local.labelled_by_owner.return_value = None
         self.assertEqual(self.local.elsewhere(self.chosen("big-pc")), "")
@@ -390,6 +413,9 @@ class OtherRunners(Lanes):
         self.assertEqual(r.run_log.call_args.args[1], R.LOST)
         r.burn_interrupted.assert_not_called()
         r.record_rotation.assert_not_called()
+        events = [json.loads(line) for line in (self.home / R.EVENTS_FILE).read_text().splitlines()]
+        self.assertEqual([e["runner"] for e in events if e["kind"] == "runner_lost"], ["big-pc"])
+        self.assertEqual([r.task_info(t)["runner"] for t in (task, R.Task("memory", "m1", ""))], ["big-pc", "local"])
 
 
 class Sync(Lanes):

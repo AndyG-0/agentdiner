@@ -321,7 +321,7 @@ class Store(Folder):
         store = metrics.Metrics(self.home)
         store.add_task({"log": "d/1", "outcome": "done"}, dt.datetime.now(dt.UTC), 1)
         with store.change() as db:
-            for table in ("prs", "proposals", "causes", "call_ends", "call_tools", "run_hosts"):
+            for table in ("prs", "proposals", "causes", "call_ends", "call_tools", "run_hosts", "ran_on"):
                 db.execute(f"DROP TABLE {table}")
             db.execute("PRAGMA user_version = 1")
         metrics.Metrics(self.home).add_prs("o/app", [], dt.datetime.now(dt.UTC))

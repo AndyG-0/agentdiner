@@ -38,7 +38,7 @@ export const cli = (some: Partial<Schemas["Cli"]> = {}): Schemas["Cli"] => ({
 export const status = (some: Partial<Schemas["Status"]> = {}): Schemas["Status"] => ({
   now: new Date().toISOString(), build: "one", at: AT, synced_at: AT, mode: "idle", task: null, crashed: false, paused: null,
   stopped: false, local_pause: false, cooldown: null, window: {closed: null, opens: null}, burn: null, can_burn: false, store: "local", store_problem: null, queue: [],
-  queue_at: AT, tasks: {needs: [], unread: [], proposals: 0}, blocked: [], prs: [], recent: [], limits: null, clis: [cli()], runners: [], usage_check: null,
+  queue_at: AT, tasks: {needs: [], unread: [], proposals: 0}, blocked: [], prs: [], recent: [], limits: null, clis: [cli()], runners: [], runner_order_set: false, usage_check: null,
   version: {sha: "abcdef1234", at: AT, subject: "Newest commit", waiting: null, last_pull: AT, source: "https://github.com/someone/agentdiner", stop_requested: false},
   ...some,
 });
@@ -71,12 +71,13 @@ export const metrics = (some: Partial<Schemas["Metrics"]> = {}): Schemas["Metric
   prs: {sources: [{source: "task", merged: 3, closed: 1, open: 0}, {source: "proposal", merged: 2, closed: 0, open: 1}], to_merge: 300},
   proposals: {waiting: 4, dropped: 1, no_pr: 0, open: 1, closed: 0, merged: 2, needs_user: 1, to_run: 1500, to_pr: 35, to_merge: 200},
   repos: [{repo: "me/app", tasks: 12, stopped: 3, runs: 18, minutes: 290, cost: 40}, {repo: "", tasks: 0, stopped: 0, runs: 2, minutes: 10, cost: 1.5}],
+  runners: [{runner: "big-pc", tasks: 8, stopped: 2, minutes: 200}, {runner: "local", tasks: 4, stopped: 1, minutes: 90}],
   burns: [{start: "2026-01-05T11:00:00Z", end: "2026-01-05T15:00:00Z", tasks: 4, used_from: 0.3, used_to: 0.97}],
   ...some,
 });
 
 export const runner = (some: Partial<Schemas["Runner"]> = {}): Schemas["Runner"] =>
-  ({name: "local", state: "ready", reason: "", seen: "", ...some});
+  ({name: "local", state: "ready", reason: "", seen: "", task: null, ...some});
 
 export const task = (some: Partial<Schemas["Task"]> = {}): Schemas["Task"] => ({
   number: 5, title: "Fix the login", url: "#/task/5", repo: "me/app", type: "code", effort: "feature", status: "queued", run_now: false, model: "", runner: "",

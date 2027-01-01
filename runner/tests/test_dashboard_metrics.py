@@ -134,6 +134,13 @@ class Reports(unittest.TestCase):
         got = [(r["repo"], r["tasks"], r["runs"], r["minutes"]) for r in self.report()["repos"]]
         self.assertEqual(got, [("o/app", 1, 2, 120), ("", 0, 1, 60)])
 
+    def test_runners(self) -> None:
+        self.task(5)  # from before there were several
+        self.task(4, runner="big-pc")
+        self.task(3, "blocked", runner="big-pc")
+        got = [(r["runner"], r["tasks"], r["stopped"], r["minutes"]) for r in self.report()["runners"]]
+        self.assertEqual(got, [("big-pc", 2, 1, 120), ("local", 1, 0, 60)])
+
     def pr(self, branch: str, state: str = "MERGED", ago: float = 20, took: float = 2, number: int = 0) -> dict:
         opened = NOW - ago * HOUR
         ended = None if state == "OPEN" else M.stamp(opened + took * HOUR)

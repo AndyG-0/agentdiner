@@ -53,7 +53,7 @@ export const despitePause = (text: string, s: Status | undefined) => (pauseHolds
 
 /** The headline and the sentence under it, on Home. */
 export function describe(s: Status): [string, string] {
-  const next: string[] = [];
+  const next: string[] = [], others = s.runners.filter((r) => r.name !== "local" && r.state === "working").map((r) => r.name);
   const until = s.burn?.until ? `until ${clock(s.burn.until)}` : "until it resets";
   if (s.version.stop_requested) next.push("Stops after this task to update.");
   else if (s.burn?.phase === "active") next.push(`Burning this session ${until}.`);
@@ -81,7 +81,8 @@ export function describe(s: Status): [string, string] {
       ? `Opens ${clock(s.window.opens)}. Until then only run-now issues and work on open PRs run.`
       : s.window.closed?.startsWith("outside burn window") ? `${s.window.closed}. Until then only run-now issues and work on open PRs run.`
         : `${s.window.closed}. Until then only run-now issues run.`];
-    case "idle": return ["Idle", "Nothing to do right now. The runner looks for work every 15 minutes."];
+    case "idle": if (others.length) return [`Working on ${others.join(" and ")}`, "This server has nothing to do right now."];
+      return ["Idle", "Nothing to do right now. The runner looks for work every 15 minutes."];
   }
 }
 
@@ -127,6 +128,9 @@ export function cliState(c: Cli): [string, Tone] {
 }
 type Runner = Schemas["Runner"];
 export const runnerName = (name: string) => (name === "local" ? "This server" : name);
+/** The runner that did something. Nothing if there is only this server. */
+export const shownRunner = (name: string, runners: Runner[] | undefined) =>
+  (name && (name !== "local" || (runners?.length ?? 0) > 1) ? runnerName(name) : "");
 /** What a runner is doing. */
 export function runnerState(r: Runner): [string, Tone] {
   switch (r.state) {

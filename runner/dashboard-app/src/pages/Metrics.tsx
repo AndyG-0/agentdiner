@@ -5,7 +5,7 @@ import {Addresses} from "../components/Addresses";
 import {Bars, type Colour, Columns, Figure, Table, WeekLines} from "../components/charts";
 import {SafeLink} from "../components/SafeLink";
 import {useTitle} from "../lib/hooks";
-import {kindName} from "../lib/labels";
+import {kindName, runnerName} from "../lib/labels";
 import {FAMILIES, type Measure, change, compact, cost, dayColumns, dayIn, family, hours, modelColumns, percent, usd} from "../lib/metrics";
 import {nowMs, span} from "../lib/time";
 
@@ -110,6 +110,11 @@ function Report({m}: {m: Metrics}) {
           <h2>Repos</h2>
           <Table label="Repos" head={["Repo", "Tasks", "Stopped", "Runs", "Time", "Cost"]}
             rows={m.repos.map((r) => [r.repo || "No repo", r.tasks, r.stopped, r.runs, hours(r.minutes), cost(r.cost)])} />
+        </section>}
+        {m.runners.length > 0 && (m.runners.length > 1 || m.runners[0]?.runner !== "local") && <section className="card">
+          <h2>Runners</h2>
+          <Table label="Runners" head={["Runner", "Tasks", "Stopped", "Time"]}
+            rows={m.runners.map((r) => [runnerName(r.runner), r.tasks, r.stopped, hours(r.minutes)])} />
         </section>}
         <Burns burns={m.burns} />
       </div>

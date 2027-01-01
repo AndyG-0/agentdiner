@@ -3558,7 +3558,8 @@ class Task:
 # Called with every event Runner.emit records, besides the built-in ntfy (Runner.ntfy). An event is
 # {"at": ISO time, "kind": one of EVENT_KINDS, ...details}. A notifier that raises is logged and never blocks the queue.
 NOTIFIERS: list[Callable[[dict], None]] = []
-EVENT_KINDS = ("task_started", "task_finished", "needs_you", "pr_ready", "paused", "resumed", "updated")
+EVENT_KINDS = ("task_started", "task_finished", "needs_you", "pr_ready", "paused", "resumed", "updated", "runner_lost",
+               "runner_awaited")
 NTFY_FILE = "ntfy.json"              # when each ntfy message was last sent
 NTFY_EVERY_MIN = 15                  # the same message at most this often
 NTFY_TIMEOUT = 5
@@ -3575,6 +3576,10 @@ LOST_FILE = "lost-tasks.json"        # {task: {runner: how often it went away du
 LOST_MAX = 2                         # then that runner doesn't get the task again, unless the owner chose it
 UNFIT_FILE = "unfit-runners.json"    # {runner: what it has to get from the owner first}: see Runner.unfit()
 UNFIT_FOR = dt.timedelta(hours=1)    # then it is tried again
+ORDER_FILE = "runner-order.json"     # {"order": [names]}: who picks first, as set in the dashboard, before config.toml's
+WAITS_FILE = "waits-for-runner.json"  # {issue: {"since", "told"}}: queued for a runner that is away, see note_waits()
+WAITS_LONG = dt.timedelta(days=1)    # then the owner gets a notification
+WAITS_FOR = "waits for runner "
 RUNNER_PAUSE = "pause-runner-"       # state/pause-runner-<name> exists: that runner gets no new work
 BETTER_FIRST_S = 120                 # a lane lets a better free runner pick first, for at most this long
 LANE_STARTS_S = 45                   # so long after a run began, the other runners' lanes may still have to start
@@ -3643,6 +3648,10 @@ def ntfy_message(event: dict) -> str | None:
         return "A pull request is ready"
     if event["kind"] == "task_finished" and event.get("task_kind") == "plan" and event.get("outcome") == "review":
         return "A plan is ready"
+    if event["kind"] == "runner_lost":
+        return "A runner went away during a task"
+    if event["kind"] == "runner_awaited":
+        return "A task has waited a day for its runner"
     if event["kind"] == "chat_reply" or (event["kind"] == "task_finished" and event.get("task_kind") == "research"
                                          and event.get("outcome") == "report"):
         return "An answer is ready"
@@ -4214,7 +4223,12 @@ class Runner:
     def runners(self) -> list[str]:
         """All runners there are, the one that picks first at the front."""
         names = self.hub.names() if (self.state / "hub").is_dir() else []
-        return load_runners().by_rank(self.cfg, [LOCAL_LANE, *names])
+        return load_runners().by_rank(self.cfg, [LOCAL_LANE, *names], self.own_order())
+
+    def own_order(self) -> list[str]:
+        """The order set in the dashboard, or [] if that of config.toml counts."""
+        kept = self.read_json(ORDER_FILE, {})
+        return load_runners().names(kept.get("order") if isinstance(kept, dict) else None)
 
     def about_to_pick(self, name: str) -> bool:
         """Whether another runner is free and its lane is looking for a task, or starts in a moment (hub_service.py)."""
@@ -4306,11 +4320,32 @@ class Runner:
             away = {name: self.away(name) for name in chosen}
             ready = [name for name in chosen if not away[name]]
             return f"goes to runner {' or '.join(ready)}" if ready else \
-                "waits for runner " + " or ".join(f"{name} ({why})" for name, why in away.items())
+                WAITS_FOR + " or ".join(f"{name} ({why})" for name, why in away.items())
         if why := self.away(self.lane):
             return f"left to another runner: {self.lane} is {why}"
         times = self.read_json(LOST_FILE, {}).get(self.lost_key(task), {}).get(self.lane, 0) if self.lane != LOCAL_LANE else 0
         return f"left to another runner: {self.lane} went away {times} times during it" if times >= LOST_MAX else ""
+
+    def note_waits(self, waits: set[int], unsure: set[int]) -> None:
+        """Keep since when each queued issue waits for a runner that is away, and tell the owner once when that is long.
+        `unsure`: these wait for something else just now, so their time goes on."""
+        before, now = self.read_json(WAITS_FILE, {}), utcnow()
+        keep = {n for n in before if int(n) in waits | unsure}
+        late = [n for n in keep if int(n) in waits and not before[n].get("told")
+                and now - (parse_time(before[n].get("since")) or now) >= WAITS_LONG]
+        new = {str(n) for n in waits} - keep
+        if not late and not new and len(keep) == len(before):
+            return
+        with self.update_json(WAITS_FILE) as recs:
+            told = [n for n in late if n in recs and not recs[n].get("told")]  # not by another lane meanwhile
+            for n in set(recs) - keep - new:
+                del recs[n]
+            for n in new:
+                recs.setdefault(n, {"since": now.isoformat()})
+            for n in told:
+                recs[n]["told"] = True
+        for n in told:
+            self.emit("runner_awaited", number=int(n))
 
     # ---- the agent CLIs ----------------------------------------------------------------------------
     # clis/routing.py says which ones a task may run on; here is which ones are free. What is known about each is in files
@@ -5255,6 +5290,7 @@ class Runner:
         issues.sort(key=lambda i: queue_order(i, self.bot, self.priority(parse_issue_repo(i["body"]))))
         out, capped = pushes, []
         now, debt_cache = self.now(), {}
+        waits, unsure = set(), set()
         for issue in issues:
             if self.args.task and issue["number"] != self.args.task:
                 continue
@@ -5273,8 +5309,11 @@ class Runner:
             task = self.issue_task(issue, how)
             if busy := self.busy(task.kind, task.repo, [issue["number"]]):
                 out.append((issue, None, f"waits: {busy}"))
+                unsure.add(issue["number"])
                 continue
             if other := self.elsewhere(task):
+                if other.startswith(WAITS_FOR):
+                    waits.add(issue["number"])
                 out.append((issue, None, other))
                 continue
             hold = [] if self.args.task else self.gate_hold(task, now, debt_cache)
@@ -5299,6 +5338,7 @@ class Runner:
             out.append((issue, task, ""))
         if not self.args.task and not self.readonly:
             self.write_json("capped.json", capped)  # for the digest
+            self.note_waits(waits, unsure)
             several = len(self.usable(now)) > 1
             self.ui(queue=[{"number": i["number"], "title": i["title"], "url": i.get("url"),
                             "repo": parse_issue_repo(i.get("body") or ""), "kind": t.kind if t else None,
@@ -6734,6 +6774,7 @@ class Runner:
         except RunnerGone as e:
             log.warning("%s: %s", task.id, e)
             task.lost, outcome, link = str(e), "usage_limit", ""
+            self.emit("runner_lost", runner=self.lane, id=task.id)
         except Exception as e:  # runner bug or infrastructure failure: block the task, stop the run
             log.error("task %s crashed:\n%s", task.id, traceback.format_exc())
             if issue:
@@ -10010,7 +10051,8 @@ class Runner:
         else:
             effort = self.pr_effort(task.pr.get("headRefName") or "") if task.pr else ""
         return {"id": task.id, "task_kind": task.kind, "label": task.label(), "repo": task.repo, "url": url,
-                "effort": effort, "cli": task.cli}
+                "effort": effort, "cli": task.cli,
+                "runner": LOCAL_LANE if task.kind == "memory" or task.kind in NO_AGENT else self.lane}
 
     def task_started(self, task: Task, logdir: Path, started: dt.datetime) -> None:
         try:

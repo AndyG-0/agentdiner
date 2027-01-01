@@ -30,7 +30,7 @@ import tool_problems  # noqa: E402
 log = logging.getLogger("runner")
 
 DB_FILE = "metrics.db"  # in state/
-SCHEMA_VERSION = 4  # 2: call_ends, causes, prs and proposals. 3: call_tools. 4: run_hosts
+SCHEMA_VERSION = 5  # 2: call_ends, causes, prs and proposals. 3: call_tools. 4: run_hosts. 5: ran_on
 HOSTS_MAX = 200  # addresses kept of one run: the agent chooses them
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
@@ -105,6 +105,12 @@ CREATE TABLE IF NOT EXISTS causes (            -- why the runner refused what a 
     log TEXT NOT NULL,
     started_at TEXT NOT NULL,
     cause TEXT NOT NULL,                       -- runner.Task.cause
+    PRIMARY KEY (log, started_at)
+);
+CREATE TABLE IF NOT EXISTS ran_on (            -- which runner did a task. None: from before there were several
+    log TEXT NOT NULL,
+    started_at TEXT NOT NULL,
+    runner TEXT NOT NULL,                      -- `local` is the server
     PRIMARY KEY (log, started_at)
 );
 CREATE TABLE IF NOT EXISTS limits (            -- how much of a usage limit was used, each time that changed in a run
@@ -407,6 +413,8 @@ class Metrics:
             self._add_task(db, info, stamp(started), minutes)
             if cause:
                 db.execute("INSERT OR REPLACE INTO causes VALUES (?, ?, ?)", (info["log"], stamp(started), cause))
+            if runner := info.get("runner"):
+                db.execute("INSERT OR REPLACE INTO ran_on VALUES (?, ?, ?)", (info["log"], stamp(started), runner))
 
     @staticmethod
     def _add_task(db: sqlite3.Connection, info: dict, started: str, minutes: float) -> None:

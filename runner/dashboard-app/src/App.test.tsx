@@ -203,7 +203,7 @@ describe("signed in", () => {
     let asked = 0;
     const server = serve({
       "GET /status": status({mode: "working", task: {id: "a", task_kind: "issue", effort: "maintenance", label: "me/app#5", repo: "me/app", url: "#/task/5",
-        started: new Date().toISOString(), log, cli: "claude"}}),
+        started: new Date().toISOString(), log, cli: "claude", runner: "local"}}),
       [`GET /runs/${log}/activity`]: () => ({data: {id: "x", offset: ++asked, fresh: false, cut: false, items: [line(`step ${asked}`)]}}),
     });
     open("#/");
@@ -416,7 +416,7 @@ describe("signed in", () => {
     const timeline = [say("c1", 1, "You", "Why two?"), say("c2", 5, "You", "Still there?")];
     const chat = {enabled: true, state: "waiting" as const, log: "", wait: "", offer: "" as const, start: ""};
     const some = {status: "review" as const, actions: ["queue" as const, "run_now" as const, "comment" as const], timeline, runs: [
-      {at: "2026-01-05T10:03:00+00:00", label: "First run", outcome: "report", minutes: 2, has_log: true, log: "2026-01-05/i5-1", link: null, needs_you: false, cli: "claude"}]};
+      {at: "2026-01-05T10:03:00+00:00", label: "First run", outcome: "report", minutes: 2, has_log: true, log: "2026-01-05/i5-1", link: null, needs_you: false, cli: "claude", runner: "local"}]};
     const server = serve({"GET /status": status(), "GET /tasks/5": detail({...some, chat: {...chat, wait: "Everything is paused: lunch."}}),
       "POST /tasks/5/actions": {number: 5, message: "Queued to run now."},
       "GET /runs/2026-01-05/c5-1/activity": {id: "a", offset: 1, cut: false, fresh: true, items: [{at: null, kind: "text", text: "Reading app.py", tool: ""}]}});
@@ -602,6 +602,39 @@ describe("signed in", () => {
     expect(server.posts().map((p) => p.path)).toEqual(["/runners/big-pc/pause", "/runners/local/resume"]);
   });
 
+  test("Settings adds a runner, moves it up and removes it", async () => {
+    const server = serve({"GET /status": status({runners: [runner()]}),
+      "POST /runners": () => ({status: 201, data: {name: "big-pc", code: "abc.def", message: "The code works once."}}),
+      "PATCH /runners": {message: "big-pc picks first now."}, "DELETE /runners/big-pc": {message: "big-pc can't connect any more."}});
+    open("#/settings");
+    await userEvent.type(await screen.findByLabelText(/^Runner's name/), "big-pc");
+    server.routes["GET /status"] = status({runners: [runner(), runner({name: "big-pc", state: "offline"})], runner_order_set: true});
+    await userEvent.click(await button("Get a join code"));
+    expect((await screen.findByLabelText<HTMLInputElement>("Join code")).value).toBe("app/agentdiner worker join abc.def");
+    await userEvent.click(await button("Done"));
+    expect(screen.queryByLabelText("Join code")).toBeNull();
+    await userEvent.click(await button("Move big-pc up"));
+    await userEvent.click(await button("Use the default order"));
+    expect(screen.queryByRole("button", {name: "Remove This server"})).toBeNull();
+    await userEvent.click(await button("Remove big-pc"));
+    await userEvent.click(await button("Remove it"));
+    expect(server.posts().map((p) => [p.method, p.path, p.body])).toEqual([["POST", "/runners", {name: "big-pc"}],
+      ["PATCH", "/runners", {order: ["big-pc", "local"]}], ["PATCH", "/runners", {order: null}], ["DELETE", "/runners/big-pc", undefined]]);
+  });
+
+  test("Home shows what each runner works on, and which did a task", async () => {
+    const at = {number: 7, effort: "bug" as const, url: "#/task/7", repo: "me/app", started: new Date().toISOString(), cli: "", runner: "big-pc"};
+    const big = runner({name: "big-pc", state: "working", task: {...at, id: "i7", task_kind: "code", label: "#7 Speed it up", log: "2026-01-05/i7"}});
+    const recent = [{id: "i1", task_kind: "code", effort: "bug" as const, label: "Fix it", repo: "me/app", url: "", log: "2026-01-05/i1",
+      at: "2026-01-05T10:00:00Z", kind: "task_finished" as const, outcome: "review", minutes: 5, link: "", has_log: false, needs_you: false, cli: "", runner: "local"}];
+    serve({"GET /status": status({runners: [big, runner()], recent})});
+    open("#/");
+    expect(await screen.findByRole("heading", {name: "Working on big-pc"})).toBeTruthy();
+    expect(screen.getByRole("heading", {name: /^Live activity on big-pc/})).toBeTruthy();
+    expect(screen.getAllByText("#7 Speed it up")).toHaveLength(2);
+    expect(screen.getAllByText("This server")).toHaveLength(2); // in the list of runners, and who did the last task
+  });
+
   test("a task for a runner that is off can go to any runner", async () => {
     const runners = [runner({name: "big-pc", state: "offline"}), runner()];
     const server = serve({"GET /status": status({runners}), "GET /tasks/5": detail({runner: "big-pc", actions: ["set_runner"]}),
@@ -617,7 +650,7 @@ describe("signed in", () => {
 
   test("Home names the CLI only if there are several", async () => {
     const recent = [{id: "i1", task_kind: "code", effort: "bug" as const, label: "Fix it", repo: "me/app", url: "", log: "2026-01-05/i1",
-      at: "2026-01-05T10:00:00Z", kind: "task_finished" as const, outcome: "review", minutes: 5, link: "", has_log: false, needs_you: false, cli: "codex"}];
+      at: "2026-01-05T10:00:00Z", kind: "task_finished" as const, outcome: "review", minutes: 5, link: "", has_log: false, needs_you: false, cli: "codex", runner: "local"}];
     const server = serve({"GET /status": status({recent, clis: [cli(), cli({name: "codex", label: "Codex"})]})});
     const first = open("#/");
     expect(await screen.findByText("Codex")).toBeTruthy();
