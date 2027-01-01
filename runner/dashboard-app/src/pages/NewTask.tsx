@@ -2,13 +2,13 @@ import {useRef, useState} from "react";
 import {useNavigate} from "react-router";
 import {type Schemas, request} from "../api/client";
 import {useForms, useStatus} from "../api/queries";
-import {Field, KindOptions, ModelOptions, Note, Pending} from "../components/bits";
+import {Field, KindOptions, ModelOptions, Note, Pending, RunnerField} from "../components/bits";
 import {useDraft} from "../lib/drafts";
 import {useSend, useTitle} from "../lib/hooks";
 import {type Kind, type Model, despitePause} from "../lib/labels";
 
 type Type = Schemas["Task"]["type"];
-type Draft = {type: Type; effort?: Kind; model?: Model; title: string; fields: Record<string, string>};
+type Draft = {type: Type; effort?: Kind; model?: Model; runner?: string; title: string; fields: Record<string, string>};
 type FormField = Schemas["Form"]["fields"][number];
 const EMPTY: Draft = {type: "code", title: "", fields: {}};
 const TITLES: Partial<Record<Type, string>> = {
@@ -28,6 +28,7 @@ export function NewTask() {
   const {forms, repos} = query.data;
   const type = forms[draft.type] ? draft.type : "code";
   const form = forms[type];
+  const runner = status?.runners.some((r) => r.name === draft.runner) ? draft.runner ?? "" : ""; // a draft can be old
 
   async function submit(runNow: boolean) {
     if (!box.current?.reportValidity()) return;
@@ -37,6 +38,7 @@ export function NewTask() {
     const got = await send(() => request("post", "/tasks", {body: {
       type, title, fields, run_now: runNow, ...(type === "code" && {effort: draft.effort ?? "feature"}),
       ...(type !== "release" && draft.model && {model: draft.model}),
+      ...(type !== "release" && runner && {runner}),
     }}));
     if (!got) return;
     drop();
@@ -80,6 +82,8 @@ export function NewTask() {
             <ModelOptions />
           </select>
         </Field>}
+        {type !== "release" && <RunnerField runners={status?.runners} value={runner}
+          onChange={(name) => setDraft({...draft, runner: name})} />}
         <div className="bar">
           <button className="primary" disabled={busy}>Queue</button>
           <button type="button" disabled={busy} onClick={() => void submit(true)}>{despitePause("Run now", status)}</button>

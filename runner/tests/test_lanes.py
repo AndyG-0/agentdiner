@@ -31,6 +31,7 @@ r.logs = r.state / "logs"
 r.forget_continues = r.apply_starts = lambda: None
 r.note_sweep = lambda task: None
 r.away = lambda name: ""
+r.let_better_pick = lambda: None
 r.take_back = lambda: None  # no lane holds its lock here
 def choose():
     for repo in ("o/a", "o/b"):
@@ -72,7 +73,7 @@ class Lanes(unittest.TestCase):
         r.started, r.owner, r.bot = R.utcnow(), "octo-owner", "octo-bot"
         r.cfg = {"limits": {}, "claude": {"image": "img"}, "container": {"cpus": 1, "memory": "1g", "pids_limit": 9}}
         r.now = lambda: NOW
-        r.forget_continues = lambda: None
+        r.forget_continues = r.let_better_pick = lambda: None
         r.note_sweep = lambda task: None
         r.repo_cfg = lambda repo: {}
         r.ntfy = mock.Mock()
@@ -277,6 +278,60 @@ class OtherRunners(Lanes):
             self.assertEqual(not self.local.elsewhere(self.task()), here)
         self.local.repo_cfg = lambda repo: {"runner": "big-pc"}
         self.assertEqual(self.local.elsewhere(self.chosen("local")), "")  # the label comes first
+
+    def test_a_kind_of_task_for_one_runner(self):
+        self.local.cfg["runners"] = {"kinds": {"code": "big-pc"}}
+        self.assertEqual(self.local.elsewhere(self.task()), "goes to runner big-pc")
+        self.assertEqual(self.local.elsewhere(self.chosen("local")), "")
+        self.local.repo_cfg = lambda repo: {"runner": "local"}
+        self.assertEqual(self.local.elsewhere(self.task()), "")
+
+    def test_paused(self):
+        task = self.task()
+        (self.home / "pause-runner-local").touch()
+        self.assertEqual(self.local.elsewhere(task), "left to another runner: local is paused")
+        self.assertEqual(self.local.elsewhere(self.chosen("local")), "waits for runner local (paused)")
+        self.assertEqual(self.big.elsewhere(task), "")
+        self.assertEqual(self.local.elsewhere(R.Task("workflow-push", "i1", "o/app")), "")
+        self.assertEqual(self.big.elsewhere(R.Task("memory", "m1", "")), "runner local is paused")
+        (self.home / "pause-runner-big-pc").touch()
+        self.assertEqual(self.big.away("big-pc"), "paused")
+        self.assertIsNone(self.big.next_task(set()))
+
+    def test_the_larger_one_picks_first(self):
+        self.assertEqual(self.local.runners(), ["big-pc", "local"])  # equals: the server comes last
+        for settings, first in (
+            ({"order": ["local"]}, "local"),
+            ({"local": {"cpus": "8"}}, "local"),
+            ({"big-pc": {"memory": "8g"}}, "big-pc"),
+        ):
+            self.local.cfg["runners"] = settings
+            self.assertEqual(self.local.runners()[0], first, settings)
+        del self.local.cfg["runners"]
+        with mock.patch.object(R.time, "sleep") as sleep:
+            sleep.side_effect = lambda s: self.local.write_json(R.CLAIMS_FILE, {"big-pc": {"task": "i1"}})
+            R.Runner.let_better_pick(self.local)  # its lane starts in a moment, and then has a task
+            sleep.assert_called_once()
+            R.Runner.let_better_pick(self.big)
+            sleep.assert_called_once()
+            self.local.write_json(R.CLAIMS_FILE, {})
+            self.local.started -= dt.timedelta(minutes=5)
+            R.Runner.let_better_pick(self.local)  # its lane found nothing and ended
+            sleep.assert_called_once()
+            with open(self.home / "lane-big-pc.lock", "w") as lock:
+                fcntl.flock(lock, fcntl.LOCK_EX)
+                with mock.patch.object(R, "BETTER_FIRST_S", 0):  # never longer than this
+                    R.Runner.let_better_pick(self.local)
+                sleep.assert_called_once()
+                R.Runner.let_better_pick(self.local)
+                self.assertEqual(sleep.call_count, 2)
+
+    def test_what_a_task_may_use_there(self):
+        self.local.cfg["runners"] = {"big-pc": {"cpus": "8", "memory": "16g", "task_timeout_min": 120}}
+        here, there = self.local.limits(), self.local.limits(runner="big-pc")
+        self.assertNotEqual(here, there)
+        self.assertIn("8", str(there))
+        self.assertIn("16g", str(there))
 
     def test_two_losses(self):
         task = self.task()

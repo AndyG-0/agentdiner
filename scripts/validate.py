@@ -44,6 +44,7 @@ def load_runner():
 runner = load_runner()
 sys.path.insert(0, str(ROOT / "runner" / "bin"))
 import egress  # noqa: E402
+import runners  # noqa: E402
 from clis import CLIS, routing  # noqa: E402
 
 # ---- permission rules ----------------------------------------------------------------------------------------
@@ -331,6 +332,8 @@ def check_repos(cfg: dict) -> None:
         if name not in routing.SETTINGS and isinstance(section, dict):
             check_models(section.get("models", {}), items, f"[cli.{name}] models")
     for problem in routing.check(cfg, CLIS, cli_kinds(items)):
+        err(*problem.split(": ", 1))
+    for problem in runners.check(cfg, cli_kinds(items)):
         err(*problem.split(": ", 1))
     std_ids = {s.id for s in check_standards()}
     edge_range = port_range(cfg.get("edge", {}).get("ports", "18000-18049"))

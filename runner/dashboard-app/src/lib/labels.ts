@@ -125,6 +125,27 @@ export function cliState(c: Cli): [string, Tone] {
     case "off": return ["Off in config.toml", ""];
   }
 }
+type Runner = Schemas["Runner"];
+export const runnerName = (name: string) => (name === "local" ? "This server" : name);
+/** What a runner is doing. */
+export function runnerState(r: Runner): [string, Tone] {
+  switch (r.state) {
+    case "ready": return ["Ready", "good"];
+    case "working": return ["Working on a task", "good"];
+    case "paused": return ["Paused", "warn"];
+    case "offline": return [r.seen ? `Offline, last seen ${clock(r.seen)}` : "Offline, never seen", "warn"];
+    case "updating": return ["Updating", ""];
+    case "problem": return [capital(r.reason), "bad"];
+  }
+}
+/** Why a task that only one runner may do has to wait for it, or "". */
+export function runnerWait(name: string, runners: Runner[] | undefined): string {
+  if (!name || !runners) return "";
+  const found = runners.find((r) => r.name === name);
+  if (found && ["ready", "working"].includes(found.state)) return "";
+  return `Waiting for ${found ? `${runnerName(name)} (${found.state === "problem" ? found.reason : found.state})` : `${name}, which isn't set up`}`;
+}
+
 /** The CLI that ran something. Nothing if there is only one to choose from. */
 export const cliName = (name: string | null | undefined, clis: Cli[] | undefined) =>
   (name && clis && clis.filter((c) => c.state !== "off").length > 1 && (clis.find((c) => c.name === name)?.label ?? name)) || "";

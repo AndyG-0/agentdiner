@@ -130,6 +130,23 @@ class Table(V1):
         for path in ("/clis/nope/pause", "/clis/claude/burn"):
             self.assertEqual(self.ask("POST", path)[0], 404)
 
+    def test_the_buttons_of_a_runner(self) -> None:
+        self.assertEqual(
+            self.ask("GET", "/status")[1]["runners"], [{"name": "local", "state": "ready", "reason": "", "seen": ""}]
+        )
+        hub = self.home / "state/hub"
+        (hub / "seen").mkdir(parents=True)
+        (hub / "runners.json").write_text('{"big-pc": {"hash": "x"}}')
+        self.assertEqual(self.ask("POST", "/runners/local/pause")[0], 200)
+        said = {r["name"]: r["state"] for r in self.ask("GET", "/status")[1]["runners"]}
+        self.assertEqual(said, {"big-pc": "offline", "local": "paused"})
+        with mock.patch.object(self.dash, "start_service") as start:
+            self.assertEqual(self.ask("POST", "/runners/local/resume")[0], 200)
+        start.assert_called_once()
+        self.assertFalse((self.home / "state/pause-runner-local").exists())
+        for path in ("/runners/nope/pause", "/runners/local/burn"):
+            self.assertEqual(self.ask("POST", path)[0], 404)
+
     def test_nothing_is_open_by_accident(self) -> None:
         public = {(r.method, r.path) for r in A.ROUTES if r.scope == A.PUBLIC}
         self.assertEqual(public, {("GET", "/openapi.json"), ("POST", "/session")})
@@ -450,7 +467,7 @@ class Tasks(Local, V1):
         self.assertEqual(
             said,
             {a for own in T.ACTIONS.values() for a in own}
-            | {"allow_workflows", "block_workflows", "set_model", "undo_start", "approve_plan"},
+            | {"allow_workflows", "block_workflows", "set_model", "set_runner", "undo_start", "approve_plan"},
         )
         body = SPEC["paths"]["/tasks/{n}/actions"]["post"]["requestBody"]["content"]["application/json"]["schema"]
         self.assertEqual(set(body["properties"]["action"]["enum"]), said - {"comment", "edit"} | {"seen"})

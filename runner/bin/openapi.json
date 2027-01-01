@@ -238,6 +238,50 @@
         }
       }
     },
+    "/runners/{name}/{action}": {
+      "post": {
+        "operationId": "oneRunnerAction",
+        "summary": "Pause or resume one runner: this server (`local`) or a machine that joined it",
+        "x-scope": "owner",
+        "parameters": [
+          {
+            "name": "name",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "action",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "enum": [
+                "pause",
+                "resume"
+              ]
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Message"
+                }
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        }
+      }
+    },
     "/tasks": {
       "get": {
         "operationId": "listTasks",
@@ -354,6 +398,10 @@
                       "sonnet"
                     ],
                     "description": "The model for its runs. Default: the configured one."
+                  },
+                  "runner": {
+                    "type": "string",
+                    "description": "The only runner that may do it, by name. Default: any."
                   }
                 },
                 "required": [
@@ -561,6 +609,7 @@
                       "allow_workflows",
                       "block_workflows",
                       "set_model",
+                      "set_runner",
                       "close",
                       "reopen",
                       "undo_start",
@@ -579,6 +628,10 @@
                       "sonnet"
                     ],
                     "description": "For set_model, and for approve_plan: the new task's. Empty: the configured one."
+                  },
+                  "runner": {
+                    "type": "string",
+                    "description": "For set_runner, and for approve_plan: the new task's. Empty: any runner."
                   },
                   "effort": {
                     "type": "string",
@@ -1793,6 +1846,10 @@
             ],
             "description": "The model you chose for its runs. Empty: the configured one."
           },
+          "runner": {
+            "type": "string",
+            "description": "The only runner that may work on it, if you chose one. Empty: any."
+          },
           "unread": {
             "type": "boolean",
             "description": "There is an answer you haven't opened."
@@ -1820,6 +1877,7 @@
           "status",
           "run_now",
           "model",
+          "runner",
           "unread",
           "risk",
           "created",
@@ -1872,6 +1930,10 @@
             ],
             "description": "The model you chose for its runs. Empty: the configured one."
           },
+          "runner": {
+            "type": "string",
+            "description": "The only runner that may work on it, if you chose one. Empty: any."
+          },
           "unread": {
             "type": "boolean",
             "description": "There is an answer you haven't opened."
@@ -1903,6 +1965,7 @@
           "status",
           "run_now",
           "model",
+          "runner",
           "unread",
           "risk",
           "created",
@@ -2001,6 +2064,10 @@
               "sonnet"
             ],
             "description": "The model you chose for its runs. Empty: the configured one."
+          },
+          "runner": {
+            "type": "string",
+            "description": "The only runner that may work on it, if you chose one. Empty: any."
           },
           "unread": {
             "type": "boolean",
@@ -2132,6 +2199,7 @@
                 "allow_workflows",
                 "block_workflows",
                 "set_model",
+                "set_runner",
                 "comment",
                 "edit",
                 "close",
@@ -2242,6 +2310,7 @@
           "status",
           "run_now",
           "model",
+          "runner",
           "unread",
           "risk",
           "created",
@@ -2722,6 +2791,13 @@
             },
             "description": "The agent CLIs in config.toml, the ones in use first, by priority."
           },
+          "runners": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Runner"
+            },
+            "description": "This server (`local`) and the machines that joined it, the one that picks tasks first at the front."
+          },
           "usage_check": {
             "type": [
               "object",
@@ -2830,6 +2906,7 @@
           "recent",
           "limits",
           "clis",
+          "runners",
           "usage_check",
           "version"
         ],
@@ -2919,6 +2996,41 @@
           "cap",
           "spent",
           "limits"
+        ],
+        "additionalProperties": false
+      },
+      "Runner": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string"
+          },
+          "state": {
+            "type": "string",
+            "enum": [
+              "ready",
+              "working",
+              "paused",
+              "offline",
+              "updating",
+              "problem"
+            ],
+            "description": "paused: a task that it already works on goes on. problem: see reason."
+          },
+          "reason": {
+            "type": "string",
+            "description": "Why it gets no work, for the state problem."
+          },
+          "seen": {
+            "type": "string",
+            "description": "ISO 8601 time when it was last heard of. Empty: never, or it is this server."
+          }
+        },
+        "required": [
+          "name",
+          "state",
+          "reason",
+          "seen"
         ],
         "additionalProperties": false
       },

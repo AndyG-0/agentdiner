@@ -3575,6 +3575,9 @@ LOST_FILE = "lost-tasks.json"        # {task: {runner: how often it went away du
 LOST_MAX = 2                         # then that runner doesn't get the task again, unless the owner chose it
 UNFIT_FILE = "unfit-runners.json"    # {runner: what it has to get from the owner first}: see Runner.unfit()
 UNFIT_FOR = dt.timedelta(hours=1)    # then it is tried again
+RUNNER_PAUSE = "pause-runner-"       # state/pause-runner-<name> exists: that runner gets no new work
+BETTER_FIRST_S = 120                 # a lane lets a better free runner pick first, for at most this long
+LANE_STARTS_S = 45                   # so long after a run began, the other runners' lanes may still have to start
 LOST = "runner-lost"                 # how such a run ends, in the run log
 STOP_FILE = "stop-after-task"        # the dashboard's "Update now" during a run: stop after the current task
 SPEND_FILE = "spend.json"            # with an API key: {cli: {UTC day: US dollars}}
@@ -3595,7 +3598,7 @@ METRICS_FILE = RUNNER_FILE.with_name("metrics.py")
 TOOLS_FILE = RUNNER_FILE.with_name("tool_problems.py")
 EGRESS_FILE = RUNNER_FILE.with_name("egress.py")
 EXECUTOR_FILE = RUNNER_FILE.with_name("executor.py")
-REMOTE_PARTS = tuple(RUNNER_FILE.with_name(f"{name}.py") for name in ("remote", "hub", "wire"))
+REMOTE_PARTS = tuple(RUNNER_FILE.with_name(f"{name}.py") for name in ("remote", "hub", "wire", "runners"))
 MCP_FILE = RUNNER_FILE.with_name("mcp_servers.py")
 MCP_PARTS = (MCP_FILE, RUNNER_FILE.with_name("mcp_oauth.py"), RUNNER_FILE.with_name("vault.py"))
 CLI_PARTS = tuple(sorted(RUNNER_FILE.with_name("clis").glob("*.py")))
@@ -3708,6 +3711,12 @@ def load_remote():
     """remote.py, which has them run by another runner, in the same way."""
     import remote
     return remote
+
+
+def load_runners():
+    """runners.py, the settings of the runners, in the same way."""
+    import runners
+    return runners
 
 
 def load_tool_problems():
@@ -4183,7 +4192,9 @@ class Runner:
         return self._executor
 
     def away(self, name: str) -> str:
-        """Why a runner can't work now, or ""."""
+        """Why a runner can't get work now, or ""."""
+        if (self.state / f"{RUNNER_PAUSE}{name}").exists():
+            return "paused"
         if name == LOCAL_LANE:
             return ""
         if not (self.state / "hub").is_dir():
@@ -4199,6 +4210,32 @@ class Runner:
         if unfit.get("boot") == seen.get("boot") and (at := parse_time(unfit.get("at"))) and utcnow() - at < UNFIT_FOR:
             return unfit["why"]
         return ""
+
+    def runners(self) -> list[str]:
+        """All runners there are, the one that picks first at the front."""
+        names = self.hub.names() if (self.state / "hub").is_dir() else []
+        return load_runners().by_rank(self.cfg, [LOCAL_LANE, *names])
+
+    def about_to_pick(self, name: str) -> bool:
+        """Whether another runner is free and its lane is looking for a task, or starts in a moment (hub_service.py)."""
+        if self.away(name) or (self.read_json(CLAIMS_FILE, {}).get(name) or {}).get("task"):
+            return False
+        starts = name != LOCAL_LANE and utcnow() - self.started < dt.timedelta(seconds=LANE_STARTS_S)
+        return starts or self.is_locked(self.state / f"lane-{name}.lock")
+
+    def let_better_pick(self) -> None:
+        """Wait until the runners that come before this one have a task, or find none. Not under the pick lock. Without this
+        the lane that happens to be first gets the task, and the larger machine has nothing to do."""
+        if self.readonly or self.args.task or self.args.pr:
+            return
+        names = self.runners()
+        better, until = names[:names.index(self.lane)] if self.lane in names else [], time.monotonic() + BETTER_FIRST_S
+        said = False
+        while (first := next(filter(self.about_to_pick, better), "")) and time.monotonic() < until:
+            if not said:
+                log.info("runner %s may pick first", first)
+                said = True
+            time.sleep(1)
 
     def unfit(self, task: Task, why: str) -> None:
         """This lane's runner can't work until the owner has done something there. It gets no task until it starts anew, or
@@ -4241,8 +4278,8 @@ class Runner:
                 recs.pop(self.lost_key(task), None)
 
     def chosen_runners(self, task: Task) -> list[str]:
-        """The only ones that may work on a task, if the owner chose: with a `runner:<name>` label on its issue, or with
-        `runner` of the repo in repos.toml."""
+        """The only ones that may work on a task, if the owner chose: with a `runner:<name>` label on its issue, with
+        `runner` of the repo in repos.toml, or with `kinds` under [runners] in config.toml. The first of these counts."""
         names, issue = [], task.issue or task.origin or {}
         for label in (lb["name"] for lb in issue.get("labels") or [] if lb["name"].startswith(RUNNER_LABEL)):
             try:
@@ -4254,19 +4291,24 @@ class Runner:
             names.append(label.removeprefix(RUNNER_LABEL))
         if not names and task.repo:
             names = (self.repo_cfg(task.repo) or {}).get("runner") or []
-        return [names] if isinstance(names, str) else names
+        item = task.item.id if task.item and task.kind == "maintenance" else ""
+        return load_runners().names(names) or load_runners().for_kind(self.cfg, task.kind, item)
 
     def elsewhere(self, task: Task) -> str:
         """Why this lane leaves a task to another runner, or ""."""
-        if task.kind in NO_AGENT or task.kind == "memory":  # needs no runner; part of this lane's own work
+        if task.kind in NO_AGENT:
             return ""
+        if task.kind == "memory":  # on this machine, whichever lane does it
+            return f"runner {LOCAL_LANE} is paused" if self.away(LOCAL_LANE) else ""
         if chosen := self.chosen_runners(task):
-            if self.lane in chosen:
+            if self.lane in chosen and not self.away(self.lane):
                 return ""
             away = {name: self.away(name) for name in chosen}
             ready = [name for name in chosen if not away[name]]
             return f"goes to runner {' or '.join(ready)}" if ready else \
                 "waits for runner " + " or ".join(f"{name} ({why})" for name, why in away.items())
+        if why := self.away(self.lane):
+            return f"left to another runner: {self.lane} is {why}"
         times = self.read_json(LOST_FILE, {}).get(self.lost_key(task), {}).get(self.lane, 0) if self.lane != LOCAL_LANE else 0
         return f"left to another runner: {self.lane} went away {times} times during it" if times >= LOST_MAX else ""
 
@@ -6068,9 +6110,9 @@ class Runner:
         """On every container of a lane, so that a stopped lane takes only its own with it (agentdiner.service)."""
         return f"agentdiner.lane={self.lane}"
 
-    def limits(self, cpus: float | None = None, memory: str = ""):
-        """What a container may use: [container] in config.toml, unless told otherwise."""
-        c = self.cfg["container"]
+    def limits(self, cpus: float | None = None, memory: str = "", runner: str = LOCAL_LANE):
+        """What a container may use on a runner: config.toml's settings, unless told otherwise."""
+        c = load_runners().container(self.cfg, runner)
         return load_executor().Limits(cpus or c["cpus"], memory or c["memory"], c["pids_limit"])
 
     @property
@@ -6332,6 +6374,8 @@ class Runner:
         home, session = self.work / task.id / "home", ""
         where = self.local if task.kind == "memory" else self.executor  # that one is about a file, not commits
         here = where is self.local
+        runner = LOCAL_LANE if here else self.lane
+        minutes = load_runners().timeout_min(self.cfg, runner)
         if task.resume or (here and task.burn and task.kind in BURN_RESUMABLE):  # another runner keeps no session
             session = task.resume["session"] if task.resume else str(uuid.uuid4())
             shutil.rmtree(home, ignore_errors=True)
@@ -6341,8 +6385,8 @@ class Runner:
                 shutil.copyfile(self.work / task.id / "session" / kept.name, kept)
         X = load_executor()
         job = X.AgentJob(
-            id=task.id, cli=cli.name, api_key=bool(budget), image=self.cfg["claude"]["image"], limits=self.limits(),
-            timeout_s=self.cfg["limits"]["task_timeout_min"] * 60,
+            id=task.id, cli=cli.name, api_key=bool(budget), image=self.cfg["claude"]["image"],
+            limits=self.limits(runner=runner), timeout_s=minutes * 60,
             launch=load_clis().Launch(model=task.model, max_turns=max_turns or self.cfg["limits"]["max_turns"],
                                       session=session, resume=bool(task.resume), mcp=bool(mcp.servers), budget=budget),
             read_only=workdir_ro, system=system, prompt=prompt, mcp=mcp,
@@ -6356,7 +6400,7 @@ class Runner:
             log.info("[dry-run] would run: %s", " ".join(cmd))
             return None
         log.info("agent start %s (%s%s, timeout %s min)", task.id,
-                 f"{cli.label}, " if cli.name != load_clis().DEFAULT else "", task.model, self.cfg["limits"]["task_timeout_min"])
+                 f"{cli.label}, " if cli.name != load_clis().DEFAULT else "", task.model, minutes)
         t0, started = time.monotonic(), utcnow()
         flag = self.preview_spool() / "requests" / ".agent-running" \
             if self.preview_cfg().get("enabled") and self.lane == LOCAL_LANE else None
@@ -6461,8 +6505,8 @@ class Runner:
                       "|| echo 'cq-coverage: coverage_cmd failed' >&2; }")
         X = load_executor()
         job = X.SuiteJob(
-            id=task.id, label=label, image=self.cfg["claude"]["image"], limits=self.limits(),
-            timeout_s=self.cfg["limits"]["task_timeout_min"] * 60, setup=rcfg.get("setup_cmd") or "", tests=tests,
+            id=task.id, label=label, image=self.cfg["claude"]["image"], limits=self.limits(runner=self.lane),
+            timeout_s=load_runners().timeout_min(self.cfg, self.lane) * 60, setup=rcfg.get("setup_cmd") or "", tests=tests,
             network=bool(rcfg.get("test_network")), egress=self.egress(task.repo, load_clis().get(task.cli), {}))
         try:
             done = self.executor.run_suite(job, mirror, ref, self.task_owner(self.task_number(task)))
@@ -8910,7 +8954,7 @@ class Runner:
                # `up -d` runs in its own transient scope, so the stack (and podman's port forwarders) outlive the
                # previewer's oneshot unit, whose leftover processes systemd kills when it exits.
                "detach_cmd": ["systemd-run", "--user", "--scope", "--quiet", "--collect"],
-               "agent_flag_max_age_h": self.cfg["limits"].get("task_timeout_min", 90) / 60 + 0.5,
+               "agent_flag_max_age_h": load_runners().timeout_min(self.cfg, LOCAL_LANE) / 60 + 0.5,
                "gate_image": pc.get("gate_image", ""),
                # edge copies (fixed ports from repos.toml `edge_ports`, images from the owner's ghcr.io)
                "edge_ports": self.edge_cfg().get("ports", "18000-18049"),
@@ -10203,7 +10247,8 @@ class Runner:
             return 0
         if switch:
             return self.switch_store(switch)
-        if why := self.away(self.lane):
+        # A paused local lane goes on: syncing, merging and pushing need no agent. elsewhere() keeps the rest away from it.
+        if self.lane != LOCAL_LANE and (why := self.away(self.lane)):
             log.info("runner %s can't work now (%s); exiting", self.lane, why)
             return 0
         self.run_started()
@@ -10227,7 +10272,8 @@ class Runner:
     def next_task(self, ran: set[str]) -> Task | None:
         """Pick a task and claim it, or None: there is nothing to do now. `ran`: the ids of this run's tasks."""
         while True:
-            if why := self.away(self.lane):
+            self.let_better_pick()
+            if self.lane != LOCAL_LANE and (why := self.away(self.lane)):
                 log.info("stop: runner %s can't work now (%s)", self.lane, why)
                 return None
             with self.picking():
@@ -10285,7 +10331,8 @@ class Runner:
             return None
         elif finishing and not cooldown:
             resume = burn["resume"]
-            if busy := self.busy(resume["kind"], resume.get("repo"), filter(None, [resume.get("number")])):
+            busy = self.busy(resume["kind"], resume.get("repo"), filter(None, [resume.get("number")]))
+            if busy := busy or self.away(self.lane) and f"runner {self.lane} is paused":
                 log.info("stop: the session burn's interrupted task waits: %s", busy)
                 return None
             task = self.interrupted_task(resume, now)

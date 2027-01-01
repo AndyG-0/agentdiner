@@ -220,8 +220,13 @@ class LaneStarts(Installed):
         with mock.patch.object(W, "ONLINE_S", -1):
             self.assertEqual(self.starts(5), 0)
         self.assertEqual(self.starts(10), 1)
+        pause = self.hub.state / "pause-runner-big-pc"
+        pause.touch()
+        self.assertEqual(self.starts(5000), 0)
+        pause.unlink()
+        self.assertEqual(self.starts(5005), 1)
         self.ready(version="old")
-        self.assertEqual(self.starts(15), 0)
+        self.assertEqual(self.starts(5010), 0)
 
     def test_a_start_that_fails(self) -> None:
         self.ready()
@@ -332,7 +337,7 @@ class Commands(Installed):
         self.assertNotIn("cqj_", text)
 
     def test_what_is_refused(self) -> None:
-        for name in ("local", "Big PC", "-x"):
+        for name in ("local", "order", "Big PC", "-x"):
             code, text = self.do(self.lane, "runner", "add", "--", name)
             self.assertEqual((code, "a runner's name" in text), (1, True), text)
         self.assertFalse((self.lane / "local.toml").exists())

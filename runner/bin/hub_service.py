@@ -58,7 +58,8 @@ class Lanes:
         local = self.hub.lane_runs("local")
         began, self.local = local and not self.local, local
         for name in self.hub.names():
-            away = self.hub.away(name)
+            paused = (self.hub.state / f"{R.RUNNER_PAUSE}{name}").exists()
+            away = self.hub.away(name) or ("paused" if paused else "")
             if away != self.was.get(name):
                 log.info("runner %s is %s", name, away or "ready")
                 self.was[name] = away

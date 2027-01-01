@@ -5,7 +5,7 @@ import {App} from "./App";
 import {getDraft, setDraft} from "./lib/drafts";
 import {getToken, setToken} from "./lib/session";
 import type {Schemas} from "./api/client";
-import {cli, detail, down, fail, metrics, pr, serve, status, task} from "./test/server";
+import {cli, detail, down, fail, metrics, pr, runner, serve, status, task} from "./test/server";
 
 const open = (hash: string) => {
   window.location.hash = hash;
@@ -520,7 +520,7 @@ describe("signed in", () => {
     await userEvent.click(await button("Approve plan"));
     expect(await screen.findByText("The work")).toBeTruthy();
     expect(await screen.findByText("Approved. Task 9 carries out the plan.")).toBeTruthy();
-    expect(server.posts()[0]?.body).toEqual({action: "approve_plan", sha: "abc123", effort: "bug", model: "", run_now: false});
+    expect(server.posts()[0]?.body).toEqual({action: "approve_plan", sha: "abc123", effort: "bug", model: "", runner: "", run_now: false});
   });
 
   test("a refused address is allowed", async () => {
@@ -588,6 +588,31 @@ describe("signed in", () => {
     await userEvent.click(await button("Pause Claude"));
     expect(await screen.findByText("Claude is paused.")).toBeTruthy();
     expect(server.posts().map((p) => p.path)).toEqual(["/clis/codex/clear-cooldown", "/clis/claude/pause"]);
+  });
+
+  test("Settings lists the runners, and can pause one", async () => {
+    const big = runner({name: "big-pc", state: "offline", seen: "2026-01-05T10:00:00+00:00"});
+    const server = serve({"GET /status": status({runners: [big, runner({state: "paused"})]}),
+      "POST /runners/big-pc/pause": {message: "big-pc is paused."}, "POST /runners/local/resume": {message: "local is resumed."}});
+    open("#/settings");
+    const row = within(await screen.findByRole("listitem", {name: "big-pc"}));
+    expect(row.getByText(/^Offline, last seen/)).toBeTruthy();
+    await userEvent.click(row.getByRole("button", {name: "Pause big-pc"}));
+    await userEvent.click(await button("Resume This server"));
+    expect(server.posts().map((p) => p.path)).toEqual(["/runners/big-pc/pause", "/runners/local/resume"]);
+  });
+
+  test("a task for a runner that is off can go to any runner", async () => {
+    const runners = [runner({name: "big-pc", state: "offline"}), runner()];
+    const server = serve({"GET /status": status({runners}), "GET /tasks/5": detail({runner: "big-pc", actions: ["set_runner"]}),
+      "POST /tasks/5/actions": {number: 5, message: "Any runner may work on this task."}});
+    open("#/task/5");
+    expect(await screen.findByText("Waiting for big-pc (offline)")).toBeTruthy();
+    await userEvent.click(await button("Run on any runner"));
+    expect(server.posts()[0]?.body).toEqual({action: "set_runner", runner: ""});
+    await userEvent.click(screen.getByText("More"));
+    await userEvent.selectOptions(screen.getByLabelText(/^Runner/), "local");
+    expect(server.posts().at(-1)?.body).toEqual({action: "set_runner", runner: "local"});
   });
 
   test("Home names the CLI only if there are several", async () => {

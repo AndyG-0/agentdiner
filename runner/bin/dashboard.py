@@ -308,6 +308,7 @@ class Dashboard:
                 self.state,
                 chat=bool(self.probe.chat_cfg()["enabled"]),
                 preview_host=preview.get("link_host") or preview.get("host") or "",
+                runners=self.probe.runners,
             )
         return self._desk
 
@@ -333,12 +334,15 @@ class Dashboard:
                 here.with_name(name)
                 for name in (
                     "runner.py",
+                    "runners.py",
                     "names.py",
                     "tasks.py",
                     "metrics.py",
                     "tool_problems.py",
                     "egress.py",
                     "executor.py",
+                    "hub.py",
+                    "wire.py",
                     "dashboard_tasks.py",
                     "dashboard_metrics.py",
                     "mcp_servers.py",
@@ -857,6 +861,39 @@ class Dashboard:
             return "Cooldown cleared. If the limit still applies, the next task sets it again."
         raise ValueError(action)
 
+    def runners(self) -> list[dict]:
+        """This server and the machines that joined it, the one that picks tasks first at the front."""
+        claims, out = self.probe.read_json(R.CLAIMS_FILE, {}), []
+        for name in self.probe.runners():
+            away = self.probe.away(name)
+            lane = self.state / f"lane-{name}.lock"
+            working = (claims.get(name) or {}).get("task") and self.probe.is_locked(lane)
+            known = away if away in ("paused", "offline", "updating") else "problem"
+            seen = {} if name == R.LOCAL_LANE else self.probe.hub.seen(name)
+            at = seen.get("at")
+            out.append(
+                {
+                    "name": name,
+                    "state": known if away else "working" if working else "ready",
+                    "reason": away if known == "problem" else "",
+                    "seen": dt.datetime.fromtimestamp(at, dt.UTC).isoformat() if at else "",
+                }
+            )
+        return out
+
+    def runner_act(self, name: str, action: str, now: dt.datetime) -> str:
+        """A button of one runner. ValueError: no such runner or button."""
+        if name not in self.probe.runners():
+            raise ValueError(name)
+        path = self.state / f"{R.RUNNER_PAUSE}{name}"
+        if action == "pause":
+            path.write_text(f"Paused from the dashboard, {now:%Y-%m-%d %H:%M} UTC\n")
+            return f"{name} is paused. A task that it is working on finishes first."
+        if action == "resume":
+            path.unlink(missing_ok=True)
+            return f"{name} is resumed.{self.start_now(now)}"
+        raise ValueError(action)
+
     def snapshot(self, now: dt.datetime) -> dict:
         ui = self.probe.read_json(R.UI_FILE, {})
         run = ui.get("run") or {}
@@ -911,6 +948,7 @@ class Dashboard:
                 "recent": self.events(),
                 "limits": limits,
                 "clis": self.clis(limits, now),
+                "runners": self.runners(),
                 "usage_check": check,
                 "version": {
                     **(version or head),

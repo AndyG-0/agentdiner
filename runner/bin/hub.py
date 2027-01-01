@@ -37,6 +37,7 @@ from typing import IO, Any
 
 import clis
 import mcp_servers
+from runners import LOCAL, SETTINGS
 import vault
 import wire as W
 
@@ -98,8 +99,12 @@ class Hub:
 
     def invite(self, name: str, host: str, port: int) -> str:
         """A join code for a new runner, or for one that has to join again. It works once."""
-        if not W.RUNNER_NAME.fullmatch(name) or name == "local":
-            raise HubError("a runner's name has lower-case letters, digits and -, at most 32, and isn't `local`")
+        taken = (LOCAL, *SETTINGS)
+        if not W.RUNNER_NAME.fullmatch(name) or name in taken:
+            raise HubError(
+                "a runner's name has lower-case letters, digits and -, at most 32, and isn't one of: "
+                + ", ".join(taken)
+            )
         secret = secrets.token_urlsafe(32)
         address = W.Address(host, port, self.fingerprint())
         with vault.locked(self.folder / ".runners.lock"):

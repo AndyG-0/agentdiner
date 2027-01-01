@@ -38,7 +38,7 @@ export const cli = (some: Partial<Schemas["Cli"]> = {}): Schemas["Cli"] => ({
 export const status = (some: Partial<Schemas["Status"]> = {}): Schemas["Status"] => ({
   now: new Date().toISOString(), build: "one", at: AT, synced_at: AT, mode: "idle", task: null, crashed: false, paused: null,
   stopped: false, local_pause: false, cooldown: null, window: {closed: null, opens: null}, burn: null, can_burn: false, store: "local", store_problem: null, queue: [],
-  queue_at: AT, tasks: {needs: [], unread: [], proposals: 0}, blocked: [], prs: [], recent: [], limits: null, clis: [cli()], usage_check: null,
+  queue_at: AT, tasks: {needs: [], unread: [], proposals: 0}, blocked: [], prs: [], recent: [], limits: null, clis: [cli()], runners: [], usage_check: null,
   version: {sha: "abcdef1234", at: AT, subject: "Newest commit", waiting: null, last_pull: AT, source: "https://github.com/someone/agentdiner", stop_requested: false},
   ...some,
 });
@@ -75,8 +75,11 @@ export const metrics = (some: Partial<Schemas["Metrics"]> = {}): Schemas["Metric
   ...some,
 });
 
+export const runner = (some: Partial<Schemas["Runner"]> = {}): Schemas["Runner"] =>
+  ({name: "local", state: "ready", reason: "", seen: "", ...some});
+
 export const task = (some: Partial<Schemas["Task"]> = {}): Schemas["Task"] => ({
-  number: 5, title: "Fix the login", url: "#/task/5", repo: "me/app", type: "code", effort: "feature", status: "queued", run_now: false, model: "",
+  number: 5, title: "Fix the login", url: "#/task/5", repo: "me/app", type: "code", effort: "feature", status: "queued", run_now: false, model: "", runner: "",
   unread: false, risk: "", created: AT, updated: AT, ...some,
 });
 

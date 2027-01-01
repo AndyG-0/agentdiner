@@ -3,7 +3,7 @@ import {useQueryClient} from "@tanstack/react-query";
 import {useLocation, useNavigate} from "react-router";
 import {type Schemas, request} from "../api/client";
 import {useStatus, useTask} from "../api/queries";
-import {Effort, Field, KindOptions, ModelOptions, Note, Pending, Risk, Tone, nothing} from "../components/bits";
+import {Effort, Field, KindOptions, ModelOptions, Note, Pending, Risk, RunnerField, Tone, nothing} from "../components/bits";
 import {Activity} from "../components/Activity";
 import {CommentForm} from "../components/CommentForm";
 import {Copy} from "../components/Copy";
@@ -12,14 +12,14 @@ import {Markdown} from "../components/Markdown";
 import {SafeLink} from "../components/SafeLink";
 import {dropDraft, getDraft, setDraft} from "../lib/drafts";
 import {useSend, useTitle, useVisible} from "../lib/hooks";
-import {type Kind, MODELS, type Model, despitePause, prLink, taskStatus} from "../lib/labels";
+import {type Kind, MODELS, type Model, despitePause, prLink, runnerName, runnerWait, taskStatus} from "../lib/labels";
 import {clock} from "../lib/time";
 
 type Task = Schemas["TaskDetail"];
 type Action = Exclude<Task["actions"][number], "comment" | "edit">;
 type Edit = {title: string; body: string; version: number};
 
-type Button = [Exclude<Action, "approve_push" | "approve_plan" | "set_model"> | "edit", string];
+type Button = [Exclude<Action, "approve_push" | "approve_plan" | "set_model" | "set_runner"> | "edit", string];
 const ACTIONS: Button[] = [
   ["queue", "Queue"], ["run_now", "Run now"], ["unqueue", "Take out of the queue"], ["close", "Close"], ["reopen", "Reopen"],
 ];
@@ -99,9 +99,9 @@ export function TaskPage({n}: {n: number}) {
 
   if (!task || nothing(query)) return <Pending query={query} />;
   const can = (action: Task["actions"][number]) => task.actions.includes(action);
-  const act = (action: Action, more?: {sha?: string; model?: Model}) =>
+  const act = (action: Action, more?: {sha?: string; model?: Model; runner?: string}) =>
     void send(() => request("post", "/tasks/{n}/actions", {params: {n}, body: {action, ...more}}));
-  const approvePlan = async (plan: {sha: string; effort: Kind; model: Model; run_now: boolean}) => {
+  const approvePlan = async (plan: {sha: string; effort: Kind; model: Model; runner: string; run_now: boolean}) => {
     const got = await send(() => request("post", "/tasks/{n}/actions", {params: {n}, body: {action: "approve_plan", ...plan}}));
     if (got) void navigate(`/task/${got.number}`, {state: {said: got.message}});
   };
@@ -109,6 +109,7 @@ export function TaskPage({n}: {n: number}) {
   const run = status?.task?.url === task.url ? status.task : null;
   const goesOn = ["review", "blocked", "approve"].includes(task.status);
   const [label, tone] = taskStatus(task);
+  const waits = task.status === "queued" ? runnerWait(task.runner, status?.runners) : "";
   const editing = edit && can("edit") ? edit : null;
   const stopEditing = () => {
     setEdit(null);
@@ -141,11 +142,15 @@ export function TaskPage({n}: {n: number}) {
         <div className="meta">
           <Effort effort={task.effort} /><Tone tone={tone}>{label}</Tone><span>#{n}</span>{task.repo && <span>{task.repo}</span>}
           <Risk risk={task.risk} />{task.run_now && <Tone tone="good">run-now</Tone>}
-          {task.model && <span>{MODELS[task.model]}</span>}
+          {task.model && <span>{MODELS[task.model]}</span>}{task.runner && <span>{runnerName(task.runner)}</span>}
           {task.prs.map((url) => <SafeLink key={url} url={prLink(url, status?.prs)}>PR {url.split("/").pop()}</SafeLink>)}
         </div>
         {!editing && <div className="bar">
           {buttons(ACTIONS)}
+        </div>}
+        {waits && <div className="bar">
+          <Tone tone="warn">{waits}</Tone>
+          {can("set_runner") && <button type="button" disabled={busy} onClick={() => act("set_runner", {runner: ""})}>Run on any runner</button>}
         </div>}
         {editing && (
           <Editor edit={editing} busy={busy} onCancel={stopEditing}
@@ -156,7 +161,7 @@ export function TaskPage({n}: {n: number}) {
             onSave={() => void send(() => request("patch", "/tasks/{n}", {params: {n}, body: editing}))
               .then((got) => got && stopEditing())} />
         )}
-        {!editing && (MORE.some(([a]) => can(a)) || can("set_model") || task.github_url) && <details>
+        {!editing && (MORE.some(([a]) => can(a)) || can("set_model") || can("set_runner") || task.github_url) && <details>
           <summary>More</summary>
           <div className="bar">{buttons(MORE)}{task.github_url && <SafeLink url={task.github_url}>On GitHub</SafeLink>}</div>
           {can("set_model") && <Field label="Model" help="For the next run. The independent review always uses the configured one.">
@@ -164,11 +169,13 @@ export function TaskPage({n}: {n: number}) {
               <ModelOptions />
             </select>
           </Field>}
+          {can("set_runner") && <RunnerField runners={status?.runners} value={task.runner} disabled={busy}
+            onChange={(runner) => act("set_runner", {runner})} />}
         </details>}
       </section>
       {task.held && <Held held={task.held} busy={busy}
         onApprove={can("approve_push") && task.held.sha ? () => act("approve_push", {sha: task.held?.sha ?? ""}) : undefined} />}
-      {task.plan && <Plan key={task.plan.sha} plan={task.plan} busy={busy} runNow={despitePause("Approve and run now", status)}
+      {task.plan && <Plan key={task.plan.sha} plan={task.plan} busy={busy} runners={status?.runners} runNow={despitePause("Approve and run now", status)}
         onApprove={(more) => void approvePlan({sha: task.plan?.sha ?? "", ...more})} />}
       <div className="copy-all"><Copy text={conversation} label="Copy conversation" /></div>
       <ol className="timeline" aria-label="Conversation">
@@ -324,12 +331,13 @@ function Held({held: h, busy, onApprove}: {held: NonNullable<Task["held"]>; busy
 }
 
 /** A plan that waits for approval. It shows the plan as plain text: that is exactly what the next agent gets. */
-function Plan({plan, busy, runNow, onApprove}: {
-  plan: NonNullable<Task["plan"]>; busy: boolean; runNow: string;
-  onApprove: (more: {effort: Kind; model: Model; run_now: boolean}) => void;
+function Plan({plan, busy, runners, runNow, onApprove}: {
+  plan: NonNullable<Task["plan"]>; busy: boolean; runners?: Schemas["Runner"][]; runNow: string;
+  onApprove: (more: {effort: Kind; model: Model; runner: string; run_now: boolean}) => void;
 }) {
   const [effort, setEffort] = useState<Kind>("feature");
   const [model, setModel] = useState<Model>("");
+  const [runner, setRunner] = useState("");
   return (
     <section className="card held" aria-label="Plan">
       <h2>The plan is ready</h2>
@@ -341,9 +349,10 @@ function Plan({plan, busy, runNow, onApprove}: {
       <Field label="Model" help="Default: what the settings say for this kind of work.">
         <select value={model} onChange={(e) => setModel(e.target.value as Model)}><ModelOptions /></select>
       </Field>
+      <RunnerField runners={runners} value={runner} onChange={setRunner} />
       <div className="bar">
-        <button type="button" className="primary" disabled={busy} onClick={() => onApprove({effort, model, run_now: false})}>Approve plan</button>
-        <button type="button" disabled={busy} onClick={() => onApprove({effort, model, run_now: true})}>{runNow}</button>
+        <button type="button" className="primary" disabled={busy} onClick={() => onApprove({effort, model, runner, run_now: false})}>Approve plan</button>
+        <button type="button" disabled={busy} onClick={() => onApprove({effort, model, runner, run_now: true})}>{runNow}</button>
       </div>
     </section>
   );
