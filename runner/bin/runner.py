@@ -8523,11 +8523,15 @@ class Runner:
 
     def approve_plan(self, issue: dict) -> None:
         n, labels = issue["number"], {lb["name"] for lb in issue.get("labels") or []}
+        talk = self.tasks.view(n, "comments") or {}
 
         def refuse(why: str) -> None:
             log.info("#%s: plan not approved: %s", n, why)
             self.tasks.label(n, remove=APPROVE_PLAN, check=False)
-            self.comment(n, f"I didn't file a task for this plan: {why}")
+            said = last_bot_comment_at(talk, self.bot)
+            # A comment that still waits starts the next run, but not once the bot has said something after it.
+            if not (said and owner_commented_after(talk, self.owner, said)):
+                self.comment(n, f"I didn't file a task for this plan: {why}")
         rec, repo = self.plans.get(n), parse_issue_repo(issue.get("body") or "")
         if not rec or not repo or not {"plan", "review"} <= labels:
             return refuse(f"there is no finished plan here. Add `{APPROVE_PLAN}` once there is one.")
@@ -8537,10 +8541,8 @@ class Runner:
         at, made = parse_time(approval["created_at"]), parse_time(rec["at"])
         if not at or not made or at < made:
             return refuse(f"`{APPROVE_PLAN}` was added before this plan was finished. Read it, then add the label again.")
-        talk = self.tasks.view(n, "comments") or {}
         if owner_commented_after(talk, self.owner, at):
-            return refuse(f"you commented after you approved it, so I look at that first. Add `{APPROVE_PLAN}` again when "
-                          "the plan is right.")
+            return refuse(f"you commented after you approved it. Add `{APPROVE_PLAN}` again when the plan is right.")
         kinds = [name for name, _, _ in TYPE_LABELS.values() if name in labels]
         # Without `ready`: that only counts from the bot once the text it filed is on record.
         number = self.plans.file(self.tasks, issue, repo, rec["sha"], ["code", *kinds], self.owner)

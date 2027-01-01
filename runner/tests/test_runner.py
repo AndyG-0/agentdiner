@@ -4644,7 +4644,7 @@ class PlanTests(unittest.TestCase):
         self.refused("before this plan was finished")
         self.owner.label(self.n, add=runner.APPROVE_PLAN)
         self.owner.comment(self.n, "Wait, one more thing")
-        self.refused("you commented after")
+        self.refused("Wait, one more thing")  # nothing after it, so that it starts the next run
 
     def test_a_cut_off_approval_is_finished_without_a_second_task_or_run(self):
         self.plan()
