@@ -353,16 +353,19 @@ def gate(
     web: bool = False,
     pages: bool = False,
     allowed: list[str] | None = None,
+    label: str = "",
 ) -> Iterator[list[str]]:
     """The gate for the container `name`, for as long as that runs. Gives podman's options for that container.
 
     `folder`: for the gate's record. `user`: podman's --userns, so that the record belongs to the runner. `check`: a
     host that has to be reachable. `lan`: rules for hosts that may be on a private network. `block`: refuse what isn't
     on the list; with `web` only what isn't on the internet; with `pages` the web pages that write_pages() names get
-    through too. `allowed`: more rules, which write_allowed() can change while the gate runs. The gate's name starts with
-    `name`, so that whatever removes a stopped run's containers by their prefix takes the gate too."""
+    through too. `allowed`: more rules, which write_allowed() can change while the gate runs. `label`: for the gate's
+    containers. Their names start with `name`, so that whatever removes a stopped run's containers by their prefix and
+    label takes them too."""
     inside, outside, sidecar = f"{name}-in", f"{name}-out", f"{name}-gate"
     base = ["run", "--rm", user, "--security-opt", "no-new-privileges", "--cap-drop", "all", "--read-only"]
+    base += ["--label", label] if label else []
     web, pages = web and block, pages and block
     certs = (
         folder.with_name(f"{folder.name}-certs")
