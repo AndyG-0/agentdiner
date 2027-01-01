@@ -10,6 +10,7 @@ import argparse
 import contextlib
 import logging
 import os
+import signal
 import subprocess
 import sys
 import threading
@@ -19,7 +20,8 @@ from pathlib import Path
 from typing import Any
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-import runner as _runner  # noqa: E402  (next to this file)
+import macos  # noqa: E402  (next to this file)
+import runner as _runner  # noqa: E402
 import wire as W  # noqa: E402
 import worker as K  # noqa: E402
 
@@ -107,13 +109,52 @@ class Service(K.Worker):
         log.info("checking the agent's image. To build it can take 15 minutes")
         cmd = ["bash", str(self.app / "runner/bin/build-image.sh"), "--if-changed"]
         if subprocess.run(cmd, env=R.clean_env(CLAUDE_RUNNER_HOME=str(self.home)), check=False).returncode:
-            raise UpdateError(f"the agent's image can't be built. On that machine: journalctl --user -u {UNIT}")
+            where = f"see {macos.log_file(self.home)}" if macos.here() else f"journalctl --user -u {UNIT}"
+            raise UpdateError(f"the agent's image can't be built. On that machine: {where}")
         import admin
 
         self.version = self.here()
         if admin.Server(self.home).renew_units():
             self.stop.set()
         log.info("this machine has the hub's version")
+
+
+class MacService(Service):
+    """On a Mac, podman needs its machine, and that may stop at any time."""
+
+    def __init__(self, home: Path):
+        macos.trim_log(home)
+        macos.use_machine(home)
+        super().__init__(home)
+        self.looked = -macos.LOOK_EVERY_S
+        signal.signal(signal.SIGTERM, self.end)
+
+    def end(self, *_: object) -> None:
+        """launchd has nothing like systemd's ExecStopPost. The hub then gives the job to another runner."""
+        self.remove_containers()
+        os._exit(0)
+
+    def clean_up(self) -> None:
+        with contextlib.suppress(W.Down):  # once() says it
+            self.get_ready()
+        super().clean_up()
+
+    def get_ready(self) -> None:
+        if time.monotonic() - self.looked >= macos.LOOK_EVERY_S:
+            try:
+                macos.start_machine()
+                macos.mount_memory()
+            except macos.MacError as e:
+                raise W.Down(f"this Mac isn't ready: {e}") from e
+            self.looked = time.monotonic()
+
+    def once(self) -> bool:
+        self.get_ready()  # before it asks: a job that it can't run would be lost
+        return super().once()
+
+    def work_on(self, job: K.Job) -> None:
+        with macos.awake():
+            super().work_on(job)
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -124,7 +165,7 @@ def main(argv: list[str] | None = None) -> int:
     if not (home / "secrets" / K.LOGIN_FILE).exists():
         log.error("this machine hasn't joined a hub: run `agentdiner worker join`")
         return EXIT_CONFIG
-    worker = Service(home)
+    worker = MacService(home) if macos.here() else Service(home)
     log.info("asking the hub at %s:%d for work", worker.address.host, worker.address.port)
     worker.loop()
     return 0  # for a new version. A stop from systemd ends it at once, and the hub then gives its job to another runner

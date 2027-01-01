@@ -168,6 +168,8 @@ class Job:
     def agent(self) -> dict:
         job = self.job
         assert isinstance(job, X.AgentJob)
+        if problem := clis.get(job.cli).login_problem(self.worker.local.secrets, job.api_key):
+            raise clis.LoginError(problem)  # the hub gives the task to another runner
         W.unpack_folders(self.folder / "input", self.folder)
         (self.folder / "input").unlink()
         folders = X.Folders(*(self.folder / d for d in ("work", "cfg", "out", "home")))
@@ -260,7 +262,7 @@ class Worker:
         try:
             job = Job(self, got["key"], got)
             log.info("job %s", job.job.id)
-            job.do()
+            self.work_on(job)
             log.info("job %s is done", job.job.id)
         except Gone as e:
             log.warning("the job is over: %s", e)
@@ -271,6 +273,9 @@ class Worker:
             error = {"kind": "failed", "text": str(e)[-2000:] or type(e).__name__}
             self.call("POST", f"/jobs/{got['key']}/done", {"error": error})
         return True
+
+    def work_on(self, job: Job) -> None:
+        job.do()
 
     def outdated(self, why: str) -> str:
         """The hub has another version. Gives the problem, if there still is one: see worker_service.py."""

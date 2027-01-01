@@ -1491,7 +1491,7 @@ because a newer version has changed them since.
 
 ### More runners
 
-Another Linux machine, or Windows with WSL2, can work on your tasks too. It may be off at times. The server stays the
+Another Linux machine, a Windows PC with WSL2 or a Mac can work on your tasks too. It may be off at times. The server stays the
 **hub**: it picks the tasks, checks the results and does everything on GitHub. The other machine, the **worker**, only
 runs the agent and the tests. It connects to the hub over HTTPS in your own network, and nothing connects to it.
 
@@ -1503,8 +1503,8 @@ a GitHub token. It runs the code that the hub sends it, so **whoever controls th
 that user nothing else, as on the server.
 
 **1. Prepare the machine.** Do [step 1 of the server setup](#server-setup-one-time) there, without the GitHub CLI, and as
-the new user clone agentdiner into `app`, but don't run `setup`. On Windows, do [this](#windows-with-wsl2) first. Keep the
-machine's clock right. If you use the [firewall rules](#server-setup-one-time), add this line to the worker's, above `limit`:
+the new user clone agentdiner into `app`, but don't run `setup`. On Windows, do [this](#windows-with-wsl2) first. On a Mac,
+do [this](#macos) instead. Keep the machine's clock right. If you use the [firewall rules](#server-setup-one-time), add this line to the worker's, above `limit`:
 ```
 ip daddr HUB_IP tcp dport 18090 accept
 ```
@@ -1617,6 +1617,57 @@ Stay below that with what a task gets under `[runners.<name>]` in `config.toml`.
 
 **When the PC sleeps,** the worker is offline. Windows' power settings decide when that is.
 
+#### macOS
+
+Only a worker can run on a Mac, not the server. It was tried on macOS 27 with Apple silicon and Podman 6.2. It needs
+[Homebrew](https://brew.sh) and a user that is signed in on the Mac's screen: the worker starts when that user signs in, and
+stops when they sign out.
+
+The containers run in a small Linux VM of their own, the Podman machine `agentdiner`. It sees only agentdiner's folder, so
+the worker can run as your own user: an agent never sees your files. It also can't reach what runs on the Mac itself.
+
+**1. Install the tools and get agentdiner:**
+```sh
+brew install podman python git
+mkdir ~/agentdiner
+git clone https://github.com/AndyG-0/agentdiner ~/agentdiner/app
+```
+Don't use a folder in Documents, Desktop or iCloud Drive: macOS keeps services out of those.
+
+**2. Make the Podman machine.** Give it more memory than one task gets, and leave enough for the Mac:
+```sh
+podman machine init --cpus 6 --memory 12288 --disk-size 100 --volume "$HOME/agentdiner:$HOME/agentdiner" agentdiner
+```
+It doesn't change which machine your own `podman` commands use. To change its size later: `podman machine stop agentdiner`,
+then `podman machine set --memory 16384 agentdiner`. The worker starts it again.
+
+**3. Join,** with a code from the server as in step 2 above:
+```sh
+~/agentdiner/app/agentdiner worker join <code>
+```
+If macOS asks whether `python3` may find devices on your local network, allow it: that is how it reaches the hub. You find it
+later under System Settings → Privacy & Security → Local Network.
+
+What is different from Linux:
+
+- **Network:** the worker blocks the Mac itself, but not the rest of your home network. With `mode = "block"` under `[egress]`
+  the proxy refuses private addresses. Without that, agents and tests can reach the devices in your network.
+- **Tests run on ARM** on a Mac with Apple silicon. A test that needs x86 programs can fail there and pass on the server. Keep
+  such a repo on the server with `runner = "local"` in `repos.toml`. Blender isn't in the ARM image.
+- **Files:** the Mac's disk usually treats `File` and `file` as the same name. Keep a repo that has both away from it too.
+- **Sleep:** during a task the Mac doesn't go to sleep by itself, unless it is on battery. With the lid closed it does.
+- **Logs:** `~/agentdiner/state/worker.log`. To restart the worker: `launchctl kickstart -k gui/$(id -u)/agentdiner-worker`.
+- **Registries:** it downloads images without your own logins for them.
+- **To remove it:** remove the runner on the server, then run this on the Mac:
+  ```sh
+  launchctl bootout gui/$(id -u)/agentdiner-worker
+  rm ~/Library/LaunchAgents/agentdiner-worker.plist
+  podman machine stop agentdiner
+  podman machine rm agentdiner
+  umount ~/agentdiner/secrets/memory
+  rm -rf ~/agentdiner
+  ```
+
 ### Testing, from safest to real
 
 | Command (as `claude-runner`) | What it does | Writes to GitHub? |
@@ -1678,7 +1729,7 @@ wants it needs `Bash(blender *)` in its `allowed_tools`.
 
 | Credential | Lifetime | Renew with |
 |---|---|---|
-| Claude token (`secrets/claude.env`) | 1 year | Run `claude setup-token` on your own computer, then on the server: `read -rsp 'Token: ' t && printf 'CLAUDE_CODE_OAUTH_TOKEN=%s\n' "$t" > claude.env && unset t` |
+| Claude token (`secrets/claude.env`) | 1 year | Run `claude setup-token` on your own computer, then on the server: `printf 'Token: '; read -rs t && printf 'CLAUDE_CODE_OAUTH_TOKEN=%s\n' "$t" > claude.env && unset t` |
 | Bot PAT (`secrets/gh-bot.env`) | As set when created | Signed in as octo-bot: create a new classic PAT with `repo` scope only, and replace `GH_TOKEN=` in the file. Or delete the file and run `agentdiner setup`. |
 | Workflow PAT (`secrets/gh-bot-workflow.env`) | As set when created | The same, with `repo` and `workflow` scopes. Give it a short expiry: it is used only for approved workflow pushes. |
 

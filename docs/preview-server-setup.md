@@ -238,7 +238,7 @@ read them.
 sudo machinectl shell claude-preview@
 umask 077
 f=/srv/claude-preview/secrets/octo-owner__webapp.env      # <owner>__<name>.env
-read -rsp 'TMDB key: ' v && echo && printf 'TMDB_API_KEY=%s\n' "$v" >> "$f"; unset v
+printf 'TMDB key: '; read -rs v && echo && printf 'TMDB_API_KEY=%s\n' "$v" >> "$f"; unset v
 chmod 600 "$f"; cut -d= -f1 "$f"                           # names only
 ```
 
