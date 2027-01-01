@@ -240,8 +240,8 @@ class OtherRunners(Lanes):
 
     def test_a_runner_that_needs_a_login(self):
         task = self.task()
-        self.big.unfit(task, "Claude Code needs a new login there")
-        self.big.unfit(task, "Claude Code needs a new login there")
+        self.big.unfit(task, "claude", "Claude Code needs a new login there")
+        self.big.unfit(task, "claude", "Claude Code needs a new login there")
         self.big.ntfy.assert_called_once()
         self.assertIn("big-pc can't work: Claude Code needs a new login", task.lost)
         self.assertEqual(self.local.away("big-pc"), "Claude Code needs a new login there")
@@ -252,8 +252,84 @@ class OtherRunners(Lanes):
         self.big.hub.saw("big-pc", {"boot": "one"})
         with mock.patch.object(R, "UNFIT_FOR", dt.timedelta(0)):
             self.assertEqual(self.local.away("big-pc"), "")
-        self.big.fit()
+        self.big.fit("claude")
         self.assertEqual(self.local.away("big-pc"), "")
+
+    def two_clis(self):
+        """Claude and Codex are on, and only Claude has a login on the server."""
+        secrets = self.home / "secrets"
+        secrets.mkdir(exist_ok=True)
+        (secrets / "claude.env").write_text("CLAUDE_CODE_OAUTH_TOKEN=x\n")
+        on = {name: {"enabled": True, "version": "1.2.3", "model": "m"} for name in ("claude", "codex")}
+        for r in (self.local, self.big):
+            r.home, r.secrets = self.home, secrets
+            r.cfg = {**r.cfg, "cli": {"order": ["codex", "claude"], **on}}
+
+    def test_each_runner_has_its_own_logins(self):
+        self.two_clis()
+        self.assertEqual(self.local.usable(NOW), ["claude"])
+        self.assertEqual(self.big.usable(NOW), ["codex", "claude"])  # what the server lacks says nothing about it
+        self.big.unfit(self.task(), "codex", "Codex needs a new login there")
+        self.assertEqual(self.big.usable(NOW), ["claude"])
+        self.assertEqual(self.local.away("big-pc"), "")  # it still works, with the other one
+        self.big.unfit(self.task(), "claude", "Claude Code needs a new login there")
+        self.assertEqual(
+            self.local.away("big-pc"), "Codex needs a new login there; Claude Code needs a new login there"
+        )
+        self.big.fit("codex")
+        self.assertEqual((self.local.away("big-pc"), self.big.usable(NOW)), ("", ["codex"]))
+
+    def test_the_lane_goes_on_with_another_cli(self):
+        self.two_clis()
+        big, did = self.big, []
+        for name in ("renew_reviews", "import_metrics", "prune_work", "sync_all", "take_back", "see_claims"):
+            setattr(big, name, mock.Mock())
+        for name in ("recover_stale", "release", "pull_queue", "load_config"):
+            setattr(big, name, mock.Mock())
+        for name in ("wrong_store", "stop_asked", "code_changed", "sync_due"):
+            setattr(big, name, mock.Mock(return_value=False))
+        big.args.once = big.args.no_publish = False
+
+        def next_task(ran):
+            task = self.task()
+            task.cli = big.usable(NOW)[0]
+            return task if len(did) < 5 else None
+
+        def execute(task):
+            did.append(task.cli)
+            big.unfit(task, task.cli, f"{task.cli} needs a new login there")
+            return R.LOST
+
+        big.next_task, big.execute = next_task, execute
+        big.run_loop()
+        self.assertEqual(did, ["codex", "claude"])  # and then it stops, as nothing is left
+
+    def test_a_label_for_a_cli_without_a_login(self):
+        """The task waits for it, and doesn't go to another one."""
+        self.two_clis()
+        task = self.task()
+        task.issue = issue(1, "o/app", "cli:codex")
+        self.assertEqual(self.local.cli_label(task), "codex")
+        self.local.repo_is_public = lambda repo: True
+        self.assertFalse(self.local.routed(task, NOW))
+
+    def test_a_login_that_ended_here_holds_only_this_machine(self):
+        self.two_clis()
+        held = {"until": (R.utcnow() + dt.timedelta(hours=1)).isoformat()}
+        for reason, there in ((R.load_clis().routing.LOGIN_ENDED, False), ("session usage limit", True)):
+            self.local.write_json("cooldown.json", {**held, "reason": reason})
+            with self.subTest(reason):
+                self.assertTrue(self.local.cooldown("claude", R.utcnow()))
+                self.assertEqual(bool(self.big.cooldown("claude", R.utcnow())), there)
+        self.local.write_json("cooldown.json", {**held, "reason": R.load_clis().routing.LOGIN_ENDED})
+        self.assertFalse(self.big.works_here("claude", R.utcnow()))  # memory files are done on the server
+
+    def test_a_note_from_before_there_was_one_for_each_cli(self):
+        old = {"big-pc": {"why": "x", "boot": "one", "at": R.utcnow().isoformat()}}
+        self.local.write_json(R.UNFIT_FILE, old)
+        self.assertEqual(self.local.away("big-pc"), "")
+        self.big.unfit(self.task(), "claude", "y")
+        self.assertEqual(list(self.local.read_json(R.UNFIT_FILE, {})["big-pc"]), ["claude"])
 
     def test_a_task_for_one_runner(self):
         self.assertEqual(self.local.elsewhere(self.task()), "")

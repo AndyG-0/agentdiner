@@ -1105,7 +1105,7 @@ A config with the older `[claude]` and `[window]` sections works as before.
 5. `[cli] kinds`, then `[cli] order`.
 
 From that list, the task gets the first CLI that is enabled, logged in and free. If none is, it waits; a CLI that isn't on
-the list is never used instead. An enabled CLI that isn't in `order` gets only the work that names it.
+the list is never used instead. So a task with the label `cli:agy` waits until agy is logged in. An enabled CLI that isn't in `order` gets only the work that names it.
 
 **Limits.** Each CLI has its own usage limit, burn window and reserve. When one reaches its limit in the middle of a task,
 only that one cools down, and the next one on the list continues from the commits made so far. Other failures don't move a
@@ -1151,15 +1151,23 @@ unimportant repo that the terms above allow.
 To turn one on:
 
 1. Add its section to `config.toml`, with a `version` and a `model`. The example config has all three.
-2. On the server, as the runner's user, run `agentdiner login codex` (or `opencode`, `agy`). That adds the CLI to the
-   agent image and starts its own login. It shows an address that you can open in any browser. agentdiner only keeps the
+2. On the server, as the runner's user, run `agentdiner login codex` (or `opencode`, `agy`). Do the same on every
+   [other runner](#more-runners), as each needs a login of its own. That adds the CLI to the agent image and starts its
+   own login. It shows an address that you can open in any browser. agentdiner only keeps the
    file that the CLI saves, in `secrets/<name>/login.json`.
 3. Add its name to `[cli] order`, or to `cli` of one repo.
+
+**With `[egress] mode = "block"`,** a run also reaches the service of its CLI, without an entry of yours. For OpenCode that
+depends on the provider of your model, the part before the `/`. agentdiner knows OpenCode's own plans, ChatGPT, GitHub
+Copilot and the coding plans in `PROVIDERS` in `runner/bin/clis/opencode.py`. Add the host of any other one to
+`[egress] allow`. agy's hosts come from its logs, not from Google's documentation, so look at
+[what was blocked](#what-a-run-may-reach) if it can't connect.
 
 **The login.** These CLIs renew their login while they work, so each does one task at a time and the renewed file is taken
 back after a run. Don't copy the login from another computer: once one of the two renews it, the other may stop working.
 When a login has ended, you get one "needs you" [notification](#notifications), the dashboard says so, and the work moves to
-the next CLI. The queue tries again every hour, and at once after `agentdiner login <name>`.
+the next CLI. The queue tries again every hour, and at once after `agentdiner login <name>`. A login that ended on one
+runner doesn't hold the CLI back on the others. A usage limit does, as it belongs to your account.
 
 **What the agent can reach.** Unlike with Claude Code, the agent can read the login of the CLI it runs on, but not those of
 the others. It can also be used to get new logins for a long time, so it is worth more to a thief than Claude's token.
@@ -1503,7 +1511,7 @@ runs the agent and the tests. It connects to the hub over HTTPS in your own netw
 Each runner does one task at a time, and two never work on the same repo at once. All of them share the usage limits, the
 burn window, the pause and `max_open_prs`, so a second runner gets more done at once but gives you no more usage.
 
-**What the worker can do.** It gets the code of the repos it works on, and it has its own login for Claude. It never gets
+**What the worker can do.** It gets the code of the repos it works on, and it has its own login for each CLI. It never gets
 a GitHub token. It runs the code that the hub sends it, so **whoever controls the hub controls the worker's user**: give
 that user nothing else, as on the server.
 
@@ -1529,7 +1537,11 @@ be removed, added and joined again. You get a join code that works once, for 15 
 app/agentdiner worker join <code>
 ```
 It checks the machine, joins, and starts `agentdiner-worker.service`, which builds the agent's image. Then put the login there
-as it says: run `claude setup-token` again for this machine, with the same account.
+as it says: run `claude setup-token` again for this machine, with the same account. Every other CLI that `config.toml`
+turns on needs its login here too: `app/agentdiner login <name>`.
+
+**Every CLI works on every runner**, once it is logged in there. If one isn't, that runner does the tasks of the other CLIs
+meanwhile. It tries again after an hour, or when you restart the worker.
 
 **4. See whether it is ready:** `agentdiner runner list` on the server, `agentdiner doctor` on the worker.
 

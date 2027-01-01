@@ -450,9 +450,9 @@ def login_checks(s: Server, cfg: dict) -> list[Check]:
         if name not in clis.CLIS:
             out.append(fail(f"config.toml turns on {name!r}, which isn't supported"))
             continue
-        cli, key = clis.CLIS[name], setup.auth == clis.routing.API_KEY
-        problem = cli.login_problem(s.secrets, key)
-        out.append(fail(problem, cli.login_help(s.secrets, key)) if problem else ok(f"{cli.label} has a login"))
+        cli = clis.CLIS[name]
+        problem = cli.problem(s.secrets, setup)
+        out.append(fail(*problem) if problem else ok(f"{cli.label} is ready"))
     return out
 
 
@@ -986,14 +986,17 @@ class Setup:
         for name, setup in clis.routing.setups(self.s.config()).items():
             if setup.enabled and name in clis.CLIS:
                 cli, key = clis.CLIS[name], setup.auth == clis.routing.API_KEY
-                if isinstance(cli, clis.HomeCli) and not key and cli.login_problem(self.s.secrets):
+                if isinstance(cli, clis.HomeCli) and not key and cli.problem(self.s.secrets, setup):
                     login(self.s, name)
-                wait_for(
-                    partial(cli.login_problem, self.s.secrets, key),
-                    f"{cli.label}: {cli.login_help(self.s.secrets, key)}",
-                )
-                cli.login_file(self.s.secrets, key).chmod(0o600)
-                print(f"{cli.label} has a login.")
+                if problem := cli.problem(self.s.secrets, setup):
+                    wait_for(partial(self.lacks, cli, setup), f"{cli.label}: {problem[1]}")
+                if (file := cli.login_file(self.s.secrets, key)).exists():
+                    file.chmod(0o600)
+                print(f"{cli.label} is ready.")
+
+    def lacks(self, cli: clis.Cli, setup: clis.routing.Setup) -> str | None:
+        problem = cli.problem(self.s.secrets, setup)
+        return problem[0] if problem else None
 
     def store(self) -> None:
         """A new server with `store = "local"` starts with an empty database. Tasks that are on GitHub are moved by hand."""
@@ -1040,6 +1043,12 @@ def login(s: Server, name: str) -> int:
     if name not in clis.routing.installs(cfg, clis.CLIS):
         raise Stop(f"turn {cli.label} on in config.toml first: [cli.{name}] with enabled = true and a version")
     step(f"{cli.label}'s login")
+    if macos.here() and s.is_worker():  # podman means agentdiner's own machine here, as for the worker
+        macos.use_machine(s.home)
+        try:
+            macos.start_machine()
+        except macos.MacError as e:
+            raise Stop(f"{e}. `agentdiner doctor` says what to do") from None
     if s.script("build-image.sh", "--if-changed"):
         raise Stop("the agent's image can't be built: see above")
     folder = s.secrets / name
@@ -1239,11 +1248,11 @@ def worker_join(s: Server, code: str) -> int:
     later = []
     for cli_name, setup in clis.routing.setups(s.config()).items():
         if setup.enabled and cli_name in clis.CLIS:
-            cli, key = clis.CLIS[cli_name], setup.auth == clis.routing.API_KEY
-            if problem := cli.login_problem(s.secrets, key):
-                later.append(f"{problem}\n{cli.login_help(s.secrets, key)}")
+            cli = clis.CLIS[cli_name]
+            if problem := cli.problem(s.secrets, setup):
+                later.append("\n".join(problem))
             else:
-                print(f"{cli.label} has a login.")
+                print(f"{cli.label} is ready.")
     start_worker(s)
     if later:
         print(

@@ -69,8 +69,8 @@ class HomeCli(Cli):
 
     def login_help(self, secrets: Path, api_key: bool = False) -> str:
         return (
-            f"On this server, as this user, run `agentdiner login {self.name}`. It starts {self.label}'s own login, which "
-            "shows an address to open in any browser."
+            f"On the machine that needs it, as the user that runs agentdiner there, run `agentdiner login {self.name}`. It "
+            f"starts {self.label}'s own login, which shows an address to open in any browser."
         )
 
     def _unusable(self, data: bytes) -> str | None:

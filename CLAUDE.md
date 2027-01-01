@@ -73,6 +73,9 @@ README's install steps. `install-test.yml` runs it on PRs that change those, and
 - **Where new code goes:** task reads and writes in `tasks.py`; metrics in `metrics.py`; a new API route in
   `api.py`'s `ROUTES` and `openapi.json` together (a test compares them); a new config key in `validate.py`'s schema
   as well, or validation fails; a new prompt placeholder must be filled in `runner.py` (validate checks).
+- **Agent CLIs:** one that is configured works on every runner (x86 and ARM, the server and each worker). An adapter says
+  what it needs there with `reaches()` and `problem()`. Ask those, and never look for a login file yourself: what the
+  server has says nothing about another runner. `test_cli_contract.py` checks every adapter.
 - **Docs:** `docs/manual.md` is the user manual. A behaviour change updates its section in the same PR.
 
 ## Gotchas

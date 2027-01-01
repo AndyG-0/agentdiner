@@ -22,6 +22,8 @@ MAX_PROMPT = 100_000  # bytes
 class Agy(HomeCli):
     name = "agy"
     label = "Antigravity"
+    # From its own logs, but for the last one, which is where Google renews a login
+    hosts = ("daily-cloudcode-pa.googleapis.com", "aicode.googleapis.com", "oauth2.googleapis.com")
     secret_env = ("GEMINI_API_KEY", "GOOGLE_API_KEY")
     can = frozenset()
     at = "/home/node/.gemini"

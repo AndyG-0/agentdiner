@@ -40,10 +40,10 @@ home = Path(sys.argv[1])
 sys.path.insert(0, str(home / "app/runner/bin"))
 import clis
 cfg = tomllib.loads((home / "queue/config.toml").read_text())
-on = {n: s.auth == clis.routing.API_KEY for n, s in clis.routing.setups(cfg).items() if s.enabled and n in clis.CLIS}
-wrong = {n: p for n, key in on.items() if (p := clis.CLIS[n].login_problem(home / "secrets", key))}
+on = {n: s for n, s in clis.routing.setups(cfg).items() if s.enabled and n in clis.CLIS}
+wrong = {n: p[0] for n, s in on.items() if (p := clis.CLIS[n].problem(home / "secrets", s))}
 for name, problem in wrong.items():
-    print(f"{clis.CLIS[name].label} has no login: {problem} (see docs/manual.md)", file=sys.stderr)
+    print(f"{clis.CLIS[name].label} isn't ready: {problem} (see docs/manual.md)", file=sys.stderr)
 sys.exit(len(wrong) == len(on))
 PY
 

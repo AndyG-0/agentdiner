@@ -3994,7 +3994,7 @@ CLAIMS_FILE = "claims.json"  # what each lane works on: see Runner.claim()
 RUNNER_LABEL = "runner:"  # on an issue, with a runner's name: only that one works on it
 LOST_FILE = "lost-tasks.json"  # {task: {runner: how often it went away during that task}}
 LOST_MAX = 2  # then that runner doesn't get the task again, unless the owner chose it
-UNFIT_FILE = "unfit-runners.json"  # {runner: what it has to get from the owner first}: see Runner.unfit()
+UNFIT_FILE = "unfit-runners.json"  # {runner: {cli: what it has to get from the owner first}}: see Runner.unfit()
 UNFIT_FOR = dt.timedelta(hours=1)  # then it is tried again
 ORDER_FILE = "runner-order.json"  # {"order": [names]}: who picks first, as set in the dashboard, before config.toml's
 WAITS_FILE = "waits-for-runner.json"  # {issue: {"since", "told"}}: queued for a runner that is away, see note_waits()
@@ -4757,11 +4757,23 @@ class Runner:
                 return why
         except hub.HubError as e:
             return str(e)
-        seen = self.hub.seen(name)
-        unfit = self.read_json(UNFIT_FILE, {}).get(name) or {}
-        if unfit.get("boot") == seen.get("boot") and (at := parse_time(unfit.get("at"))) and utcnow() - at < UNFIT_FOR:
-            return unfit["why"]
-        return ""
+        unfit = self.unfit_clis(name)
+        return "; ".join(unfit.values()) if unfit and not set(self.enabled()) - set(unfit) else ""
+
+    def unfit_clis(self, name: str) -> dict[str, str]:
+        """The CLIs that can't work on a runner until the owner has done something there, and why: see unfit()."""
+        if name == LOCAL_LANE:
+            return {}
+        recs = self.read_json(UNFIT_FILE, {}).get(name)
+        recs = {c: r for c, r in recs.items() if isinstance(r, dict)} if isinstance(recs, dict) else {}
+        if not recs:
+            return {}
+        boot, now = self.hub.seen(name).get("boot"), utcnow()
+        return {
+            c: r["why"]
+            for c, r in recs.items()
+            if r.get("boot") == boot and (at := parse_time(r.get("at"))) and now - at < UNFIT_FOR
+        }
 
     def runners(self) -> list[str]:
         """All runners there are, the one that picks first at the front."""
@@ -4794,24 +4806,28 @@ class Runner:
                 said = True
             time.sleep(1)
 
-    def unfit(self, task: Task, why: str) -> None:
-        """This lane's runner can't work until the owner has done something there. It gets no task until it starts anew, or
-        for UNFIT_FOR. The task goes to another one meanwhile."""
+    def unfit(self, task: Task, cli: str, why: str) -> None:
+        """A CLI can't work on this lane's runner until the owner has done something there. It gets no task there until the
+        runner starts anew, or for UNFIT_FOR. The task goes to another CLI or runner meanwhile."""
         task.lost = f"Runner {self.lane} can't work: {why}."
         log.warning("%s", task.lost)
-        before = self.read_json(UNFIT_FILE, {}).get(self.lane) or {}
         with self.update_json(UNFIT_FILE) as recs:
-            recs[self.lane] = {"why": why, "boot": self.hub.seen(self.lane).get("boot"), "at": utcnow().isoformat()}
+            # A record from before there was one for each CLI is dropped.
+            mine = {c: r for c, r in (recs.get(self.lane) or {}).items() if isinstance(r, dict)}
+            before = mine.get(cli) or {}
+            mine[cli] = {"why": why, "boot": self.hub.seen(self.lane).get("boot"), "at": utcnow().isoformat()}
+            recs[self.lane] = mine
         if before.get("why") != why:
             try:
                 self.ntfy({"kind": "needs_you"})
             except Exception as e:  # noqa: BLE001
                 log.warning("notifier failed on an unfit runner: %s", str(e)[-300:])
 
-    def fit(self) -> None:
-        if self.lane != LOCAL_LANE and self.lane in self.read_json(UNFIT_FILE, {}):
+    def fit(self, cli: str) -> None:
+        """A CLI has worked on this lane's runner."""
+        if self.lane != LOCAL_LANE and cli in (self.read_json(UNFIT_FILE, {}).get(self.lane) or {}):
             with self.update_json(UNFIT_FILE) as recs:
-                recs.pop(self.lane, None)
+                (recs.get(self.lane) or {}).pop(cli, None)
 
     @staticmethod
     def lost_key(task: Task) -> str:
@@ -4910,23 +4926,32 @@ class Runner:
         name, routing = cli or load_clis().DEFAULT, load_clis().routing
         return routing.setups(self.cfg).get(name) or routing.Setup(name, enabled=False)
 
-    def usable(self, now: dt.datetime) -> list[str]:
-        """The CLIs that could run a task if they were free: enabled and logged in, by priority. The ones that aren't in
-        `[cli] order` come last. If none is logged in they all count, so that a task runs and fails with the reason. A
-        session burn is about Claude's session, so nothing else runs during one."""
+    def enabled(self) -> list[str]:
+        """The CLIs that config.toml turns on, by priority. The ones that aren't in `[cli] order` come last."""
         clis = load_clis()
         on = [n for n, s in clis.routing.setups(self.cfg).items() if s.enabled and n in clis.CLIS]
+        first = clis.routing.order(self.cfg) if len(on) > 1 else []
+        return sorted(on, key=lambda n: first.index(n) if n in first else len(first)) or [clis.DEFAULT]
+
+    def usable(self, now: dt.datetime) -> list[str]:
+        """The CLIs that could run a task on this lane's runner if they were free: enabled and ready there, by priority. If
+        none is ready they all count, so that a task runs and fails with the reason. A session burn is about Claude's
+        session, so nothing else runs during one."""
+        default, on = load_clis().DEFAULT, self.enabled()
         if len(on) > 1:
-            first = clis.routing.order(self.cfg)
-            on.sort(key=lambda n: first.index(n) if n in first else len(first))
-            on = [n for n in on if self.logged_in(n)] or on
-            if clis.DEFAULT in on and self.burn(now):
-                return [clis.DEFAULT]
-        return on or [clis.DEFAULT]
+            on = [n for n in on if self.fits(n)] or on
+            if default in on and self.burn(now):
+                return [default]
+        return on
+
+    def fits(self, cli: str) -> bool:
+        """Whether a CLI can work on this lane's runner, as far as is known. Each machine has its own logins: what another
+        one has or lacks says nothing about this one."""
+        return self.logged_in(cli) if self.lane == LOCAL_LANE else cli not in self.unfit_clis(self.lane)
 
     def logged_in(self, cli: str) -> bool:
-        clis = load_clis()
-        return clis.get(cli).login_file(self.home / "secrets", self.setup(cli).auth == clis.routing.API_KEY).exists()
+        """Whether a CLI has what it needs on this machine."""
+        return load_clis().get(cli).problem(self.home / "secrets", self.setup(cli)) is None
 
     def state_file(self, name: str, cli: str) -> str:
         """The file in state/ with this about a CLI: `cooldown.json` for Claude, `cooldown-<cli>.json` for another."""
@@ -4952,8 +4977,11 @@ class Runner:
         return None
 
     def cooldown(self, cli: str, now: dt.datetime) -> dict | None:
-        """A CLI's cooldown after a usage limit, or None if it has none now: {until, reason}."""
+        """A CLI's cooldown after a usage limit, or None if it has none now: {until, reason}. A limit belongs to the account,
+        so it counts on every runner. That a login has ended is only about this machine: see unfit() for the others."""
         found = self.read_json(self.state_file(COOLDOWN_FILE, cli), {})
+        if self.lane != LOCAL_LANE and found.get("reason") == load_clis().routing.LOGIN_ENDED:
+            return None
         return found if found.get("until") and dt.datetime.fromisoformat(found["until"]) > now else None
 
     def budget(self, cli: str, now: dt.datetime) -> float | None:
@@ -5003,8 +5031,8 @@ class Runner:
         names = [lb["name"] for lb in issue.get("labels") or [] if lb["name"].startswith(prefix)]
         if len(names) > 1:
             log.warning("#%s has more than one CLI label: using the configured order", issue["number"])
-        elif names and names[0].removeprefix(prefix) not in self.usable(self.now()):
-            log.warning("#%s: ignoring `%s`: that CLI isn't set up", issue["number"], names[0])
+        elif names and names[0].removeprefix(prefix) not in self.enabled():
+            log.warning("#%s: ignoring `%s`: that CLI isn't turned on", issue["number"], names[0])
         elif names:
             try:
                 if self.labelled_by_owner(issue, names[0]):
@@ -5042,6 +5070,12 @@ class Runner:
         usable = self.usable(now)
         return next((c for c in choices if c in usable and (len(usable) == 1 or self.cli_level(c, now) >= need)), "")
 
+    def works_here(self, cli: str, now: dt.datetime) -> bool:
+        """Whether a CLI can work on this machine, asked by the lane of another one."""
+        held = self.read_json(self.state_file(COOLDOWN_FILE, cli), {})
+        ended = held.get("reason") == load_clis().routing.LOGIN_ENDED and (parse_time(held.get("until")) or now) > now
+        return self.logged_in(cli) and not ended
+
     def routed(self, task: Task, now: dt.datetime) -> bool:
         """Choose the CLI for a task: the first one it may run on that is free for it. False if there is none, so it
         waits. With one CLI there is nothing to choose, and the caller has looked at its limits. Nor may another lane be
@@ -5052,6 +5086,8 @@ class Runner:
         if task.kind in NO_AGENT:
             return True
         choices = self.cli_choices(task)
+        if task.kind == "memory" and self.lane != LOCAL_LANE:  # it runs on this machine: see elsewhere()
+            choices = [c for c in choices if self.works_here(c, now)]
         task.cli = self.may_use(choices, 1 if task.urgent else 2 if task.pr else 3, now)
         if not task.cli:
             log.info(
@@ -7271,10 +7307,11 @@ class Runner:
             return None
         import egress
 
-        rules = egress.rules(cfg, self.repo_cfg(repo) or {} if repo else {}, cli.hosts, repo or "")
+        hosts = cli.reaches(self.setup(cli.name))
+        rules = egress.rules(cfg, self.repo_cfg(repo) or {} if repo else {}, hosts, repo or "")
         return load_executor().Egress(
             rules,
-            (*cli.hosts, "github.com")[0],
+            (*hosts, "github.com")[0],
             lan=egress.lan_rules(cfg, servers),
             block=cfg.get("mode") == "block",
             web=web,
@@ -7609,7 +7646,7 @@ class Runner:
         except load_clis().LoginError as e:
             log.warning("%s can't work: %s", cli.label, e)
             if not here:
-                self.unfit(task, f"{cli.label} needs a new login there")
+                self.unfit(task, cli.name, f"{cli.label} needs a new login there")
             return "usage_limit", "login", {}
         finally:
             if flag:
@@ -7632,9 +7669,9 @@ class Runner:
         outcome, detail = cli.classify(code, timed_out, out, err, result)
         if not here:  # its login is another one than the one here
             if (outcome, detail) == ("usage_limit", "login"):
-                self.unfit(task, f"{cli.label} needs a new login there")
+                self.unfit(task, cli.name, f"{cli.label} needs a new login there")
             else:
-                self.fit()
+                self.fit(cli.name)
         self.note_call(
             logdir,
             task.kind,
@@ -12816,9 +12853,9 @@ class Runner:
             finally:
                 self.release()
             done += 1
-            if outcome == LOST:
+            if outcome == LOST and (task.cli not in self.unfit_clis(self.lane) or self.away(self.lane)):
                 log.info("stop: %s", task.lost)
-                break
+                break  # otherwise it is only that CLI, and the runner goes on with another one
             if outcome == "usage_limit" and not self.free_clis(self.now(), but=task.cli):
                 break  # otherwise another CLI goes on, also with this task: from the commits made so far
             if (
