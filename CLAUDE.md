@@ -45,6 +45,7 @@ README's install steps. `install-test.yml` runs it on PRs that change those, and
 | `runner/bin/dashboard.py`, `api.py`, `dashboard_tasks.py`, `dashboard_metrics.py`, `openapi.json` | The dashboard server and its `/api/v1`. |
 | `runner/bin/hub.py`, `hub_service.py`, `remote.py`, `wire.py`, `worker.py`, `worker_service.py` | Other machines as runners: the hub's side, what both share, the worker's side. |
 | `runner/bin/previewer.py`, `cq-gate.py` | Preview stacks, run as the `claude-preview` user. |
+| `runner/bin/cq_contract.py` | The preview contract: its parsing, its checks and the edge copy's compose file. Shipped to the previewer, so standard library only. |
 | `runner/bin/*.sh` | Entry point (`run-queue.sh`), image build, installers, task-store migrations. |
 | `runner/container/` | The agent image (`Containerfile`), its deny/allow `settings.json`, and tools baked into it. |
 | `runner/dashboard-app/` | React + TypeScript source of the dashboard page. |

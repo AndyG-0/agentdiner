@@ -52,6 +52,34 @@ from zoneinfo import ZoneInfo
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))  # some load this file by its path
 import names as N  # noqa: E402
+from cq_contract import (  # noqa: E402,F401  (all of them, also those only others use as runner.<name>)
+    ANSI,
+    EDGE_IMAGE,
+    EGRESS_HOST,
+    LOG_TS,
+    PREVIEW_BUILD_KEYS,
+    PREVIEW_DIR,
+    PREVIEW_E2E_PROFILE,
+    PREVIEW_MAX_E2E_S,
+    PREVIEW_MAX_EXPOSED,
+    PREVIEW_MAX_TIMEOUT_S,
+    PREVIEW_PROFILES,
+    PREVIEW_SERVICE_KEYS,
+    PREVIEW_VAR,
+    PREVIEW_VOLUME_KEYS,
+    REPO_PATTERN,
+    SECRET_NAME,
+    _compose_vars,
+    _inside_repo,
+    edge_compose,
+    edge_id,
+    edge_problems,
+    lint_preview,
+    log_tail,
+    parse_preview_contract,
+    preview_url_var,
+    secret_names,
+)
 
 log = logging.getLogger(N.NAME)
 
@@ -99,7 +127,6 @@ WEEKDAYS = {d: i for i, d in enumerate(["mon", "tue", "wed", "thu", "fri", "sat"
 COMMENT_MAX = 60_000
 BRANCH_PREFIXES = N.BRANCH_PREFIXES
 SAFE_BRANCH = re.compile(rf"^{N.BRANCH_START}[a-z0-9][a-z0-9._-]*(/[a-z0-9][a-z0-9._-]*)*$")
-REPO_PATTERN = r"[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+"
 SECRET_ENV = ("GH_TOKEN", "GITHUB_TOKEN", "ANTHROPIC_API_KEY", "CLAUDE_CODE_OAUTH_TOKEN",
               "CODEX_ACCESS_TOKEN", "CODEX_API_KEY", "OPENAI_API_KEY", "OPENCODE_API_KEY", "OPENCODE_AUTH_CONTENT",
               "GEMINI_API_KEY", "GOOGLE_API_KEY")  # with secret_env of each CLI (clis/)
@@ -731,292 +758,13 @@ def lint_workflow_change(old: str | None, new: str, allowed_secrets: tuple[str, 
     return sorted(added), sorted({message for message, _ in found} - added)
 
 
-# ---- preview contract: .preview/preview.toml + .preview/compose.yaml in each previewable repo ------------------
-# The repo says how it starts; the runner (and later the previewer) decides what that may do. Compose files are
-# checked against an allowlist of keys, so a new or unknown Compose feature is refused until it is reviewed here.
-PREVIEW_DIR = ".preview"
-PREVIEW_MAX_EXPOSED = 3
-PREVIEW_MAX_TIMEOUT_S = 900
-PREVIEW_VAR = re.compile(r"PREVIEW_[A-Z0-9_]+")
-PREVIEW_SERVICE_KEYS = {"build", "image", "environment", "command", "entrypoint", "depends_on", "healthcheck",
-                        "volumes", "working_dir", "user", "restart", "expose", "init", "tmpfs", "stop_grace_period",
-                        "stop_signal", "read_only", "labels", "profiles"}
-# demo: fake data and mocked services, no secrets (the default, and the only profile automated tests may use).
-# live: real integrations, with the scoped secrets kept on the server for that repo, mounted as files.
-PREVIEW_PROFILES = ("demo", "live")
-# The e2e service: only `compose run` for the contract's `e2e` command starts it, never `up`.
-PREVIEW_E2E_PROFILE = "e2e"
-PREVIEW_E2E_CONTEXT = f"{N.NAME}/preview-e2e"  # the commit status the runner posts for it
-PREVIEW_MAX_E2E_S = 1800
-PREVIEW_BUILD_KEYS = {"context", "dockerfile", "args", "target"}
-PREVIEW_VOLUME_KEYS = {"type", "source", "target", "read_only", "volume"}
-SECRET_NAME = re.compile(r"[A-Z][A-Z0-9_]{1,63}")
-# preview_egress entries: a host name (`api.example.com`), a domain and its subdomains (`.example.com`), or either with
-# a port. No IP addresses: LAN hosts stay off this path (and their addresses out of git).
-# [edge] images: ghcr.io/<owner>/<path>, no tag or digest (the edge copy follows the `:edge` tag).
-EDGE_IMAGE = re.compile(r"ghcr\.io/([a-z0-9](?:[a-z0-9-]{0,38}))/[a-z0-9][a-z0-9._-]*(?:/[a-z0-9][a-z0-9._-]*)*")
-EGRESS_HOST = re.compile(r"\.?(?=.*[a-z])[a-z0-9-]+(\.[a-z0-9-]+)+(:[0-9]{1,5})?")
-
-
-def preview_url_var(service: str) -> str:
-    """PREVIEW_URL_<SERVICE>: the browser-reachable URL of an exposed service, set by the runner."""
-    return "PREVIEW_URL_" + re.sub(r"[^A-Z0-9]", "_", service.upper())
-
-
-def parse_preview_contract(text: str) -> tuple[dict, list[str]]:
-    """Parse .preview/preview.toml. Returns (contract, problems)."""
-    try:
-        raw = tomllib.loads(text)
-    except tomllib.TOMLDecodeError as e:
-        return {}, [f"preview.toml: {e}"]
-    problems = []
-    unknown = set(raw) - {"entry", "startup_timeout_s", "seed", "e2e", "e2e_timeout_s", "secrets", "generated", "expose",
-                          "login", "edge"}
-    if unknown:
-        problems.append(f"preview.toml: unknown keys {sorted(unknown)}")
-    expose = raw.get("expose")
-    if not isinstance(expose, dict) or not expose:
-        problems.append("preview.toml: needs at least one [expose.<service>] table")
-        expose = {}
-    if len(expose) > PREVIEW_MAX_EXPOSED:
-        problems.append(f"preview.toml: at most {PREVIEW_MAX_EXPOSED} exposed services")
-    for name, svc in expose.items():
-        if not isinstance(svc, dict) or set(svc) - {"port", "health_path"}:
-            problems.append(f"preview.toml: [expose.{name}] takes only `port` and `health_path`")
-            continue
-        port = svc.get("port")
-        if not isinstance(port, int) or isinstance(port, bool) or not 1 <= port <= 65535:
-            problems.append(f"preview.toml: [expose.{name}] port must be 1-65535")
-        hp = svc.get("health_path", "/")
-        if not isinstance(hp, str) or not hp.startswith("/") or any(c.isspace() for c in hp):
-            problems.append(f"preview.toml: [expose.{name}] health_path must start with / and have no spaces")
-    entry = raw.get("entry")
-    if entry not in expose:
-        problems.append("preview.toml: `entry` must name one of the [expose.*] services")
-    t = raw.get("startup_timeout_s", 180)
-    if not isinstance(t, int) or isinstance(t, bool) or not 10 <= t <= PREVIEW_MAX_TIMEOUT_S:
-        problems.append(f"preview.toml: startup_timeout_s must be 10-{PREVIEW_MAX_TIMEOUT_S}")
-    for key in ("seed", "e2e"):
-        v = raw.get(key)
-        if v is not None and (not isinstance(v, str) or not v.strip()):
-            problems.append(f"preview.toml: `{key}` must be a non-empty string")
-    t = raw.get("e2e_timeout_s", 600)
-    if not isinstance(t, int) or isinstance(t, bool) or not 30 <= t <= PREVIEW_MAX_E2E_S:
-        problems.append(f"preview.toml: e2e_timeout_s must be 30-{PREVIEW_MAX_E2E_S}")
-    login = raw.get("login")
-    if login is not None and (not isinstance(login, str) or not login.strip() or len(login) > 200 or "\n" in login):
-        problems.append("preview.toml: `login` must be one line of at most 200 characters")
-    for table, example in (("secrets", '"TMDB_API_KEY"'), ("generated", '"SECRET_KEY", "POSTGRES_PASSWORD"')):
-        names = raw.get(table, {})
-        if not isinstance(names, dict) or not all(
-                isinstance(ns, list) and all(isinstance(n, str) and SECRET_NAME.fullmatch(n) for n in ns)
-                for ns in names.values()):
-            problems.append(f"preview.toml: [{table}] maps a service to a list of UPPER_SNAKE names "
-                            f"(e.g. backend = [{example}])")
-    edge = raw.get("edge", {})
-    if not isinstance(edge, dict) or not all(isinstance(v, str) and EDGE_IMAGE.fullmatch(v) for v in edge.values()):
-        problems.append("preview.toml: [edge] maps a built service to its released image, without a tag "
-                        '(e.g. backend = "ghcr.io/<owner>/<image>"; the edge copy runs its `:edge` tag)')
-    both = set(secret_names(raw.get("secrets"))) & set(secret_names(raw.get("generated")))
-    if both:
-        problems.append(f"preview.toml: {', '.join(sorted(both))} can't be in both [secrets] (kept on the server) "
-                        "and [generated] (made up per preview)")
-    return raw, problems
-
-
-def edge_id(repo: str) -> str:
-    """Stable id (and compose project name) of a repo's edge copy: edge-<owner>-<name>, lowercase."""
-    return re.sub(r"[^a-z0-9-]+", "-", f"edge-{repo.replace('/', '-')}".lower())
-
-
-def edge_problems(compose: dict, contract: dict, owner: str) -> list[str]:
-    """Why the repo's contract can't run as an edge copy: every service the preview builds must name the image its
-    release workflow pushes, in the owner's ghcr.io namespace (so a merged change can't point edge at someone else's
-    image). Services that only use an image are already pinned by digest (lint_preview)."""
-    edge = contract.get("edge")
-    if not isinstance(edge, dict) or not edge:
-        return ["preview.toml has no [edge] table naming the released image of each built service"]
-    services = compose.get("services") or {}
-    p = []
-    for name, ref in sorted(edge.items()):
-        svc = services.get(name)
-        if not isinstance(svc, dict) or svc.get("build") is None:
-            p.append(f"preview.toml: [edge] `{name}` must be a compose service with `build`")
-        m = EDGE_IMAGE.fullmatch(str(ref))
-        if m and m.group(1) != owner.lower():
-            p.append(f"preview.toml: [edge] `{name}`: the image must be under ghcr.io/{owner.lower()}/")
-    for name, svc in services.items():
-        if isinstance(svc, dict) and svc.get("build") is not None and name not in edge \
-                and svc.get("profiles") != [PREVIEW_E2E_PROFILE]:
-            p.append(f"preview.toml: [edge] has no image for `{name}`, which the preview builds")
-    return p
-
-
-def edge_compose(compose: dict, contract: dict, images: dict[str, str]) -> dict:
-    """The preview's compose file as the edge copy runs it: built services use `images` (local tags of the release
-    images), and the e2e service is left out."""
-    out = json.loads(json.dumps(compose))
-    for name in list(out["services"]):
-        svc = out["services"][name]
-        if svc.get("profiles") == [PREVIEW_E2E_PROFILE]:
-            del out["services"][name]
-        elif name in images:
-            svc.pop("build", None)
-            svc["image"] = images[name]
-    return out
-
-
-def secret_names(table) -> list[str]:
-    """Every name in a [secrets] or [generated] table, if it is well formed."""
-    if not isinstance(table, dict):
-        return []
-    return [n for ns in table.values() if isinstance(ns, list) for n in ns if isinstance(n, str)]
-
-
-def _inside_repo(base: str, rel) -> bool:
-    """True if rel (relative to the repo-relative dir base) stays inside the repo and isn't a URL or absolute."""
-    if not isinstance(rel, str) or not rel or rel.startswith(("/", "~")) or "://" in rel or rel.startswith("git@"):
-        return False
-    parts: list[str] = []
-    for p in f"{base}/{rel}".split("/"):
-        if p in ("", "."):
-            continue
-        if p == "..":
-            if not parts:
-                return False
-            parts.pop()
-        else:
-            parts.append(p)
-    return True
-
-
-def _compose_vars(node) -> list[str]:
-    """Every ${VAR} / $VAR interpolated anywhere in a parsed compose document ($$ is a literal $)."""
-    out: list[str] = []
-    if isinstance(node, dict):
-        for k, v in node.items():
-            out += _compose_vars(k) + _compose_vars(v)
-    elif isinstance(node, list):
-        for v in node:
-            out += _compose_vars(v)
-    elif isinstance(node, str):
-        s = node.replace("$$", "")
-        out += re.findall(r"\$\{\s*([^}:?+\-\s]+)", s) + re.findall(r"\$([A-Za-z_][A-Za-z0-9_]*)", s)
-    return out
-
-
-def lint_preview(compose: dict, contract: dict) -> list[str]:
-    """Problems with a repo's .preview/compose.yaml (already parsed) under its preview contract. Empty = may run.
-    The runner publishes ports, sets resource caps, networks and PREVIEW_* variables itself, so the compose file may
-    not do any of that; it may only build from the repo and use named volumes."""
-    p: list[str] = []
-    if not isinstance(compose, dict):
-        return ["compose.yaml: not a mapping"]
-    for key in compose:
-        if key not in ("services", "volumes") and not str(key).startswith("x-"):
-            p.append(f"compose.yaml: top-level `{key}` is not allowed (the runner sets networks, secrets and configs)")
-    declared = compose.get("volumes") or {}
-    if not isinstance(declared, dict):
-        p.append("compose.yaml: top-level `volumes` must be a mapping")
-        declared = {}
-    for name, spec in declared.items():
-        if spec not in (None, {}):
-            p.append(f"compose.yaml: volume `{name}` must be a plain named volume (no driver, driver_opts or external)")
-    services = compose.get("services")
-    if not isinstance(services, dict) or not services:
-        return p + ["compose.yaml: needs a `services` mapping"]
-    for name, svc in services.items():
-        where = f"compose.yaml: service `{name}`"
-        if not isinstance(svc, dict):
-            p.append(f"{where}: not a mapping")
-            continue
-        if name == "cq-gate":
-            p.append(f"{where}: the name is reserved for the runner's egress gate")
-        for key in sorted(set(svc) - PREVIEW_SERVICE_KEYS):
-            p.append(f"{where}: `{key}` is not allowed in a preview"
-                     + (" (the runner publishes ports)" if key == "ports" else ""))
-        build = svc.get("build")
-        if build is not None:
-            if isinstance(build, str):
-                build = {"context": build}
-            if not isinstance(build, dict):
-                p.append(f"{where}: `build` must be a path or a mapping")
-            else:
-                for key in sorted(set(build) - PREVIEW_BUILD_KEYS):
-                    p.append(f"{where}: build `{key}` is not allowed")
-                ctx = build.get("context", ".")
-                if not _inside_repo(PREVIEW_DIR, ctx):
-                    p.append(f"{where}: build context {ctx!r} must be a path inside the repo")
-                elif "dockerfile" in build and not _inside_repo(f"{PREVIEW_DIR}/{ctx}", build["dockerfile"]):
-                    p.append(f"{where}: dockerfile {build['dockerfile']!r} must be a path inside the repo")
-        else:
-            image = svc.get("image")
-            if not isinstance(image, str) or not re.search(r"@sha256:[0-9a-f]{64}$", image):
-                p.append(f"{where}: an `image` without `build` must be pinned by digest (image@sha256:...)")
-        if svc.get("user") in ("root", "0", 0, "0:0", "root:root"):
-            p.append(f"{where}: must not run as root")
-        for v in svc.get("volumes") or []:
-            if isinstance(v, str):
-                src = v.split(":", 1)[0] if ":" in v else None
-                if src is None:
-                    p.append(f"{where}: anonymous volume {v!r}: name it and declare it under top-level `volumes`")
-                elif src not in declared:
-                    p.append(f"{where}: volume {v!r} must use a named volume declared at the top level "
-                             "(host paths are never mounted)")
-            elif isinstance(v, dict):
-                if set(v) - PREVIEW_VOLUME_KEYS or v.get("type", "volume") != "volume" or v.get("source") not in declared:
-                    p.append(f"{where}: volume {v!r} must be `type: volume` with a declared named `source`")
-            else:
-                p.append(f"{where}: unreadable volume entry {v!r}")
-        deps = svc.get("depends_on") or []
-        for d in (deps if isinstance(deps, (list, dict)) else []):
-            if d not in services:
-                p.append(f"{where}: depends_on unknown service `{d}`")
-    for name in (contract.get("expose") or {}):
-        if name not in services:
-            p.append(f"preview.toml: exposed service `{name}` is not in compose.yaml")
-    e2e = contract.get("e2e")
-    e2e_svc = e2e.split(":", 1)[0].strip() if isinstance(e2e, str) and ":" in e2e else None
-    for name, svc in services.items():
-        prof = svc.get("profiles") if isinstance(svc, dict) else None
-        if name == e2e_svc:
-            if prof != [PREVIEW_E2E_PROFILE]:
-                p.append(f"compose.yaml: service `{name}` runs the e2e tests, so it needs `profiles: [\"e2e\"]` "
-                         "(`up` must never start it)")
-        elif prof == [PREVIEW_E2E_PROFILE]:
-            p.append(f"compose.yaml: service `{name}`: the `e2e` profile is only for the service named in "
-                     "preview.toml `e2e`")
-        elif prof is not None and not (isinstance(prof, list) and len(prof) == 1 and prof[0] in PREVIEW_PROFILES):
-            p.append(f"compose.yaml: service `{name}`: `profiles` must be [\"demo\"] or [\"live\"] (or left out: both)")
-    if isinstance(e2e, str) and (e2e_svc is None or e2e_svc not in services):
-        p.append("preview.toml: `e2e` must look like '<service>: <command>' with a compose service")
-    seed = contract.get("seed")
-    if isinstance(seed, str):
-        svc = seed.split(":", 1)[0].strip()
-        if ":" not in seed or svc not in services:
-            p.append("preview.toml: `seed` must look like '<service>: <command>' with a compose service")
-        elif isinstance(services[svc], dict) and services[svc].get("profiles"):
-            p.append("preview.toml: the `seed` service must run in every profile (no `profiles` on it)")
-    for name in (contract.get("expose") or {}):
-        if name in services and isinstance(services[name], dict) and services[name].get("profiles"):
-            p.append(f"compose.yaml: exposed service `{name}` must run in every profile (no `profiles` on it)")
-    for table in ("secrets", "generated"):
-        names = contract.get(table)
-        for name in (names if isinstance(names, dict) else {}):
-            if name not in services:
-                p.append(f"preview.toml: [{table}] names `{name}`, which is not a compose service")
-    for var in sorted(set(_compose_vars(compose))):
-        if not PREVIEW_VAR.fullmatch(var):
-            p.append(f"compose.yaml: variable `${var}` is not allowed; only the runner's PREVIEW_* variables "
-                     "(write `$$` for a literal `$`)")
-    allowed_vars = {"PREVIEW_ID", "PREVIEW_PROFILE"} | {preview_url_var(s) for s in (contract.get("expose") or {})}
-    for var in sorted(set(_compose_vars(compose)) - allowed_vars):
-        if PREVIEW_VAR.fullmatch(var):
-            p.append(f"compose.yaml: `${var}` is not set by the runner (available: {', '.join(sorted(allowed_vars))})")
-    return p
-
-
 PREVIEW_MARKER = N.mark("preview")
+# What sync_preview_code() ships, in this order: a module before the file that imports it, as the previewer can start at
+# any moment. names.py and runner.py are for a previewer.py from before cq_contract.py: drop them after one release.
+PREVIEW_CODE = ("bin/names.py", "bin/cq_contract.py", "bin/runner.py", "bin/previewer.py", "bin/cq-gate.py",
+                "bin/install-previewer.sh", "systemd/claude-preview.service", "systemd/claude-preview.path",
+                "systemd/claude-preview.timer")
+PREVIEW_E2E_CONTEXT = f"{N.NAME}/preview-e2e"  # the commit status the runner posts for the e2e service
 
 
 LOCAL_PREVIEW_KEYS = ("host", "link_host")
@@ -1374,6 +1122,16 @@ def late_nits(findings: list[dict], before: dict[tuple[str, str], dict]) -> list
     """The low findings that the reviewer didn't have before. Once a fix for the review has run they are only listed,
     or a reviewer that always finds one more small thing would use up all of the PR's fixes."""
     return [f for f in findings if f["severity"] == "low" and (f["title"], f["path"]) not in before]
+
+
+def pr_key(repo: str, number: int | str) -> str:
+    """A PR's entry in followups.json, gates.json, confidence.json and automerge.json."""
+    return f"{repo}#{number}"
+
+
+def issue_key(number: int | str) -> str:
+    """The entry in followups.json of an issue in the queue."""
+    return f"issue#{number}"
 
 
 def renew_reviews(states: dict, severities: tuple[str, ...]) -> bool:
@@ -1929,7 +1687,7 @@ def issue_status_body(state: str, prs: list[dict], pr_states: dict, repo: str | 
     """The sticky status checklist on a queue issue. It mirrors the PR's labels (cq:testing, review, blocked,
     cq:e2e-stuck) so the issue says where the work stands without opening the PR."""
     pr = next((p for p in reversed(prs) if p.get("state") == "OPEN"), prs[-1] if prs else None)
-    ps = pr_states.get(f"{repo}#{pr['number']}") if pr else None
+    ps = pr_states.get(pr_key(repo, pr["number"])) if pr else None
     pstate = (pr or {}).get("state")
     label = (ps or {}).get("state")
     if state == "ready":
@@ -2859,19 +2617,6 @@ def ci_timing_report(workflows: dict[str, list[list[dict]]]) -> str:
     return "\n".join(out)
 
 
-ANSI = re.compile(r"\x1b\[[0-9;]*[A-Za-z]")
-LOG_TS = re.compile(r"^\ufeff?\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d+)?Z ?", re.M)
-
-
-def log_tail(text: str, max_lines: int = 150, max_chars: int = 12_000) -> str:
-    """The part of a GitHub Actions job log worth showing: it ends a few lines after the last ##[error]
-    (cleanup steps follow it), with timestamps and colour codes removed."""
-    lines = LOG_TS.sub("", ANSI.sub("", text or "")).splitlines()
-    errs = [i for i, ln in enumerate(lines) if "##[error]" in ln]
-    end = min(len(lines), errs[-1] + 6) if errs else len(lines)
-    return "\n".join(lines[max(0, end - max_lines):end])[-max_chars:]
-
-
 @dataclasses.dataclass
 class MaintItem:
     id: str
@@ -3584,6 +3329,20 @@ RUNNER_PAUSE = "pause-runner-"       # state/pause-runner-<name> exists: that ru
 BETTER_FIRST_S = 120                 # a lane lets a better free runner pick first, for at most this long
 LANE_STARTS_S = 45                   # so long after a run began, the other runners' lanes may still have to start
 LOST = "runner-lost"                 # how such a run ends, in the run log
+FOLLOWUPS_FILE = "followups.json"    # per PR or issue, what was already handled: see Followups
+ISSUE_STATUS_FILE = "issue-status.json"  # {issue: its status comment}
+PR_LABELS_FILE = "pr-labels.json"    # {repo: a hash of the labels that were made there}
+ROTATION_FILE = "rotation.json"      # when each maintenance item last ran, per repo
+COVERAGE_FILE = "coverage.json"      # {repo: {base commit: its coverage}}
+PREVIEWS_FILE = "previews.json"      # {preview id: what was requested and what came of it}
+CONFIDENCE_FILE = "confidence.json"  # per PR: its Confidence comment
+AUTOMERGE_FILE = "automerge.json"    # per PR: since when it could be merged
+DIGEST_FILE = "digest.json"
+CAPPED_FILE = "capped.json"          # what a limit held back, for the digest
+DREAM_FILE = "dream.json"            # the last dream run
+COOLDOWN_FILE = "cooldown.json"      # a CLI's usage limit; another CLI than Claude has its own file: see Runner.state_file()
+LIMITS_FILE = "limits.json"          # the limits as a CLI last reported them, per CLI as well
+USAGE_FILE = "usage.json"            # Claude's limits, from its status line
 STOP_FILE = "stop-after-task"        # the dashboard's "Update now" during a run: stop after the current task
 SPEND_FILE = "spend.json"            # with an API key: {cli: {UTC day: US dollars}}
 CLI_PAUSE = "pause-"                 # state/pause-<cli> exists: that CLI gets no work
@@ -3598,6 +3357,7 @@ STREAM_KEEP_DAYS = 30
 RUNNER_FILE = Path(__file__).resolve()
 APP_DIR = RUNNER_FILE.parent.parent.parent  # the checkout this code runs from: <home>/app on a server
 NAMES_FILE = RUNNER_FILE.with_name("names.py")
+CONTRACT_FILE = RUNNER_FILE.with_name("cq_contract.py")
 TASKS_FILE = RUNNER_FILE.with_name("tasks.py")
 METRICS_FILE = RUNNER_FILE.with_name("metrics.py")
 TOOLS_FILE = RUNNER_FILE.with_name("tool_problems.py")
@@ -3673,6 +3433,7 @@ def file_sha(path: Path) -> str | None:
 
 LOADED_CODE_SHA = file_sha(RUNNER_FILE)  # the code this process runs: a pull that changes the file ends the run
 LOADED_NAMES_SHA = file_sha(NAMES_FILE)
+LOADED_CONTRACT_SHA = file_sha(CONTRACT_FILE)
 LOADED_TASKS_SHA = file_sha(TASKS_FILE)  # the same for the task store
 LOADED_METRICS_SHA = file_sha(METRICS_FILE)
 LOADED_TOOLS_SHA = file_sha(TOOLS_FILE)
@@ -3777,6 +3538,31 @@ class TaskOwner:
         return True
 
 
+class Followups:
+    """state/followups.json: what was already handled, per PR (pr_key) or issue (issue_key)."""
+
+    def __init__(self, runner: Runner):
+        self.runner = runner
+
+    def all(self) -> dict[str, dict]:
+        return self.runner.read_json(FOLLOWUPS_FILE, {})
+
+    def get(self, key: str) -> dict:
+        return self.all().get(key) or {}
+
+    def update(self, key: str, fn: Callable[[dict], dict | None]) -> dict | None:
+        """Replace an entry with fn(entry), which gets {} if there is none; None removes it. Returns the old entry, or
+        None. The file is locked meanwhile, so fn must be quick."""
+        with self.runner.update_json(FOLLOWUPS_FILE) as states:
+            old = copy.deepcopy(states.get(key))
+            new = fn(states.get(key) or {})
+            if new is None:
+                states.pop(key, None)
+            else:
+                states[key] = new
+        return old
+
+
 class Runner:
     lane = LOCAL_LANE
     app = APP_DIR  # code, prompts and container files: only ever from here, never from the instance
@@ -3850,7 +3636,7 @@ class Runner:
                 print(f"Tasks now live on this server ({count} imported from GitHub).")
             if self.args.close_moved:
                 print(f"Closed {store.close_moved(github, local, DIGEST_LABEL)} issues on GitHub.")
-                (self.state / "digest.json").unlink(missing_ok=True)
+                (self.state / DIGEST_FILE).unlink(missing_ok=True)
             return 0
         if have == "github":
             print("Tasks already live on GitHub.")
@@ -3864,7 +3650,7 @@ class Runner:
                               "\"local\" to finish them, then try again")
         local.backup(self.state / "backups", f"{self.now():%Y-%m-%d-%H%M%S}-before-github")
         again = store.export_all(github, local, STATE_LABELS)
-        with self.update_json("issue-status.json") as recs:  # status comments that were only here: GitHub gets new ones
+        with self.update_json(ISSUE_STATUS_FILE) as recs:  # status comments that were only here: GitHub gets new ones
             for key in [k for k, r in recs.items() if int(r.get("comment_id") or 0) >= store.LOCAL_COMMENT_START]:
                 del recs[key]
         store.use_store(self.state, "github")
@@ -3910,11 +3696,11 @@ class Runner:
     def switch_notes(self, local) -> list[str]:
         """PR comments from the dashboard that the bot hasn't worked on: on GitHub only its own quote of them exists,
         which doesn't count as feedback."""
-        states, out = self.read_json("followups.json", {}), []
+        states, out = self.followups.all(), []
         for repo in self.repos:
             said = local.pr_comments(repo, best_effort=True)
             for pr in self.open_bot_prs(repo) if said else []:
-                since = parse_time((states.get(f"{repo}#{pr['number']}") or {}).get("feedback_at"))
+                since = parse_time((states.get(pr_key(repo, pr["number"])) or {}).get("feedback_at"))
                 if any(not since or parse_time(c["createdAt"]) > since for c in said.get(pr["number"], [])):
                     out.append(f"The bot hasn't worked on your dashboard comment on {pr['url']} yet. After the move, "
                                "comment there again.")
@@ -3993,11 +3779,31 @@ class Runner:
         return dt.datetime.fromisoformat(self.args.now) if self.args.now else utcnow()
 
     def read_json(self, name: str, default):
-        p = self.state / name
         try:
-            return json.loads(p.read_text())
-        except (FileNotFoundError, json.JSONDecodeError):
+            raw = (self.state / name).read_bytes()
+        except FileNotFoundError:
             return default
+        try:
+            return json.loads(raw.decode())
+        except ValueError as e:  # no JSON, or no text at all
+            self.note_damaged(name, raw, e)
+            return default
+
+    def note_damaged(self, name: str, raw: bytes, error: ValueError) -> None:
+        """A state file can't be decoded, so it counts as empty and the next write replaces it. Say so, once for the same
+        content, and keep a copy to repair it from."""
+        seen = self.__dict__.setdefault("_damaged", {})
+        if seen.get(name) == raw:
+            return
+        seen[name] = raw
+        kept = "nothing was copied (read-only)"
+        if not self.readonly:
+            try:
+                (self.state / f"{name}.corrupt").write_bytes(raw)
+                kept = f"its content is kept in {name}.corrupt"
+            except OSError as e:
+                kept = f"its content could not be kept: {e}"
+        log.warning("state/%s is damaged and counts as empty (%s); %s", name, error, kept)
 
     def write_json(self, name: str, data) -> None:
         if self.readonly:
@@ -4053,6 +3859,10 @@ class Runner:
                 merge_changes(now, was, data)
             was = copy.deepcopy(data)
         return data, save
+
+    @property
+    def followups(self) -> Followups:
+        return Followups(self)
 
     # ---- lanes -------------------------------------------------------------------------------------
     # A lane is one process that does one task after another. Each has its own lock, `state/lane-<name>.lock`. All of them
@@ -4381,7 +4191,7 @@ class Runner:
         """The usage limits as a CLI last reported them."""
         if cli in ("", load_clis().DEFAULT):
             return self.read_json(UI_FILE, {}).get("limits")
-        return self.read_json(self.state_file("limits.json", cli), None)
+        return self.read_json(self.state_file(LIMITS_FILE, cli), None)
 
     def blocked(self, cli: str, now: dt.datetime) -> str | None:
         """Why nothing at all can run on this CLI, or None: it is paused, cooling down, or at its daily spend cap."""
@@ -4398,7 +4208,7 @@ class Runner:
 
     def cooldown(self, cli: str, now: dt.datetime) -> dict | None:
         """A CLI's cooldown after a usage limit, or None if it has none now: {until, reason}."""
-        found = self.read_json(self.state_file("cooldown.json", cli), {})
+        found = self.read_json(self.state_file(COOLDOWN_FILE, cli), {})
         return found if found.get("until") and dt.datetime.fromisoformat(found["until"]) > now else None
 
     def budget(self, cli: str, now: dt.datetime) -> float | None:
@@ -4501,7 +4311,7 @@ class Runner:
     def reset_at(self, now: dt.datetime, cli: str = "") -> tuple[dt.datetime, str]:
         """(when a CLI's weekly limit resets, who says so)."""
         name = cli or load_clis().DEFAULT
-        usage = self.read_json("usage.json", {}) if name == load_clis().DEFAULT else {}
+        usage = self.read_json(USAGE_FILE, {}) if name == load_clis().DEFAULT else {}
         ts = ((usage.get("rate_limits") or {}).get("seven_day") or {}).get("resets_at")
         if ts and ts > now.timestamp():
             return dt.datetime.fromtimestamp(ts, dt.UTC), name
@@ -4574,7 +4384,7 @@ class Runner:
         reserve = self.setup(cli).window.get("reserve_pct", 0)
         if not reserve:
             return None
-        usage = self.read_json("usage.json", {}) if cli == load_clis().DEFAULT else {}
+        usage = self.read_json(USAGE_FILE, {}) if cli == load_clis().DEFAULT else {}
         used = ((usage.get("rate_limits") or {}).get("seven_day") or {}).get("used_percentage")
         if used is None or now.timestamp() - usage.get("captured_at", 0) >= 6 * 3600:
             used = weekly_used(self.limits_of(cli), now)
@@ -4588,7 +4398,7 @@ class Runner:
             return reset
         if cli not in ("", load_clis().DEFAULT):
             return None
-        five = ((self.read_json("usage.json", {}).get("rate_limits") or {}).get("five_hour") or {})
+        five = ((self.read_json(USAGE_FILE, {}).get("rate_limits") or {}).get("five_hour") or {})
         ts = five.get("resets_at")
         if ts and 0 < ts - now.timestamp() <= (SESSION_HOURS + 1) * 3600:
             return dt.datetime.fromtimestamp(ts, dt.UTC)
@@ -4609,7 +4419,7 @@ class Runner:
                 now + dt.timedelta(minutes=self.setup(cli).window.get("session_limit_cooldown_min", 60))
         reason = {"cap": "daily spend cap", "login": load_clis().routing.LOGIN_ENDED}.get(kind, f"{kind} usage limit")
         log.warning("%susage limit (%s): cooling down until %s", f"{cli}: " if cli else "", kind, until.isoformat())
-        with self.update_json(self.state_file("cooldown.json", cli)) as rec:
+        with self.update_json(self.state_file(COOLDOWN_FILE, cli)) as rec:
             if (before := parse_time(rec.get("until"))) and before > until:
                 return  # another lane or the chat has run into a longer one
             rec.clear()
@@ -4619,7 +4429,7 @@ class Runner:
         """Tell the owner, once: `agentdiner login` deletes the file that says it was so already."""
         adapter = load_clis().get(cli)
         log.warning("%s needs a new login. %s", adapter.label, adapter.login_help(self.secrets))
-        if self.read_json(self.state_file("cooldown.json", cli), {}).get("reason") == load_clis().routing.LOGIN_ENDED:
+        if self.read_json(self.state_file(COOLDOWN_FILE, cli), {}).get("reason") == load_clis().routing.LOGIN_ENDED:
             return
         try:
             self.ntfy({"kind": "needs_you"})
@@ -4666,7 +4476,7 @@ class Runner:
     def burn_interrupted(self, task: Task) -> bool:
         """A usage limit stopped a burn's task, so the burn takes no new work. True if this task goes on where it
         stopped, after the reset; otherwise the burn is over."""
-        cooldown = self.read_json("cooldown.json", {})
+        cooldown = self.read_json(COOLDOWN_FILE, {})
         rec = burn_in_force(self.read_json(BURN_FILE, None), self.now())
         if not rec or rec["id"] != task.burn or rec["phase"] != "active":
             return False  # stopped meanwhile, or the session it was for is over
@@ -4962,7 +4772,7 @@ class Runner:
             return
         try:
             key = str(issue["number"])
-            rec = self.read_json("issue-status.json", {}).get(key) or {}
+            rec = self.read_json(ISSUE_STATUS_FILE, {}).get(key) or {}
             if prs is None and state in ("review", "blocked"):
                 # a task just ended: it may have linked a new PR in a comment this issue dict doesn't have yet
                 fresh = self.tasks.view(key, "number,body,comments", best_effort=True)
@@ -4984,7 +4794,7 @@ class Runner:
                 rec["comment_id"] = self.tasks.add_status(key, body)
             rec.update(digest=digest, prs=[{k: p.get(k) for k in ("number", "url", "state")} for p in prs],
                        repo=repo)
-            with self.update_json("issue-status.json") as recs:
+            with self.update_json(ISSUE_STATUS_FILE) as recs:
                 recs[key] = rec
         except Exception as e:  # noqa: BLE001  (a status comment never blocks the queue)
             log.warning("status comment on #%s failed: %s", issue.get("number"), str(e)[-300:])
@@ -5079,7 +4889,7 @@ class Runner:
         if self.readonly:
             return
         digest = hashlib.sha256(json.dumps(PR_LABEL_DEFS, sort_keys=True).encode()).hexdigest()[:12]
-        if self.read_json("pr-labels.json", {}).get(repo) == digest:
+        if self.read_json(PR_LABELS_FILE, {}).get(repo) == digest:
             return
         ok = True
         for name, (color, desc) in PR_LABEL_DEFS.items():
@@ -5090,7 +4900,7 @@ class Runner:
                 log.warning("could not create label %s in %s: %s", name, repo, str(e)[-200:])
                 ok = False
         if ok:
-            with self.update_json("pr-labels.json") as done:
+            with self.update_json(PR_LABELS_FILE) as done:
                 done[repo] = digest
 
     def label_pr(self, repo: str, number: int, add: list[str], remove: list[str]) -> None:
@@ -5337,7 +5147,7 @@ class Runner:
                     continue
             out.append((issue, task, ""))
         if not self.args.task and not self.readonly:
-            self.write_json("capped.json", capped)  # for the digest
+            self.write_json(CAPPED_FILE, capped)  # for the digest
             self.note_waits(waits, unsure)
             several = len(self.usable(now)) > 1
             self.ui(queue=[{"number": i["number"], "title": i["title"], "url": i.get("url"),
@@ -5440,7 +5250,7 @@ class Runner:
 
     def pick_maintenance(self, now: dt.datetime, only: tuple[str, str] | None = None) -> Task | None:
         """The next maintenance item that is due; with `only`, that (repo, item id) or nothing."""
-        rotation = self.read_json("rotation.json", {})
+        rotation = self.read_json(ROTATION_FILE, {})
         cap = self.cfg["limits"].get("max_open_bot_prs_per_repo", 5)
         red: set[str] = set()
         for repo, item in due_maintenance(self.items, self.repos, rotation, now):
@@ -5481,7 +5291,7 @@ class Runner:
     def had_maintenance(self, repo: str) -> bool:
         """Whether maintenance ever began on the repo. The fixed-issues check doesn't count: it mostly costs nothing."""
         return repo in self.read_json(SWEEPS_FILE, {}) or any(
-            key.startswith(f"{repo}::") and key != f"{repo}::{FIXED_ISSUES}" for key in self.read_json("rotation.json", {}))
+            key.startswith(f"{repo}::") and key != f"{repo}::{FIXED_ISSUES}" for key in self.read_json(ROTATION_FILE, {}))
 
     def sweep_wait(self, repo: str, now: dt.datetime) -> str:
         """Why a new repo's first maintenance has to wait, or "": it begins for NEW_REPOS_A_DAY repos in 24 hours, so that
@@ -5544,7 +5354,7 @@ class Runner:
         just that repo."""
         if not self.issues_cfg()["close_fixed"]:
             return None
-        rotation = self.read_json("rotation.json", {})
+        rotation = self.read_json(ROTATION_FILE, {})
         due = [(repo, item) for repo, item in due_maintenance(self.items, self.repos, rotation, now)
                if item.id == FIXED_ISSUES and repo not in self._fixed_checked and only in (None, repo)]
         if not due:
@@ -5750,7 +5560,7 @@ class Runner:
         continues = self.continue_prs()
         repos = list(repos) + sorted({r for r, _ in continues if r not in repos and not only_pr})
         with_pr: set[int] = set()
-        states, save = self.draft_json("followups.json")
+        states, save = self.draft_json(FOLLOWUPS_FILE)
         gates = self.read_json(GATES_FILE, {})
         out, solved = [], False
         for repo in repos:
@@ -5773,10 +5583,10 @@ class Runner:
                         and not any(i["number"] in scope for i in asked):
                     continue
                 urgent = (kind == "issue" and ref in run_now) or any(i["number"] in run_now for i in asked)
-                st = states.get(f"{repo}#{pr['number']}", {})
+                st = states.get(pr_key(repo, pr["number"]), {})
                 need = self.followup_need(repo, pr, st, gates, linked, bool(asked))
                 if need["st"] != st:
-                    st = states[f"{repo}#{pr['number']}"] = need["st"]
+                    st = states[pr_key(repo, pr["number"])] = need["st"]
                     solved = True
                 reasons, give_up = need["reasons"], need["give_up"]
                 if not reasons and not give_up:
@@ -5795,7 +5605,7 @@ class Runner:
         for number, issue in sorted(waiting.items()):
             if number in with_pr:
                 continue
-            st = states.get(f"issue#{number}", {})
+            st = states.get(issue_key(number), {})
             feedback = issue_feedback(issue, self.owner, self.bot, parse_time(st.get("feedback_at")))
             labels = {lb["name"] for lb in issue.get("labels", [])}
             if labels & {"in-progress", "done"} or self.is_queued(issue):
@@ -5834,7 +5644,7 @@ class Runner:
         # a preview that broke on the server's side is the owner's to look at, not the bot's to "fix"
         failed = [c for c in failed if not (c["name"] == PREVIEW_E2E_CONTEXT and c["conclusion"] == "ERROR")]
         conflicting = bool(fc.get("conflicts", True)) and pr.get("mergeable") == "CONFLICTING"
-        gate = gates.get(f"{repo}#{pr['number']}") or {}
+        gate = gates.get(pr_key(repo, pr["number"])) or {}
         measured = gate.get("sha") == head and gate.get("coverage")
         cov_low = bool(measured and coverage_problems(gate["coverage"], gate.get("base_coverage"), rcfg))
         if st.get("tries"):
@@ -5921,7 +5731,7 @@ class Runner:
         cfg = self.cfg.get("dream", {})
         if not cfg.get("enabled", True):
             return False
-        last = self.read_json("dream.json", {}).get("last")
+        last = self.read_json(DREAM_FILE, {}).get("last")
         return not last or now - dt.datetime.fromisoformat(last) >= dt.timedelta(days=cfg.get("cadence_days", 7))
 
     def pick_dream(self, now: dt.datetime) -> Task | None:
@@ -6471,7 +6281,7 @@ class Runner:
             self.ui(limits={**limits, "at": utcnow().isoformat()})
             self.pin_burn(logdir / STREAM_FILE)
         elif limits:
-            self.write_json(self.state_file("limits.json", cli.name), {**limits, "at": utcnow().isoformat()})
+            self.write_json(self.state_file(LIMITS_FILE, cli.name), {**limits, "at": utcnow().isoformat()})
         task.used = model_usage(out)
         (logdir / "claude.json").write_text(out)
         (logdir / "claude.stderr").write_text(err)
@@ -6517,7 +6327,7 @@ class Runner:
         except (FileNotFoundError, json.JSONDecodeError, AttributeError):
             return
         if rl:
-            self.write_json("usage.json", {"rate_limits": rl, "captured_at": time.time()})
+            self.write_json(USAGE_FILE, {"rate_limits": rl, "captured_at": time.time()})
 
     def run_tests(self, task: Task, mirror: Path, ref: str, logdir: Path) -> tuple[bool | None, str]:
         """The clean test re-run. With a `coverage_cmd`, it also measures coverage on this commit and on its merge
@@ -6635,11 +6445,11 @@ class Runner:
         base = run(["git", "-C", mirror, "merge-base", f"refs/heads/{default}", ref], check=False).stdout.strip()
         if not base:
             return None
-        rec = self.read_json("coverage.json", {}).get(task.repo, {}).get(base)
+        rec = self.read_json(COVERAGE_FILE, {}).get(task.repo, {}).get(base)
         if rec is None:
             ok, text = self.suite(task, mirror, base, logdir, "coverage-base")
             rec = {"coverage": parse_coverage(text) if ok else None, "at": utcnow().isoformat()}
-            with self.update_json("coverage.json") as cache:
+            with self.update_json(COVERAGE_FILE) as cache:
                 seen = cache.setdefault(task.repo, {})
                 seen[base] = rec
                 for old in sorted(seen, key=lambda k: seen[k].get("at", ""))[:-20]:
@@ -6730,9 +6540,8 @@ class Runner:
         issue = task.issue
         commented = issue or (task.origin if task.kind == "proposal" else None)
         if commented and task.reasons == ["issue-comment"]:  # recorded first, so a crash can't repeat it
-            with self.update_json("followups.json") as states:
-                states[f"issue#{commented['number']}"] = {
-                    "feedback_at": max(f["at"] for f in task.feedback).isoformat()}
+            at = max(f["at"] for f in task.feedback).isoformat()
+            self.followups.update(issue_key(commented["number"]), lambda _: {"feedback_at": at})
         if task.kind == "blocked-setup":
             self.comment(issue["number"], f"@{self.owner} I can't start this yet.\n\n{task.note}")
             self.set_state(issue, "blocked")
@@ -6826,7 +6635,7 @@ class Runner:
         if task.item and task.kind == "maintenance":
             key = f"{task.repo}::{task.item.id}"
             rec = {"last": utcnow().isoformat(), "outcome": outcome}
-            with self.update_json("rotation.json") as rot:
+            with self.update_json(ROTATION_FILE) as rot:
                 if task.fixed:  # the newest merge compared; a failed run compares the same PRs again when it is next due
                     rec["merged_at"] = max(p["mergedAt"] for p in task.fixed[1]) if outcome == "report" \
                         else rot.get(key, {}).get("merged_at")
@@ -7233,7 +7042,7 @@ class Runner:
             self.limit_reached(task, detail)
             return "usage_limit", ""
         if not self.readonly:
-            self.write_json("dream.json", {"last": utcnow().isoformat(), "outcome": outcome})
+            self.write_json(DREAM_FILE, {"last": utcnow().isoformat(), "outcome": outcome})
         if outcome != "done":
             return outcome, ""
         self.file_proposed(task, result.get("proposed_issues"))
@@ -7321,7 +7130,7 @@ class Runner:
         }
 
     def coverage_followup_text(self, repo: str, pr: dict) -> str:
-        gate = self.read_json(GATES_FILE, {}).get(f"{repo}#{pr['number']}") or {}
+        gate = self.read_json(GATES_FILE, {}).get(pr_key(repo, pr["number"])) or {}
         rcfg = self.repo_cfg(repo) or {}
         probs = coverage_problems(gate.get("coverage"), gate.get("base_coverage"), rcfg)
         if not probs:
@@ -7332,7 +7141,7 @@ class Runner:
 
     def review_findings_text(self, repo: str, pr: dict) -> str:
         """The findings for a review-fix follow-up. The reviewer read PR code, so its output is data, not orders."""
-        found = self.review_findings(f"{repo}#{pr['number']}")
+        found = self.review_findings(pr_key(repo, pr["number"]))
         if not found:
             return "(none recorded)"
         cap = max(300, 40_000 // len(found))  # shorten long ones, never leave one out: each needs an answer
@@ -7341,7 +7150,7 @@ class Runner:
 
     def review_findings(self, key: str) -> list[dict]:
         """The findings that a follow-up has to answer, with the ids they have in the review."""
-        rv = (self.read_json("followups.json", {}).get(key) or {}).get("review") or {}
+        rv = self.followups.get(key).get("review") or {}
         found = number_findings(rv.get("findings") or [])
         if "asked_ids" in rv:  # counted already, by followup_mark()
             return [f for f in found if f["id"] in rv["asked_ids"]]
@@ -7367,11 +7176,10 @@ class Runner:
         commits are safe: if the push fails, "fixed" would be a lie, and the findings must count as unanswered."""
         if "review" not in task.reasons:
             return ""
-        key = f"{task.repo}#{task.pr['number']}"
+        key = pr_key(task.repo, task.pr["number"])
         found = self.review_findings(key)
         replies = normalize_replies(result.get("finding_replies"), found)
-        with self.update_json("followups.json") as states:
-            states.setdefault(key, {}).setdefault("review", {})["replies"] = replies
+        self.followups.update(key, lambda st: {**st, "review": {**(st.get("review") or {}), "replies": replies}})
         return "\n\n" + replies_text(found, replies, not self.repo_is_private(task.repo)) if found else ""
 
     def stop_review_fixes(self, task: Task) -> None:
@@ -7380,15 +7188,16 @@ class Runner:
         if "review" not in task.reasons:
             return
         head = task.pr["headRefOid"]
-        with self.update_json("followups.json") as states:
-            st = states.setdefault(f"{task.repo}#{task.pr['number']}", {})
+
+        def stopped(st: dict) -> dict:
             rv = {k: v for k, v in (st.get("review") or {}).items() if k not in REVIEW_ROUND}
-            st["review"] = {**rv, "fix_sha": head, "stopped_sha": head}
+            return {**st, "review": {**rv, "fix_sha": head, "stopped_sha": head}}
+        self.followups.update(pr_key(task.repo, task.pr["number"]), stopped)
 
     def _followup(self, task: Task, logdir: Path) -> tuple[str, str]:
         pr, repo = task.pr, task.repo
         number, head, branch = pr["number"], pr["headRefOid"], pr["headRefName"]
-        key = f"{repo}#{number}"
+        key = pr_key(repo, number)
         mirror = self.mirror(repo)
         default = self.default_branch(repo)
         validate_push_ref(branch, default)
@@ -7414,10 +7223,9 @@ class Runner:
             run(["git", "-C", clone, "merge", "--quiet", "--ff-only", saved])
             task.resumed = True
         # Record before running, so a crash, a no-op or a failed fix never repeats on the same commit.
-        with self.update_json("followups.json") as states:
-            prev = copy.deepcopy(states.get(key))
-            states[key] = followup_mark(states.get(key) or {}, task.reasons, head, task.failed, task.pending,
-                                        task.conflicting, task.feedback, self.fix_limits()[0], self.fix_severities())
+        prev = self.followups.update(key, lambda st: followup_mark(
+            st, task.reasons, head, task.failed, task.pending, task.conflicting, task.feedback, self.fix_limits()[0],
+            self.fix_severities()))
         rcfg = self.repo_cfg(repo) or {}
         values: dict[str, object] = {
             "owner": self.owner, "repo": repo, "pr_ref": f"{repo}#{number}", "pr_url": pr["url"],
@@ -7433,11 +7241,7 @@ class Runner:
 
         def undo() -> None:
             """Not attempted: undo the record so a later run picks it up again."""
-            with self.update_json("followups.json") as states:
-                if prev is None:
-                    states.pop(key, None)
-                else:
-                    states[key] = prev
+            self.followups.update(key, lambda _: prev)
         again = self.start_over(task, logdir, outcome)
         if again or outcome == "usage_limit":
             undo()
@@ -7558,8 +7362,7 @@ class Runner:
         if task.issue and task.blocks:  # what is left can also be merged as it is: that isn't blocked
             self.comment(task.issue["number"], f"{msg}\n\nPR: {pr['url']}")
             self.set_state(task.issue, "blocked")
-        with self.update_json("followups.json") as states:
-            states.setdefault(f"{task.repo}#{pr['number']}", {})["gave_up_sha"] = pr["headRefOid"]
+        self.followups.update(pr_key(task.repo, pr["number"]), lambda st: {**st, "gave_up_sha": pr["headRefOid"]})
 
     # ---- independent review, gate records, Confidence comment ----------------------------------
     def review_cfg(self) -> dict:
@@ -7601,13 +7404,13 @@ class Runner:
             return
         cov = coverage or ({"coverage": task.coverage, "base_coverage": task.base_coverage, "base_sha": task.base_sha}
                            if task else {})
-        key, at = f"{repo}#{m.group(1)}", utcnow().isoformat()
+        key, at = pr_key(repo, m.group(1)), utcnow().isoformat()
         cli = cli or (task.cli if task else "")
         extra = {**({"kind": kind} if kind else {}), **({"cli": cli} if cli else {})}
         with self.update_json(GATES_FILE) as gates:
             if kind == MEMORY_GATE:
                 was = gates.get(key) or {}
-                review = (self.read_json("followups.json", {}).get(key) or {}).get("review") or {}
+                review = self.followups.get(key).get("review") or {}
                 waits = was.get("kind") == MEMORY_GATE and was.get("sha") != review.get("sha")
                 extra["since"] = (was.get("since") or was.get("at") if waits else None) or at
             gates[key] = {"sha": sha, "tests": "passed" if tests_ok else "untested", "at": at, **extra,
@@ -7621,7 +7424,7 @@ class Runner:
         if not self.review_cfg().get("enabled"):
             return None
         head = pr.get("headRefOid")
-        gate = gates.get(f"{repo}#{pr['number']}") or {}
+        gate = gates.get(pr_key(repo, pr["number"])) or {}
         rv = st.get("review") or {}
         if not head or gate.get("sha") != head:
             return None
@@ -7638,8 +7441,7 @@ class Runner:
         return due is not None and self.now() >= due
 
     def save_review(self, key: str, review: dict) -> None:
-        with self.update_json("followups.json") as states:
-            states.setdefault(key, {})["review"] = review
+        self.followups.update(key, lambda st: {**st, "review": review})
 
     def _review(self, task: Task, logdir: Path) -> tuple[str, str]:
         """A second Claude run with a fresh context reviews the PR's head commit. It may run tests, but nothing it
@@ -7647,11 +7449,11 @@ class Runner:
         used up (review_next)."""
         pr, repo = task.pr, task.repo
         number, head, branch = pr["number"], pr["headRefOid"], pr["headRefName"]
-        key = f"{repo}#{number}"
+        key = pr_key(repo, number)
         mirror = self.mirror(repo)
         default = self.default_branch(repo)
         base = pr.get("baseRefName") or default
-        entry = self.read_json("followups.json", {}).get(key) or {}
+        entry = self.followups.get(key)
         prev = entry.get("review") or {}
         earlier, settled_before = earlier_review(prev), prev.get("settled") or []
         got = run(["git", "-C", mirror, "rev-parse", "--verify", "--quiet", f"refs/heads/{branch}^{{commit}}"],
@@ -7768,8 +7570,8 @@ class Runner:
         """High findings that no follow-up will act on (any more): the owner decides. Draft = the bot stops."""
         repo, n = task.repo, task.pr["number"]
         self.gh_write(f"draft {repo}#{n}", "pr", "ready", str(n), "-R", repo, "--undo", check=False)
-        with self.update_json("followups.json") as states:
-            states.setdefault(f"{repo}#{n}", {})["gave_up_sha"] = task.pr["headRefOid"]  # said here
+        head = task.pr["headRefOid"]
+        self.followups.update(pr_key(repo, n), lambda st: {**st, "gave_up_sha": head})  # said here
         origin, ref = pr_origin(task.pr["headRefName"])
         msg = (f"@{self.owner} The independent review reports {high} high-severity finding(s) that I won't "
                "fix by myself (any more), so I made this PR a draft: it needs your call. "
@@ -7783,10 +7585,10 @@ class Runner:
         if not self.cfg.get("confidence", {}).get("enabled", True) or self.readonly:
             return
         gates = self.read_json(GATES_FILE, {})
-        states = self.read_json("followups.json", {})
-        previews = self.read_json("previews.json", {})
-        posted, save_posted = self.draft_json("confidence.json")
-        automerge, save_automerge = self.draft_json("automerge.json")
+        states = self.followups.all()
+        previews = self.read_json(PREVIEWS_FILE, {})
+        posted, save_posted = self.draft_json(CONFIDENCE_FILE)
+        automerge, save_automerge = self.draft_json(AUTOMERGE_FILE)
         fixes = self.cfg.get("followup", {}).get("enabled", True)
         # What the dashboard's PR page needs to know. With tasks on GitHub, it has no such page.
         page = fixes and self.tasks.kind == "local"
@@ -7800,7 +7602,7 @@ class Runner:
             for pr in self.scan_prs(repo):
                 if pr.get("isCrossRepository") or not SAFE_BRANCH.match(pr.get("headRefName") or ""):
                     continue
-                key, head = f"{repo}#{pr['number']}", pr["headRefOid"]
+                key, head = pr_key(repo, pr["number"]), pr["headRefOid"]
                 seen.add(key)
                 st = states.get(key) or {}
                 pv = previews.get(preview_id(repo, pr["number"]))
@@ -8128,7 +7930,7 @@ class Runner:
 
     def merge_doubts(self, repo: str, pr: dict) -> list[str]:
         """Why this PR isn't all green, from GitHub now and the runner's last look at it."""
-        key, out = f"{repo}#{pr['number']}", []
+        key, out = pr_key(repo, pr["number"]), []
         failed, pending = check_summary(drop_preview_wait(pr.get("statusCheckRollup"),
                                                           (self.repo_cfg(repo) or {}).get("e2e_ci")))
         if failed:
@@ -8164,7 +7966,7 @@ class Runner:
         repos.toml `auto_merge`) once it has stayed that way, on the same commit and with no comment from the owner, for
         `[automerge] quiet_hours`. Returns (when it merges, as text for the digest, or ""; a line for the Confidence
         comment, or "")."""
-        key, head = f"{repo}#{pr['number']}", pr["headRefOid"]
+        key, head = pr_key(repo, pr["number"]), pr["headRefOid"]
         branch, value = pr.get("headRefName") or "", (self.repo_cfg(repo) or {}).get("auto_merge")
         levels = self.automerge_cfg().get("levels") or {}
         issue, unread = None, False
@@ -8206,7 +8008,7 @@ class Runner:
             # The quiet time counts from the last lesson, not from the review. A lesson from another task can land on
             # top of a comment that no follow-up has handled yet: that comment still counts.
             since = parse_time((gate or {}).get("at")) or since
-            st = self.read_json("followups.json", {}).get(key) or {}
+            st = self.followups.get(key)
             handled = parse_time(st.get("feedback_at")) or parse_time(pr.get("createdAt"))
             heard = min(since, handled) if handled else since
         if owner_feedback(pr, self.owner, heard):
@@ -8254,7 +8056,7 @@ class Runner:
         if not dc.get("enabled") or self.readonly:
             return
         now = self.now()
-        rec = self.read_json("digest.json", {})
+        rec = self.read_json(DIGEST_FILE, {})
         if rec.get("issue"):
             self.triage_from_digest(rec)  # before the body is rewritten: read the owner's ticks first
         proposals: dict[str, list[dict]] = {}
@@ -8264,7 +8066,7 @@ class Runner:
         if not getattr(self, "pr_states", None) and not proposals and not rec.get("issue"):
             return  # nothing to list yet; once the digest exists it is kept current, also when it empties
         prs = {k: v for k, v in (getattr(self, "pr_states", None) or {}).items() if v.get("merge_at") != "merged"}
-        capped = self.read_json("capped.json", [])
+        capped = self.read_json(CAPPED_FILE, [])
         body = digest_body(prs, capped, now, proposals, self.gate(now))
 
         def fingerprint(text: str) -> str:  # without the marker and the timestamp
@@ -8296,7 +8098,7 @@ class Runner:
             self.comment(number, "\n".join(lines))
             rec.update(day=local.date().isoformat(), posted=listed)
         rec["issue"] = number
-        self.write_json("digest.json", rec)
+        self.write_json(DIGEST_FILE, rec)
 
     def triage_from_digest(self, rec: dict) -> None:
         """Act on the boxes the owner ticked in the digest body. Only when the digest's last edit was the owner's and
@@ -8308,7 +8110,7 @@ class Runner:
                 or not edited or edited <= rec.get("triaged_at", ""):
             return
         rec["triaged_at"] = edited  # first, so a failure below can't act on the same edit twice
-        self.write_json("digest.json", rec)
+        self.write_json(DIGEST_FILE, rec)
         approve, close = parse_triage(issue.get("body") or "")
         listed = {int(n) for n in re.findall(r"<!--\s*cq:p=(\d+)\s*-->", issue.get("body") or "")}
         if not approve and not close:
@@ -8353,8 +8155,7 @@ class Runner:
             return "dry-run", ""
         outcome, detail, result = res
         if outcome == "usage_limit":  # not answered: forget the record so a later run answers it
-            with self.update_json("followups.json") as states:
-                states.pop(f"issue#{issue['number']}", None)
+            self.followups.update(issue_key(issue["number"]), lambda _: None)
             self.limit_reached(task, detail)
             return "usage_limit", ""
         if outcome == "done":
@@ -8979,7 +8780,7 @@ class Runner:
         tmp.replace(path)
 
     def sync_preview_code(self) -> None:
-        """Ship previewer.py, runner.py and names.py (its checks) and the previewer's config to <spool>/code/, where the
+        """Ship previewer.py, cq_contract.py (its checks) and the previewer's config to <spool>/code/, where the
         previewer runs them from. Deploys with the rest of the runner when main changes."""
         code = self.preview_spool() / "code"
         if self.readonly or not code.is_dir():
@@ -9004,9 +8805,7 @@ class Runner:
                "edge_service_memory": self.edge_cfg().get("service_memory", "1g"),
                "ghcr_owner": getattr(self, "owner", "").lower()}
         files = {"previewer.json": json.dumps(cfg, indent=2).encode()}
-        for rel in ("bin/names.py", "bin/runner.py", "bin/previewer.py", "bin/cq-gate.py", "bin/install-previewer.sh",
-                    "systemd/claude-preview.service",
-                    "systemd/claude-preview.path", "systemd/claude-preview.timer"):
+        for rel in PREVIEW_CODE:
             files[Path(rel).name] = (self.app / "runner" / rel).read_bytes()
         for name, data in files.items():
             p = code / name
@@ -9037,7 +8836,7 @@ class Runner:
             run(["git", "-C", mirror, "bundle", "create", "--quiet", tmp, ref])
             self.write_spool(reqdir / f"{pid}.bundle", tmp.read_bytes())
             tmp.unlink()
-            states, save = self.draft_json("previews.json")
+            states, save = self.draft_json(PREVIEWS_FILE)
             req = {"v": 1, "id": pid, "action": "up", "repo": repo, "pr": number, "sha": sha,
                    "bundle": f"{pid}.bundle", "requested_at": utcnow().isoformat(), "profile": profile,
                    "pin": bool((states.get(pid) or {}).get("pin"))}
@@ -9171,7 +8970,7 @@ class Runner:
         if not self.preview_cfg().get("enabled"):
             return
         self.sync_preview_code()
-        states, save = self.draft_json("previews.json")
+        states, save = self.draft_json(PREVIEWS_FILE)
         results = self.preview_spool() / "results"
         retry: dict[tuple[str, int], tuple[str, str]] = {}  # e2e to run again, with the status to post if it can't
         for pid, entry in states.items():
@@ -9222,7 +9021,7 @@ class Runner:
                 continue
             log.info("%s#%s: the preview stopped before e2e finished: retrying once", repo, number)
             if self.preview_pr(repo, number) != 0:
-                states, save = self.draft_json("previews.json")
+                states, save = self.draft_json(PREVIEWS_FILE)
                 entry = states.get(preview_id(repo, number))
                 if entry:
                     self.post_e2e_status(entry, *got)
@@ -9235,7 +9034,7 @@ class Runner:
         take every slot (then the oldest pin goes, so e2e runs on new PRs never wait forever)."""
         if self.readonly:
             return
-        states, save = self.draft_json("previews.json")
+        states, save = self.draft_json(PREVIEWS_FILE)
         reqdir = self.preview_spool() / "requests"
         for repo in self.repos:
             if not self.preview_on(repo):
@@ -9258,7 +9057,7 @@ class Runner:
                     if entry.get("status") in (None, "down", "expired", "evicted", "failed"):
                         log.info("%s#%s: `%s` label: bringing the preview back", repo, pr["number"], PREVIEW_KEEP)
                         self.preview_pr(repo, pr["number"])  # the request carries the pin
-                        states, save = self.draft_json("previews.json")
+                        states, save = self.draft_json(PREVIEWS_FILE)
                         continue
                 elif not labelled and entry.get("pin"):
                     entry["pin"] = False
@@ -10125,6 +9924,7 @@ class Runner:
         run that started before #258 kept opening second PRs for an hour after it merged), so it takes no more work."""
         return any(loaded and now and now != loaded for loaded, now in (
             (LOADED_CODE_SHA, file_sha(RUNNER_FILE)), (LOADED_NAMES_SHA, file_sha(NAMES_FILE)),
+            (LOADED_CONTRACT_SHA, file_sha(CONTRACT_FILE)),
             (LOADED_TASKS_SHA, file_sha(TASKS_FILE)),
             (LOADED_METRICS_SHA, file_sha(METRICS_FILE)), (LOADED_TOOLS_SHA, file_sha(TOOLS_FILE)),
             (LOADED_EGRESS_SHA, file_sha(EGRESS_FILE)), (LOADED_EXECUTOR_SHA, file_sha(EXECUTOR_FILE)),
@@ -10237,7 +10037,7 @@ class Runner:
         if not cands:
             print("  (none)")
         print("maintenance due (in order):")
-        due = due_maintenance(self.items, self.repos, self.read_json("rotation.json", {}), now)
+        due = due_maintenance(self.items, self.repos, self.read_json(ROTATION_FILE, {}), now)
         for repo, item in [d for d in due if d[1].id != UPLIFT][:15]:
             print(f"  P{self.priority(repo):<3} {repo:<40} {item.id} ({item.mode}, every {item.cadence_days:g}d)"
                   + ("  [waits: the default branch fails its tests]" if item.mode == "pr" and self.is_red(repo) else ""))
@@ -10308,7 +10108,7 @@ class Runner:
 
     def renew_reviews(self) -> None:
         if not self.readonly:
-            with self.update_json("followups.json") as states:
+            with self.update_json(FOLLOWUPS_FILE) as states:
                 renew_reviews(states, self.fix_severities())
 
     def next_task(self, ran: set[str]) -> Task | None:

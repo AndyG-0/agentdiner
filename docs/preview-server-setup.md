@@ -7,7 +7,7 @@ from the LAN and the VPN only.
 
 ```
 claude-runner ──writes──► /srv/cq-spool/requests/  (request JSON + git bundle of the exact commit)
-              ──writes──► /srv/cq-spool/code/      (previewer.py, runner.py, config, units, installer)
+              ──writes──► /srv/cq-spool/code/      (previewer.py, cq_contract.py, config, units, installer)
 claude-preview ─writes──► /srv/cq-spool/results/   (status, URLs, log tail) ──► runner updates the PR comment
 ```
 
@@ -158,7 +158,7 @@ The runner copies the previewer, its units and this installer into `/srv/cq-spoo
 minutes), once that folder exists, even while previews are still off. Check that they've arrived:
 
 ```sh
-ls -l /srv/cq-spool/code        # previewer.py, runner.py, cq-gate.py, previewer.json, install-previewer.sh, claude-preview.*
+ls -l /srv/cq-spool/code        # previewer.py, cq_contract.py, cq-gate.py, previewer.json, install-previewer.sh, claude-preview.*
 ```
 
 Then:
@@ -307,4 +307,4 @@ A live preview that is slow: playback transcodes video in software, since previe
 `service_memory` in `config.toml` are per-service ceilings; `top` as `claude-preview` shows whether ffmpeg sits at
 the cap.
 
-What the previewer refuses, and why, is in `lint_preview()` in `runner/bin/runner.py`.
+What the previewer refuses, and why, is in `lint_preview()` in `runner/bin/cq_contract.py`.

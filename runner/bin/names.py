@@ -2,7 +2,7 @@
 
 agentdiner used to be called claude-queue, and then agent-queue for a short time. Its branches, comments, labels and
 commit statuses from then are still on GitHub, so they have to count as the bot's own. Everything new gets the current
-name. The previewer has a copy of this file (Runner.sync_preview_code), because runner.py doesn't load without it.
+name. The previewer's folder has a copy of this file as long as it has one of runner.py (PREVIEW_CODE), which needs it.
 """
 
 import re

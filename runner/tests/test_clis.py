@@ -150,9 +150,9 @@ class Claude(unittest.TestCase):
 
 class Loading(unittest.TestCase):
     def test_runner_py_loads_without_the_adapters(self) -> None:
-        """The previewer has only runner.py and names.py next to it."""
+        """A previewer.py from before cq_contract.py imports runner.py, from a folder without the adapters."""
         with tempfile.TemporaryDirectory() as tmp:
-            for name in ("runner.py", "names.py"):
+            for name in ("runner.py", "names.py", "cq_contract.py"):
                 (Path(tmp) / name).write_bytes((BIN / name).read_bytes())
             code = "import sys; sys.path.insert(0, sys.argv[1]); import runner; runner.clean_env()"
             subprocess.run([sys.executable, "-I", "-c", code, tmp], check=True, capture_output=True)

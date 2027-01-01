@@ -338,6 +338,7 @@ class Dashboard:
                     "runner.py",
                     "runners.py",
                     "names.py",
+                    "cq_contract.py",
                     "tasks.py",
                     "metrics.py",
                     "tool_problems.py",
@@ -862,7 +863,7 @@ class Dashboard:
             path.unlink(missing_ok=True)
             return f"{label} is resumed."
         if action == "clear_cooldown":
-            (self.state / self.probe.state_file("cooldown.json", name)).unlink(missing_ok=True)
+            (self.state / self.probe.state_file(R.COOLDOWN_FILE, name)).unlink(missing_ok=True)
             return "Cooldown cleared. If the limit still applies, the next task sets it again."
         raise ValueError(action)
 
@@ -1051,7 +1052,7 @@ class Dashboard:
             return "Resumed." if running else "Resumed. The next run starts within 15 minutes, or press Check for work."
         if action == "clear_cooldown":
             for name in self.probe.usable(now):
-                (self.state / self.probe.state_file("cooldown.json", name)).unlink(missing_ok=True)
+                (self.state / self.probe.state_file(R.COOLDOWN_FILE, name)).unlink(missing_ok=True)
             if left := self.probe.cooling_down(now):
                 return f"Still waiting: {left}."
             return "Cooldown cleared. If the limit still applies, the next task sets it again."

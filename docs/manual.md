@@ -465,6 +465,11 @@ it and replace `done` with `ready`.
 State per PR lives in `state/followups.json`. Deleting an entry makes the runner look at that PR afresh (it may
 act on older comments again).
 
+If a file in `state/` is damaged, for example after a full disk, the runner goes on as if it were empty. `runner.log` then
+says `state/<name> is damaged`, and the old content is kept next to it as `<name>.corrupt`. For `followups.json` the
+runner may act on older comments again: press **Stop everything** on the dashboard, wait until the current task is done,
+repair the copy, put it back as `followups.json` and press **Resume**.
+
 ---
 
 ## The Confidence comment and the independent review
