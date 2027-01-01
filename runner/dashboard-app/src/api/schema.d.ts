@@ -106,6 +106,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/runners/{name}/{action}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Pause or resume one runner: this server (`local`) or a machine that joined it */
+        post: operations["oneRunnerAction"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/tasks": {
         parameters: {
             query?: never;
@@ -496,6 +513,8 @@ export interface components {
              * @enum {string}
              */
             model: "" | "opus" | "sonnet";
+            /** @description The only runner that may work on it, if you chose one. Empty: any. */
+            runner: string;
             /** @description There is an answer you haven't opened. */
             unread: boolean;
             /** @description Of a proposal: low, medium, high or empty. */
@@ -522,6 +541,8 @@ export interface components {
              * @enum {string}
              */
             model: "" | "opus" | "sonnet";
+            /** @description The only runner that may work on it, if you chose one. Empty: any. */
+            runner: string;
             /** @description There is an answer you haven't opened. */
             unread: boolean;
             /** @description Of a proposal: low, medium, high or empty. */
@@ -561,6 +582,8 @@ export interface components {
              * @enum {string}
              */
             model: "" | "opus" | "sonnet";
+            /** @description The only runner that may work on it, if you chose one. Empty: any. */
+            runner: string;
             /** @description There is an answer you haven't opened. */
             unread: boolean;
             /** @description Of a proposal: low, medium, high or empty. */
@@ -590,7 +613,7 @@ export interface components {
                 text: string;
             } | null;
             /** @description What can be done now. comment and edit have their own routes. */
-            actions: ("queue" | "run_now" | "unqueue" | "approve_push" | "approve_plan" | "allow_workflows" | "block_workflows" | "set_model" | "comment" | "edit" | "close" | "reopen" | "undo_start")[];
+            actions: ("queue" | "run_now" | "unqueue" | "approve_push" | "approve_plan" | "allow_workflows" | "block_workflows" | "set_model" | "set_runner" | "comment" | "edit" | "close" | "reopen" | "undo_start")[];
             timeline: components["schemas"]["ChatMessage"][];
             /** @description Send it back with the action seen, to mark the task as read. */
             seen: {
@@ -746,6 +769,8 @@ export interface components {
             } | null;
             /** @description The agent CLIs in config.toml, the ones in use first, by priority. */
             clis: components["schemas"]["Cli"][];
+            /** @description This server (`local`) and the machines that joined it, the one that picks tasks first at the front. */
+            runners: components["schemas"]["Runner"][];
             /** @description The last refresh-usage: it is under way while `error` is null, and null once there is a newer reading. */
             usage_check: {
                 asked_at: string;
@@ -793,6 +818,18 @@ export interface components {
             limits: {
                 [key: string]: unknown;
             } | null;
+        };
+        Runner: {
+            name: string;
+            /**
+             * @description paused: a task that it already works on goes on. problem: see reason.
+             * @enum {string}
+             */
+            state: "ready" | "working" | "paused" | "offline" | "updating" | "problem";
+            /** @description Why it gets no work, for the state problem. */
+            reason: string;
+            /** @description ISO 8601 time when it was last heard of. Empty: never, or it is this server. */
+            seen: string;
         };
         CurrentTask: {
             id: string;
@@ -1580,6 +1617,30 @@ export interface operations {
             default: components["responses"]["Error"];
         };
     };
+    oneRunnerAction: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                name: string;
+                action: "pause" | "resume";
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Message"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
     listTasks: {
         parameters: {
             query?: {
@@ -1640,6 +1701,8 @@ export interface operations {
                      * @enum {string}
                      */
                     model?: "" | "opus" | "sonnet";
+                    /** @description The only runner that may do it, by name. Default: any. */
+                    runner?: string;
                 };
             };
         };
@@ -1755,7 +1818,7 @@ export interface operations {
             content: {
                 "application/json": {
                     /** @enum {string} */
-                    action: "queue" | "run_now" | "unqueue" | "approve_push" | "approve_plan" | "allow_workflows" | "block_workflows" | "set_model" | "close" | "reopen" | "undo_start" | "seen";
+                    action: "queue" | "run_now" | "unqueue" | "approve_push" | "approve_plan" | "allow_workflows" | "block_workflows" | "set_model" | "set_runner" | "close" | "reopen" | "undo_start" | "seen";
                     /** @description For approve_push: the held commit you were shown. For approve_plan: the plan's, from the task's plan. */
                     sha?: string;
                     /**
@@ -1763,6 +1826,8 @@ export interface operations {
                      * @enum {string}
                      */
                     model?: "" | "opus" | "sonnet";
+                    /** @description For set_runner, and for approve_plan: the new task's. Empty: any runner. */
+                    runner?: string;
                     /**
                      * @description For approve_plan: the new task's. Default: feature.
                      * @enum {string}

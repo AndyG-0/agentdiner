@@ -202,6 +202,32 @@ class Create(Local):
         self.assertEqual(self.labels(n), {"release", "ready"})
         self.assertNotIn("set_model", self.desk.view(n)["actions"])
 
+    def test_the_runner(self) -> None:
+        fields = {"repo": "Owner/app", "task": "x"}
+        n = self.desk.create({"type": "code", "fields": fields})
+        self.assertNotIn("set_runner", self.desk.view(n)["actions"])  # there is only the server
+        with self.assertRaises(T.Refused):
+            self.desk.create({"type": "code", "runner": "big-pc", "fields": fields})
+        self.desk.runners = lambda: ["big-pc", "local"]
+        n = self.desk.create({"type": "code", "runner": "big-pc", "fields": fields})
+        self.assertEqual((self.labels(n), self.desk.view(n)["runner"]), ({"code", "ready", "runner:big-pc"}, "big-pc"))
+        for runner, labels in (("local", {"runner:local"}), ("local", {"runner:local"}), ("", set())):
+            _, start = self.desk.act(n, "set_runner", {"runner": runner})
+            self.assertTrue(start)
+            self.assertEqual((self.labels(n), self.desk.view(n)["runner"]), ({"code", "ready"} | labels, runner))
+        self.assertIn("chose the runner local", [i["text"] for i in self.desk.view(n)["timeline"]])
+        for bad in ("nas", None, ["local"]):
+            with self.assertRaises(T.Refused):
+                self.desk.act(n, "set_runner", {"runner": bad})
+        self.desk.act(n, "set_runner", {"runner": "big-pc"})
+        self.desk.runners = lambda: ["local"]  # removed: the choice can still be undone
+        self.desk.act(n, "set_runner", {"runner": ""})
+        self.assertEqual(self.labels(n), {"code", "ready"})
+        release = {"repo": "Owner/app", "channel": "stable", "version": "1.4.0"}
+        self.desk.runners = lambda: ["big-pc", "local"]
+        n = self.desk.create({"type": "release", "runner": "big-pc", "fields": release})
+        self.assertEqual(self.labels(n), {"release", "ready"})
+
     def test_every_text_box_has_an_example(self) -> None:
         for kind, form in T.FORMS.items():
             for f in form["fields"]:

@@ -81,6 +81,16 @@ cpus = "2"
 memory = "4g"
 pids_limit = 1024
 
+# Only with other machines that do this server's work (manual, "More runners"). `local` is the server itself.
+# [runners]
+# order = ["big-pc", "local"]    # who gets a task first if several are free. Default: the one with the most CPUs for it
+# kinds = { research = "local" } # only these runners do this kind of task or maintenance item: a name or a list
+#
+# [runners.big-pc]               # for the tasks there, instead of [container] and [limits]
+# cpus = "8"
+# memory = "16g"
+# task_timeout_min = 120
+
 [egress]
 # What the agents' containers may reach (see the manual, "What a run may reach"). "log": every run gets a proxy as its
 # only way out, which refuses nothing and writes down what isn't on the list. "block": it refuses that, and your home

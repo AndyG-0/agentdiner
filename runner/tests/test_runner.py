@@ -2951,6 +2951,7 @@ class StandardsRunnerTests(unittest.TestCase):
                        check=True)
         subprocess.run(["git", "clone", "-q", "--mirror", src, self.mirror_path], check=True)
         r = runner.Runner.__new__(runner.Runner)
+        r.state = Path("/nonexistent")
         r.owner, r.bot, r.readonly, r.queue_repo = "octo-owner", "octo-bot", False, "octo-owner/agentdiner"
         r.cfg = {"standards": {"enabled": True}, "limits": {"max_open_bot_prs_per_repo": 2}}
         r.repos = {"o/app": {"test_cmd": "pytest"}, "o/skip": {"standards": False}}
@@ -3275,6 +3276,7 @@ class ProposalTests(unittest.TestCase):
 
     def setUp(self):
         r = self.r = runner.Runner.__new__(runner.Runner)
+        r.state = Path("/nonexistent")
         r.owner, r.bot, r.readonly, r.queue_repo = "octo-owner", "octo-bot", False, "octo-owner/queue"
         r.cfg = {"limits": {}, "issues": {"auto_ready": True}}
         r.repos, r.new_repos = {"o/app": {}, "o/queue": {}, "o/off": {"enabled": False}}, {}
@@ -3697,6 +3699,7 @@ class FixedIssuesTests(unittest.TestCase):
 
     def setUp(self):
         r = self.r = runner.Runner.__new__(runner.Runner)
+        r.state = Path("/nonexistent")
         r.owner, r.bot, r.readonly, r.queue_repo = "octo-owner", "octo-bot", False, "octo-owner/queue"
         r.cfg, r.repos, r._fixed_checked = {"limits": {}}, {"o/app": {}}, set()
         r.items = [runner.MaintItem(runner.FIXED_ISSUES, 1, "report", "")]
@@ -4051,6 +4054,7 @@ class ReviewStreamlineTests(unittest.TestCase):
 
     def triage_runner(self, editor="octo-owner", edited="2026-12-23T10:00:00Z", ticks=(101,), close=("o/app",)):
         r = runner.Runner.__new__(runner.Runner)
+        r.state = Path("/nonexistent")
         r.owner, r.bot, r.readonly, r.queue_repo = "octo-owner", "octo-bot", False, "octo-owner/queue"
         r.cfg = {"issues": {}}
         r.now = lambda: dt.datetime(2026, 12, 23, tzinfo=UTC)
@@ -4136,6 +4140,7 @@ class ReviewStreamlineTests(unittest.TestCase):
 
     def make_runner(self, mode="trivial"):
         r = runner.Runner.__new__(runner.Runner)
+        r.state = Path("/nonexistent")
         r.owner, r.bot, r.readonly = "octo-owner", "octo-bot", False
         r.queue_repo = "octo-owner/queue"
         r.cfg = {"automerge": {"quiet_hours": 24}, "window": {"reset": "Tue 23:00 UTC", "hours": 24},
@@ -4760,6 +4765,7 @@ class ContinueTests(unittest.TestCase):
 
     def setUp(self):
         r = self.r = runner.Runner.__new__(runner.Runner)
+        r.state = Path("/nonexistent")
         r.owner, r.bot, r.readonly, r.queue_repo = "octo-owner", "octo-bot", False, "octo-owner/queue"
         r.cfg = {"limits": {"max_open_prs_per_repo_issues": 1}, "issues": {}, "bundle": {"max_issues": 3}}
         r.args = type("A", (), {"task": None, "pr": None})()

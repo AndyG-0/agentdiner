@@ -41,6 +41,7 @@ import clis  # noqa: E402  (next to this file)
 import hub as H  # noqa: E402
 import hub_service  # noqa: E402
 import runner as _runner  # noqa: E402
+import runners  # noqa: E402
 import tasks  # noqa: E402
 import wire as W  # noqa: E402
 import worker as K  # noqa: E402
@@ -1028,8 +1029,11 @@ def runner_add(s: Server, name: str, host: str, port: int) -> int:
     """On the server: what a machine needs to join it. The first time, this also starts the hub."""
     if s.is_worker():
         raise Stop("this machine is a worker itself. Run this on the server that it belongs to")
-    if not W.RUNNER_NAME.fullmatch(name) or name == R.LOCAL_LANE:
-        raise Stop("a runner's name has lower-case letters, digits and -, at most 32, and isn't `local`")
+    taken = (R.LOCAL_LANE, *runners.SETTINGS)
+    if not W.RUNNER_NAME.fullmatch(name) or name in taken:
+        raise Stop(
+            f"a runner's name has lower-case letters, digits and -, at most 32, and isn't one of: {', '.join(taken)}"
+        )
     if port and not 1024 <= port <= 65535:
         raise Stop("--port must be a number from 1024 to 65535")
     local, cfg = s.home / "local.toml", s.config()
@@ -1089,9 +1093,10 @@ def runner_list(s: Server) -> int:
     if not names:
         print("There is only this server. To add another machine: agentdiner runner add <name>")
         return 0
-    hub = H.Hub(s.state)
+    hub, probe = H.Hub(s.state), R.Runner.__new__(R.Runner)
+    probe.state, probe.readonly = s.state, True
     for name in names:
-        at, away = hub.seen(name)["at"], hub.away(name)
+        at, away = hub.seen(name)["at"], probe.away(name)
         state = "working on a task" if not away and hub.jobs(name).is_dir() and any(hub.jobs(name).iterdir()) else ""
         seen = f", last seen {dt.datetime.fromtimestamp(at):%Y-%m-%d %H:%M}" if away == "offline" and at else ""
         print(f"{name:<20} {away or state or 'ready'}{seen}")
@@ -1101,6 +1106,7 @@ def runner_list(s: Server) -> int:
 def runner_remove(s: Server, name: str) -> int:
     if not (s.state / "hub").is_dir() or not H.Hub(s.state).remove(name):
         raise Stop(f"there is no runner {name!r}: see `agentdiner runner list`")
+    (s.state / f"{R.RUNNER_PAUSE}{name}").unlink(missing_ok=True)
     print(f"{name} can't connect any more. If it was working on a task, that goes back to the queue.")
     print(f"On {name}: systemctl --user disable --now {WORKER_UNIT}")
     return 0

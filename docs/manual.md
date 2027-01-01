@@ -831,6 +831,7 @@ the password (this signs every device out and ends all [API tokens](#the-api)), 
 | Refresh (under Claude usage) | Makes one tiny Claude call on the server that reports both limits, even while paused. It starts a 5-hour session if none is active. |
 | Clear cooldown | Ends the cooldown of every CLI by deleting its file, such as `state/cooldown.json` for Claude. If a CLI is still at its limit, the next task sets it again. |
 | Pause / Resume / Clear cooldown (Settings, under Agent CLIs) | The same for [one CLI](#several-agent-clis). The others go on. |
+| Pause / Resume (Settings, under Runners) | The same for [one machine](#more-runners), if there are several. |
 | Update now | The run that starts pulls the newest version first. During a run, the runner stops after the current task, and the next run (within 15 minutes) is on the new version. |
 
 ### The task pages
@@ -956,7 +957,7 @@ curl -s "$url/api/v1/tokens" -H "Origin: $url" -H "Authorization: Bearer $sessio
 ```
 
 The answer shows the token once. Use it as `Authorization: Bearer cqt_…`. `GET /tokens` lists the tokens and
-`DELETE /tokens/{id}` revokes one, both with the session. `/mcp-servers` and `/clis` need the session too. The server keeps only a keyed hash of each, in
+`DELETE /tokens/{id}` revokes one, both with the session. `/mcp-servers`, `/clis` and `/runners` need the session too. The server keeps only a keyed hash of each, in
 `state/api-tokens.json`. A new dashboard password ends all of them.
 
 **Let Claude read the queue.** With the `queue-data` skill (`.claude/skills/queue-data`), Claude Code on a Mac can
@@ -1504,7 +1505,8 @@ machine's clock right. If you use the [firewall rules](#server-setup-one-time), 
 ```
 ip daddr HUB_IP tcp dport 18090 accept
 ```
-If the server has a firewall for incoming connections, it must let the worker in on TCP port 18090.
+If the server has a firewall for incoming connections, it must let the worker in on TCP port 18090. If one of the two is
+missing, joining says that the hub doesn't answer.
 
 **2. On the server**, as the runner's user:
 ```
@@ -1527,6 +1529,7 @@ as it says: run `claude setup-token` again for this machine, with the same accou
 |---|---|
 | `ready`, `working on a task` | It gets work at the next run, or at once when it comes online. |
 | `offline` | Nothing heard for a minute. It gets no new tasks; the others go on. |
+| `paused` | You paused it. |
 | `updating` | It is getting the hub's version or building the image. This goes by itself. |
 | `can't update: …` | It tries again every 10 minutes. The reason is in `journalctl --user -u agentdiner-worker` there. |
 | `on another version` | It is too old or too new to work with this hub. It should update by itself; if not, look at the same log. |
@@ -1535,9 +1538,19 @@ as it says: run `claude setup-token` again for this machine, with the same accou
   for the hub.
 - **When it goes away during a task:** if it is back within 10 minutes, as after a short sleep, the task goes on.
   Otherwise the task goes back to `ready`, and starts from the beginning.
-- **A certain runner for a task:** the label `runner:big-pc`, or `runner:local` for the server.
-- **To stop it for a while:** `systemctl --user stop agentdiner-worker` on the worker. To remove it:
-  `agentdiner runner remove big-pc` on the server.
+- **Who gets a task:** each free runner takes the next one it may do. If several are free, the one that gives a task the
+  most CPUs and memory picks first, and the others wait for it, 2 minutes at most. Another order: `order` under
+  `[runners]` in `config.toml`.
+- **CPUs, memory and time per task:** under `[runners.big-pc]` in `config.toml`. Without it, `[container]` and `[limits]`
+  count for every runner. Tests on the worker get the same.
+- **A certain runner for a task:** choose it under New task, or later on the task's page under More. With tasks on GitHub,
+  that is the label `runner:big-pc`, or `runner:local` for the server. For a whole repo: `runner = "big-pc"` or a list in
+  `repos.toml`. For a kind of task: `kinds` under `[runners]` in `config.toml`. The first of these that is set counts.
+- **If that runner is off,** the task waits. Its page says so and has a button **Run on any runner**. Nothing moves to
+  another runner by itself.
+- **To stop one for a while:** Settings → Runners → Pause. A task it is working on finishes first. You can pause the
+  server too: it still syncs, merges and answers in the chat.
+- **To remove one:** `agentdiner runner remove big-pc` on the server.
 - **Logs:** `journalctl --user -u agent-hub` and `-u agentdiner-lane@big-pc` on the server, and `-u agentdiner-worker` on the
   worker.
 

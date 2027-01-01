@@ -2,7 +2,7 @@
 import {type ReactNode, useState} from "react";
 import {ApiError, type Schemas} from "../api/client";
 import type {Said} from "../lib/hooks";
-import {CODE_KINDS, EFFORTS, MODELS, type Tone as ToneName, usageLimits} from "../lib/labels";
+import {CODE_KINDS, EFFORTS, MODELS, type Tone as ToneName, runnerName, usageLimits} from "../lib/labels";
 import {clock, since, span} from "../lib/time";
 
 export const Tone = ({tone, children}: {tone: ToneName; children: ReactNode}) =>
@@ -26,6 +26,22 @@ export const Field = ({label, help, children}: {label: string; help?: string; ch
 /** The choices of a select for a task's model. */
 export const ModelOptions = () =>
   <>{Object.entries(MODELS).map(([model, text]) => <option key={model} value={model}>{text}</option>)}</>;
+
+/** The choice of a task's runner. Nothing while there is only the server, unless one is chosen: that can be undone. */
+export function RunnerField({runners = [], value, disabled, onChange}: {
+  runners?: Schemas["Runner"][]; value: string; disabled?: boolean; onChange: (name: string) => void;
+}) {
+  if (runners.length < 2 && !value) return null;
+  const names = runners.map((r) => r.name);
+  return (
+    <Field label="Runner" help="A task for one runner waits while that one is off.">
+      <select value={value} disabled={disabled} onChange={(e) => onChange(e.target.value)}>
+        <option value="">Any</option>
+        {(value && !names.includes(value) ? [...names, value] : names).map((n) => <option key={n} value={n}>{runnerName(n)}</option>)}
+      </select>
+    </Field>
+  );
+}
 
 export const KindOptions = () => <>{CODE_KINDS.map((k) => <option key={k} value={k}>{EFFORTS[k]}</option>)}</>;
 

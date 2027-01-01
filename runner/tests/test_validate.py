@@ -116,6 +116,30 @@ pids_limit = 1024
                 found = self.problems(toml.replace(old, new, 1))
                 self.assertTrue(any(says in p for p in found), found)
 
+    def test_runners(self):
+        good = """[runners]
+order = ["big-pc", "local"]
+kinds = { research = "local", lint-fix = ["big-pc"] }
+[runners.big-pc]
+cpus = "8"
+memory = "16g"
+task_timeout_min = 120
+"""
+        self.assertEqual(self.problems(self.NEW + good), [])
+        for old, new, says in (
+                ('"local"]', '"big-pc"]', "has a name twice"),
+                ('"local"]', '"My PC"]', "'My PC' is no name of a runner"),
+                ("research", "cooking", "unknown kind or maintenance item cooking"),
+                ("research", "chat", "chat always runs on the server"),
+                ("[runners.big-pc]", "[runners.Big]", "[runners.Big] is no name"),
+                ('"8"', "8", "cpus must be a number in quotes"),
+                ('"16g"', '"lots"', "memory must be like"),
+                ("= 120", "= 0", "task_timeout_min must be"),
+                ("task_timeout_min", "timeout", "unknown key 'timeout'")):
+            with self.subTest(says):
+                found = self.problems(self.NEW + good.replace(old, new, 1))
+                self.assertTrue(any(says in p for p in found), found)
+
     def test_a_repo(self):
         entry = '[repo."o/x"]\ncli = ["claude"]\nreview = { cli = "claude", model = "opus" }\n'
         self.assertEqual(self.problems(self.NEW, entry), [])

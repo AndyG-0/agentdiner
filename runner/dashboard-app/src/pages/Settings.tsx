@@ -3,7 +3,7 @@ import {type Schemas, request} from "../api/client";
 import {useStatus, useTokens} from "../api/queries";
 import {Field, Limits, Note, Pending, Tone, nothing} from "../components/bits";
 import {useSend, useTitle} from "../lib/hooks";
-import {cliState} from "../lib/labels";
+import {cliState, runnerName, runnerState} from "../lib/labels";
 import {signOut} from "../lib/session";
 import {clock} from "../lib/time";
 import {McpServers} from "./McpServers";
@@ -16,6 +16,7 @@ export function Settings() {
     <div className="stack">
       <h1>Settings</h1>
       <Clis />
+      <Runners />
       <McpServers />
       <Tokens />
       <section className="card">
@@ -64,6 +65,40 @@ function Clis() {
           );
         })}
       </ul>}
+      <Note said={said} />
+    </section>
+  );
+}
+
+/** This server and the machines that joined it. Nothing while there is only the server. */
+function Runners() {
+  const {data: status} = useStatus();
+  const {busy, said, send} = useSend();
+  const act = (name: string, action: "pause" | "resume") =>
+    void send(() => request("post", "/runners/{name}/{action}", {params: {name, action}}));
+  if (!status || status.runners.length < 2) return null;
+  return (
+    <section className="card">
+      <h2>Runners</h2>
+      <p className="quiet">
+        If several are free, the first in this list gets the task. Change the order, and what each may use, under
+        {" "}<code>[runners]</code> in <code>config.toml</code>.
+      </p>
+      <ul className="list">
+        {status.runners.map((r) => {
+          const [text, tone] = runnerState(r), name = runnerName(r.name);
+          return (
+            <li key={r.name} aria-label={name}>
+              <div>{name}</div>
+              <div className="meta"><Tone tone={tone}>{text}</Tone></div>
+              <div className="bar">
+                {r.state === "paused" ? <button type="button" disabled={busy} onClick={() => act(r.name, "resume")}>Resume {name}</button>
+                  : <button type="button" disabled={busy} onClick={() => act(r.name, "pause")}>Pause {name}</button>}
+              </div>
+            </li>
+          );
+        })}
+      </ul>
       <Note said={said} />
     </section>
   );

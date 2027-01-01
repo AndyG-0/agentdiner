@@ -219,6 +219,7 @@ EVENT_TEXT = {
     "model:opus": "chose the model Opus",
     "model:sonnet": "chose the model Sonnet",
 }
+RUNNER_EVENT = "chose the runner"
 OTHER_EVENTS = {"closed": "closed it", "reopened": "reopened it", "edited": "edited it", "moved": "moved it to GitHub"}
 
 
@@ -234,6 +235,10 @@ def label_names(task: dict) -> set[str]:
     return {lb["name"] for lb in task.get("labels") or []}
 
 
+def runner_labels(labels: set[str]) -> set[str]:
+    return {name for name in labels if name.startswith(R.RUNNER_LABEL)}
+
+
 def clean(value: Any) -> str:
     return value.replace("\r\n", "\n").strip() if isinstance(value, str) else ""
 
@@ -241,10 +246,19 @@ def clean(value: Any) -> str:
 class Desk:
     """The owner's view of the local task store."""
 
-    def __init__(self, store: Any, queue: Path, state: Path, chat: bool = False, preview_host: str = ""):
+    def __init__(
+        self,
+        store: Any,
+        queue: Path,
+        state: Path,
+        chat: bool = False,
+        preview_host: str = "",
+        runners: Callable[[], list[str]] = list,
+    ):
         self.store, self.queue, self.state = store, queue, state
         self.plans = R.Plans(state)
         self.preview_host = preview_host  # the server's address, for the bot's links on PR pages
+        self.runners = runners  # asks for the names of all runners, as they come and go
         self.chat = chat  # [chat] enabled: `runner.py --chat` answers messages
 
     # ---- reading -----------------------------------------------------------------------------------
@@ -291,6 +305,7 @@ class Desk:
             "status": status,
             "run_now": R.RUN_NOW in labels,
             "model": next((m for m, label in MODELS.items() if label in labels), ""),
+            "runner": min(runner_labels(labels), default="").removeprefix(R.RUNNER_LABEL),
             "unread": task["number"] in unread,
             "risk": rated.group(1).lower() if rated else "",
             "created": task["createdAt"],
@@ -416,7 +431,10 @@ class Desk:
             for c in comments
         ]
         for e in events:
-            text = EVENT_TEXT.get(e["label"]["name"]) if e["event"] == "labeled" else OTHER_EVENTS.get(e["event"])
+            label = e["label"]["name"] if e["event"] == "labeled" else ""
+            text = EVENT_TEXT.get(label) if label else OTHER_EVENTS.get(e["event"])
+            if label.startswith(R.RUNNER_LABEL):
+                text = f"{RUNNER_EVENT} {label.removeprefix(R.RUNNER_LABEL)}"
             if text:
                 who = self.who(e["actor"]["login"])
                 item = {"id": f"e{e['id']}", "at": e["created_at"], "who": who, "kind": "event", "text": text}
@@ -461,6 +479,8 @@ class Desk:
             out.append("approve_plan")
         if row["status"] != "closed" and row["type"] != "release":  # a release doesn't run Claude
             out.append("set_model")
+            if row["runner"] or len(self.runners()) > 1:
+                out.append("set_runner")
         return out
 
     # ---- project PRs -------------------------------------------------------------------------------
@@ -705,7 +725,7 @@ class Desk:
         given, effort = data.get("fields"), data.get("effort", "feature")
         if not isinstance(kind, str) or kind not in FORMS or not isinstance(given, dict) or effort not in list(EFFORTS):
             raise Refused("Bad request.", 400)
-        model = self.model(data.get("model", ""))
+        model, runner = self.model(data.get("model", "")), self.runner(data.get("runner", ""))
         form = FORMS[kind]
         parts, first = [], ""
         for f in form["fields"]:
@@ -727,8 +747,8 @@ class Desk:
             first = f"Release {clean(given.get('repo'))} to {clean(given.get('channel'))}"
         title = self.title(clean(data.get("title")) or first)
         kinds = [EFFORTS[effort]] if kind == "code" and EFFORTS[effort] else []
-        if model and kind != "release":
-            kinds.append(MODELS[model])
+        if kind != "release":
+            kinds += [label for label in (MODELS[model], runner) if label]
         labels = [kind, "ready", *kinds, *([R.RUN_NOW] if data.get("run_now") is True else [])]
         number, _ = self.store.create(title, body, labels=",".join(labels))
         return number
@@ -738,6 +758,12 @@ class Desk:
         if not isinstance(name, str) or name not in MODELS:
             raise Refused("There is no such model to choose.", 400)
         return name
+
+    def runner(self, name: object) -> str:
+        """The label that gives a task to this runner, or "" for any runner."""
+        if not isinstance(name, str) or (name and name not in self.runners()):
+            raise Refused("There is no such runner to choose.", 400)
+        return name and f"{R.RUNNER_LABEL}{name}"
 
     def check_repo(self, repo: str, kind: str) -> None:
         if not re.fullmatch(R.REPO_PATTERN, repo):
@@ -802,6 +828,12 @@ class Desk:
             # Removed and added, so that the newest event is the owner's.
             self.store.label(number, add=MODELS[model], remove=",".join(R.MODEL_LABELS))
             return f"The next run uses {model.capitalize() if model else 'the configured model'}.", False
+        if action == "set_runner":
+            label = self.runner(data.get("runner"))
+            old = runner_labels(label_names(self.store.view(number, "labels")))
+            self.store.label(number, add=label, remove=",".join(sorted(old)))
+            said = f"Only {data['runner']} works on this task." if label else "Any runner may work on this task."
+            return said, status == "queued"
         if action == "comment":
             text = self.text(clean(data.get("text")))
             if not text:
@@ -823,6 +855,7 @@ class Desk:
     def approve_plan(self, number: int, data: dict) -> tuple[int, str]:
         """File and queue the code task that carries out a plan. Returns (its number, what to tell the owner)."""
         effort, model = data.get("effort", "feature"), self.model(data.get("model", ""))
+        runner = self.runner(data.get("runner", ""))
         if effort not in list(EFFORTS):
             raise Refused("Bad request.", 400)
         task = self.view(number)
@@ -831,7 +864,7 @@ class Desk:
         self.check_repo(task["repo"], "code")
         self.store.undo_start(number)
         now = data.get("run_now") is True
-        labels = ["code", "ready", EFFORTS[effort], MODELS[model], R.RUN_NOW if now else ""]
+        labels = ["code", "ready", EFFORTS[effort], MODELS[model], runner, R.RUN_NOW if now else ""]
         try:
             filed = self.plans.file(
                 self.store, task, task["repo"], str(data.get("sha")), [n for n in labels if n], self.store.owner
