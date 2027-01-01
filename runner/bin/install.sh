@@ -13,7 +13,7 @@ fi
 
 mkdir -p "$home"/{secrets,mirrors,work,logs,state}
 chmod 700 "$home/secrets"
-[[ -f "$home/secrets/gh-bot.env" ]] || { echo "missing $home/secrets/gh-bot.env (see docs/manual.md)" >&2; exit 1; }
+[[ -f "$home/secrets/gh-bot.env" ]] || { echo "missing $home/secrets/gh-bot.env (see docs/getting-started/server-setup.md)" >&2; exit 1; }
 for f in gh-bot.env claude.env claude-api.env; do
   if [[ -f "$home/secrets/$f" ]]; then chmod 600 "$home/secrets/$f"; fi
 done
@@ -44,7 +44,7 @@ cfg = clis.routing.switch(cfg, clis.routing.switches(home / "state"))
 on = {n: s for n, s in clis.routing.setups(cfg).items() if s.enabled and n in clis.CLIS}
 wrong = {n: p[0] for n, s in on.items() if (p := clis.CLIS[n].problem(home / "secrets", s))}
 for name, problem in wrong.items():
-    print(f"{clis.CLIS[name].label} isn't ready: {problem} (see docs/manual.md)", file=sys.stderr)
+    print(f"{clis.CLIS[name].label} isn't ready: {problem} (see docs/guides/fix-a-runner.md)", file=sys.stderr)
 sys.exit(len(wrong) == len(on))
 PY
 

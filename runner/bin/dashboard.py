@@ -7,7 +7,7 @@ Runs as `claude-runner` in its own systemd user service, so it stays up between 
 the runner's state files and task logs and never calls GitHub, never reads the GitHub or Claude tokens, and never
 starts Claude itself: its buttons write the same files you could write by hand, or start agentdiner.service.
 
-Security (docs/manual.md, "Dashboard"):
+Security (docs/guides/dashboard.md):
   * It listens only on the LAN address in local.toml ([preview] host) and refuses to start without a password.
   * Per-PR previews run on the same address, and browsers share cookies between the ports of a host. So there is no
     cookie: signing in returns a token that the page keeps in its own origin's storage and sends in a header. That
@@ -793,7 +793,7 @@ class Dashboard:
             return None
         return {**old, "unifiedWindows": windows, "at": max(str(w["at"] or "") for w in windows.values())}
 
-    # ---- the agent CLIs (docs/manual.md, "Several agent CLIs") ---------------------------------------------------------
+    # ---- the agent CLIs (docs/reference/agent-clis.md) ---------------------------------------------------------
     def holding(self, now: dt.datetime) -> dict | None:
         """What keeps every CLI from running anything, or None. Of several, the one that is free again first."""
         if not self.probe.cooling_down(now):
@@ -1100,7 +1100,7 @@ class Dashboard:
             }
         )
 
-    # The same things you could do by hand on the server (docs/manual.md, "Stopping it" and "Troubleshooting").
+    # The same things you could do by hand on the server (docs/guides/pausing.md and operate.md).
     def act(self, action: str, now: dt.datetime) -> str:
         """Do one of the page's buttons; returns what to tell the user. ValueError: no such button."""
         running = pid_is_runner((self.probe.read_json(R.UI_FILE, {}).get("run") or {}).get("pid"))

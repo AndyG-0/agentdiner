@@ -194,7 +194,7 @@ def _wsl_check(conf: Path) -> Check:
     reach = " and ".join(what for part, what in (("automount", "drives"), ("interop", "programs")) if not off[part])
     return warn(
         f"this WSL distribution can use Windows' {reach}",
-        f"Turn them off in {conf}, as the manual says under More runners, then: wsl --terminate <distribution>",
+        f"Turn them off in {conf}, as docs/guides/windows-runner.md says, then: wsl --terminate <distribution>",
     )
 
 
@@ -1222,7 +1222,7 @@ def invite(s: Server, name: str, host: str = "", port: int = 0) -> str:
 def runner_add(s: Server, name: str, host: str, port: int) -> int:
     code = invite(s, name, host, port)
     label_for(s, s.config(), name)
-    print(f"On {name}, as its own user for this (the manual says how), within 15 minutes:\n")
+    print(f"On {name}, as its own user for this (docs/guides/more-runners.md says how), within 15 minutes:\n")
     print(f"  agentdiner worker join {code}\n")
     print("The code works once. Whoever has it can take part in your tasks, so don't post it anywhere.")
     print("Afterwards `agentdiner runner list` shows whether it is ready.")
@@ -1325,7 +1325,7 @@ def worker_join(s: Server, code: str) -> int:
     if s.token() or (s.queue / ".git").exists():
         raise Stop(f"{s.home} is a server already. A worker needs a user and a folder of its own")
     if not s.commit():
-        raise Stop(f"{s.app} is no git checkout of agentdiner. Clone it there first, as the manual says")
+        raise Stop(f"{s.app} is no git checkout of agentdiner. Clone it there first: see docs/guides/more-runners.md")
     try:
         address, _ = W.read_join_code(code)
     except ValueError as e:

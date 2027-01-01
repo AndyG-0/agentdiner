@@ -4,7 +4,7 @@
 Works a GitHub-Issues queue with headless Claude Code (`claude -p`) running inside a rootless Podman
 container, during the last hours before the weekly usage reset. Python 3.11+ standard library only.
 
-Safety model (see docs/manual.md):
+Safety model (see docs/reference/safety-model.md):
   * The container never gets a GitHub credential. Every GitHub write (push, PR, comment, label) happens
     in this process.
   * The only refs ever pushed are explicit `refs/heads/agent/*` (or the queue repo's data branch),
@@ -5244,7 +5244,7 @@ class Runner:
                 task.label(),
                 f"waits for {', '.join(choices)}"
                 if choices
-                else 'no CLI may work on it (docs/manual.md, "Several agent CLIs")',
+                else "no CLI may work on it (docs/reference/agent-clis.md)",
             )
         return bool(task.cli)
 
@@ -5690,7 +5690,7 @@ class Runner:
             if not token:
                 raise RunnerError(
                     f"GH_TOKEN missing in {f}: approved workflow pushes need a second bot PAT "
-                    "with `repo` and `workflow` scopes (docs/manual.md, Server setup)"
+                    "with `repo` and `workflow` scopes (docs/getting-started/server-setup.md)"
                 )
             self._workflow_env = clean_env(GH_TOKEN=token)
         return self._workflow_env
@@ -5757,7 +5757,7 @@ class Runner:
             task.issue["number"],
             f"@{self.owner} I created the {visibility} repo `{task.repo}` and "
             "invited you as a collaborator (accept the invite to see it). Scaffolding it now. To move "
-            f'it to your account later, see docs/manual.md, "New project repos".',
+            f'it to your account later, see docs/getting-started/add-a-repo.md, "New project repos".',
         )
         return True
 
@@ -12230,7 +12230,7 @@ class Runner:
         except Exception as e:  # noqa: BLE001
             return block(
                 f"Dispatching `{PROMOTE_WORKFLOW}` on `{repo}` failed. The workflow-scoped bot token needs "
-                f"**Actions: write** on the repo (docs/manual.md, Release channels).\n\n```\n{str(e)[-800:]}\n```"
+                f"**Actions: write** on the repo (docs/guides/release-channels.md).\n\n```\n{str(e)[-800:]}\n```"
             )
         with self.update_json(RELEASES_FILE) as recs:
             recs[str(n)] = {"repo": repo, "channel": channel, "version": version, "dispatched_at": at}

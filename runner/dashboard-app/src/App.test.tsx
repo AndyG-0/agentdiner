@@ -642,6 +642,8 @@ describe("signed in", () => {
     await userEvent.click(screen.getByRole("link", {name: "This server needs you"}));
     expect(within(await screen.findByRole("listitem", {name: "This server"})).getByText("Free some space")).toBeTruthy();
     expect(screen.getByText("It doesn't answer.")).toBeTruthy();
+    const guides = screen.getAllByRole<HTMLAnchorElement>("link", {name: "More about this problem"}).map((l) => l.href);
+    expect(guides.map((url) => url.replace(/.*\/docs\//, ""))).toEqual(["guides/fix-a-runner.md#disk", "guides/fix-a-runner.md#offline"]);
   });
 
   test("Settings lists the runners, and can pause one", async () => {

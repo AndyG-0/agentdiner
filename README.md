@@ -25,16 +25,16 @@ private repo of your own, apart from the code.
 | CLI | State |
 |---|---|
 | Claude Code | Works today |
-| Antigravity CLI (agy), Codex, OpenCode | Experimental: not yet tried with a real plan. Off until you turn it on. OpenCode can also use [your own model server](docs/manual.md#your-own-model-server), such as Ollama |
+| Antigravity CLI (agy), Codex, OpenCode | Experimental: not yet tried with a real plan. Off until you [add it](docs/guides/add-a-cli.md). OpenCode can also use [your own model server](docs/guides/model-server.md), such as Ollama |
 
 You log in to each CLI yourself, with your own account. Check that the terms of your plan allow
-unattended use: the manual has [links and what we found](docs/manual.md#codex-opencode-and-agy).
+unattended use: the manual has [links and what we found](docs/reference/agent-clis.md#codex-opencode-and-agy).
 
 ## Safety
 
 The agent never gets a GitHub credential. It works in a rootless Podman container, and the runner, outside it, decides
 what is pushed: only to its own branches, never by force. Changes to workflow files wait for your approval of the exact
-commit. Only you can start tasks. The [safety model](docs/manual.md#safety-model) lists each rule and how it is enforced.
+commit. Only you can start tasks. The [safety model](docs/reference/safety-model.md) lists each rule and how it is enforced.
 
 ## What it needs
 
@@ -75,18 +75,22 @@ do on GitHub. You log in to the agent CLI yourself. It then builds the image, in
 dashboard. The queue starts paused, and no PR is merged by itself. If setup stops, fix what it names and run it again.
 
 This installs the newest release, and the server then follows the releases. To get changes earlier, clone without
-`--branch stable`, or pick another [release channel](docs/manual.md#release-channels).
+`--branch stable`, or pick another [release channel](docs/guides/release-channels.md).
 
 | Command | What it does |
 |---|---|
 | `agentdiner doctor` | Checks the installation and says how to fix each problem |
 | `agentdiner update` | Gets the newest version now. The runner also updates itself before each run |
 | `agentdiner rollback` | Goes back to the version before and stays there until the next `update` |
-| `agentdiner runner add <name>` | Lets [another machine](docs/manual.md#more-runners) work on your tasks too |
+| `agentdiner runner add <name>` | Lets [another machine](docs/guides/more-runners.md) work on your tasks too |
 
 ## Documentation
 
-- [Manual](docs/manual.md): how it works, daily use, configuration, server setup
+- [Manual](docs/manual.md): the list of all pages
+  - To start: [how it works](docs/getting-started/how-it-works.md), [server setup](docs/getting-started/server-setup.md),
+    [testing it safely](docs/getting-started/first-run.md)
+  - Guides: [tasks](docs/guides/tasks.md), [adding a CLI](docs/guides/add-a-cli.md), [adding a Mac](docs/guides/mac-runner.md),
+    [fixing a runner](docs/guides/fix-a-runner.md)
 - [Architecture](ARCHITECTURE.md): the parts and the lines between them
 - [Preview server setup](docs/preview-server-setup.md)
 - [Example instance](examples/instance/): the settings you keep in a private repo of your own

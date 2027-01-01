@@ -25,7 +25,7 @@ OLD_URL_FILES = tuple(Path.home() / ".config" / name / "url" for name in ("agent
 OLD_SERVICES = ("agent-queue-api", "claude-queue-api")
 PREFIX = "/api/v1"
 TIMEOUT_S = 20
-SETUP = 'See "Let Claude read the queue" in docs/manual.md.'
+SETUP = 'See "Let Claude read the queue" in docs/reference/api.md.'
 
 
 class NoRedirect(urllib.request.HTTPRedirectHandler):

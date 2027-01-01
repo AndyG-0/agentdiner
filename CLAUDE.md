@@ -29,7 +29,7 @@ Commit the build in `runner/bin/dashboard-ui/dist/` and `src/api/schema.d.ts` wi
 differ from what `npm run check` makes.
 
 Running it for real needs the server (`/srv/claude-runner`, secrets, podman). The safe way in is
-`run-queue.sh --dry-run`; see "Operating it" in the manual.
+`run-queue.sh --dry-run`; see [Testing, from safest to real](docs/getting-started/first-run.md).
 
 `scripts/test-install.sh` checks that a new install works, on an empty VM it creates and deletes. It follows the README and
 needs Lima and about two minutes, but no account. Run it after a change to setup, the install scripts, the image or the
@@ -55,7 +55,7 @@ README's install steps. `install-test.yml` runs it on PRs that change those, and
 | `prompts/` | Prompt templates with `{{placeholders}}` filled by `runner.py`. |
 | `examples/instance/` | An example of the private side: `config.toml` (settings), `repos.toml` (the allowlist with each repo's `test_cmd` and tools), `memory/`, task forms. |
 | `MAINTENANCE.md`, `STANDARDS.md` | Maintenance items and the standards bar, parsed by the runner. |
-| `docs/` | The manual, preview setup and the templates other repos copy (`docs/templates/`). |
+| `docs/` | The manual: `getting-started/`, `guides/` and `reference/`, with `manual.md` as the index. Also the preview setup and the templates other repos copy (`docs/templates/`). |
 | `scripts/` | `validate.py`, `preview-lint.py`, `release.sh`, `test-install.sh`, label and ruleset setup. |
 
 ## Conventions
@@ -76,8 +76,10 @@ README's install steps. `install-test.yml` runs it on PRs that change those, and
   as well, or validation fails; a new prompt placeholder must be filled in `runner.py` (validate checks).
 - **Agent CLIs:** one that is configured works on every runner (x86 and ARM, the server and each worker). An adapter says
   what it needs there with `reaches()` and `problem()`. Ask those, and never look for a login file yourself: what the
-  server has says nothing about another runner. `test_cli_contract.py` checks every adapter.
-- **Docs:** `docs/manual.md` is the user manual. A behaviour change updates its section in the same PR.
+  server has says nothing about another runner. `test_cli_contract.py` checks every adapter, and
+  [Write a CLI adapter](docs/guides/write-a-cli-adapter.md) goes through the steps.
+- **Docs:** the user manual is the pages under `docs/`, listed in `docs/manual.md`. A behaviour change updates its page in the
+  same PR. A new problem id of a runner gets its entry in `docs/guides/fix-a-runner.md` (`test_docs.py` checks that, and all links).
 
 ## Gotchas
 

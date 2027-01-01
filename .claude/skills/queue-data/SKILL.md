@@ -31,5 +31,5 @@ python3 .claude/skills/queue-data/cq-api.py /status
 - An empty `merge_note` means that auto-merge is off for the PR, or that the hold was just changed.
 - A merged or closed PR isn't in `/prs` (404). Use `gh pr view --comments`: its Confidence comment keeps the last note.
 - `HTTP 401`: the token was revoked, or the dashboard password changed. `HTTP 403`: the token lacks that scope. No
-  address or token yet: docs/manual.md, "Let Claude read the queue". The user does that setup; don't ask for the token in
+  address or token yet: docs/reference/api.md, "Let Claude read the queue". The user does that setup; don't ask for the token in
   the chat.
