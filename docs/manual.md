@@ -662,7 +662,8 @@ Every repo ships through channels, and you pick the one you run:
   that tag, otherwise `main`. To change it, put `[self] channel = "stable"` (or `"test"`, `"edge"`) in `local.toml` and
   `run-queue.sh` checks out that tag in `app/` instead, so the runner only changes when that channel is promoted. Your settings in `queue/` always follow `main`. agentdiner's
   `.github/workflows/edge.yml` moves `edge` after the tests pass on every push to `main`, and its **Promote** workflow
-  takes that commit to `test` as the pre-release `vX.Y.Z-rc.N`, then the `test` commit to `stable` as `vX.Y.Z`. It has
+  takes that commit to `test` as the pre-release `vX.Y.Z-rc.N`, then the `test` commit to `stable` as `vX.Y.Z`. Before
+  `stable` it installs that commit on an empty VM (`scripts/test-install.sh`), and releases nothing if that fails. It has
   no image.
 
 ### Dream
