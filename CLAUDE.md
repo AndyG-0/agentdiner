@@ -33,7 +33,7 @@ Running it for real needs the server (`/srv/claude-runner`, secrets, podman). Th
 
 `scripts/test-install.sh` checks that a new install works, on an empty VM it creates and deletes. It follows the README and
 needs Lima and about two minutes, but no account. Run it after a change to setup, the install scripts, the image or the
-README's install steps, and before a stable release: `scripts/test-install.sh test`.
+README's install steps. `install-test.yml` runs it on PRs that change those, and the Promote workflow before a stable release.
 
 ## Layout
 

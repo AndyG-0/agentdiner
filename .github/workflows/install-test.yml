@@ -1,0 +1,54 @@
+# Does a new install work? scripts/test-install.sh follows the README on an empty Debian 13 VM, without any account.
+# promote.yml calls it before a stable release. It also runs on PRs that change what a new install goes through.
+name: Install test
+
+on:
+  workflow_call:
+    inputs:
+      ref:
+        description: The tag or branch to install
+        type: string
+        required: true
+  workflow_dispatch:
+    inputs:
+      ref:
+        description: The channel or branch to install
+        type: string
+        default: stable
+        required: true
+  pull_request:
+    paths:
+      - .github/workflows/install-test.yml
+      - README.md
+      - agentdiner
+      - examples/instance/**
+      - runner/bin/admin.py
+      - runner/bin/build-image.sh
+      - runner/bin/egress.py
+      - runner/bin/cq-gate.py
+      - runner/bin/install.sh
+      - runner/bin/install-dashboard.sh
+      - runner/container/**
+      - runner/systemd/**
+      - scripts/test-install.sh
+
+permissions:
+  contents: read
+
+jobs:
+  install:
+    # The VM clones the branch from this repo, where a fork's branch doesn't exist.
+    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: lima-vm/lima-actions/setup@55627e31b78637bf254a8b2a14da8ea7d12564e5  # v1.1.0
+        with:
+          version: v2.3.2
+      - name: Install on an empty VM
+        env:
+          REF: ${{ inputs.ref || github.head_ref }}
+        run: scripts/test-install.sh "$REF"

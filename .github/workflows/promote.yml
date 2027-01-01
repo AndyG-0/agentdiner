@@ -9,7 +9,7 @@
 #   - a release task in the queue (the runner runs `gh workflow run promote.yml -f channel=...`);
 #   - `gh workflow run promote.yml -f channel=test` from a terminal.
 #
-# Fitted to this repo: no image, so RELEASE_IMAGES is empty and the template's ghcr.io login and `packages: write` are
+# Fitted to this repo: `stable` needs a passing install test (install-test.yml) first. There is no image, so RELEASE_IMAGES is empty and the template's ghcr.io login and `packages: write` are
 # left out. `contents: write` is the only write, it runs only from `workflow_dispatch` on the default branch, and the
 # inputs reach the shell only through `env`.
 name: Promote
@@ -35,9 +35,20 @@ concurrency:
   cancel-in-progress: false   # never interrupt a promotion half way
 
 jobs:
+  # A stable release is what new users install, so first try that on an empty VM.
+  install-test:
+    if: inputs.channel == 'stable' && github.ref == format('refs/heads/{0}', github.event.repository.default_branch)
+    uses: ./.github/workflows/install-test.yml
+    with:
+      ref: test
+
   promote:
-    # Only the default branch's copy of this workflow and of scripts/release.sh may promote.
-    if: github.ref == format('refs/heads/{0}', github.event.repository.default_branch)
+    needs: install-test
+    # Only the default branch's copy of this workflow and of scripts/release.sh may promote. Without `!cancelled()` the
+    # skipped install test would skip this job too.
+    if: >-
+      !cancelled() && github.ref == format('refs/heads/{0}', github.event.repository.default_branch)
+      && (needs.install-test.result == 'success' || inputs.channel == 'test')
     runs-on: ubuntu-latest
     timeout-minutes: 15
     permissions:
