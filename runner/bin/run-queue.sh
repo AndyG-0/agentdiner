@@ -33,13 +33,13 @@ main() {
   follow_main "$home/queue" \
     || { pulled=0; echo "warning: updating $home/queue failed; using the settings as they are" >&2; }
   # The code: the release channel this server runs, [self] channel in local.toml. main (the default) follows the branch;
-  # edge or stable check out that moving git tag, so the server only changes when the channel is promoted.
+  # edge, test or stable check out that moving git tag, so the server only changes when the channel is promoted.
   channel="$(python3 -c 'import sys, tomllib; print((tomllib.load(open(sys.argv[1], "rb")).get("self") or {}).get("channel", "main"))' \
     "$home/local.toml" 2>/dev/null || echo main)"
   if [ -s "$home/state/app-pin" ]; then pin="$(head -n 1 "$home/state/app-pin")"; channel="held at ${pin:0:12}"; fi
   case "${pin:+pin}$channel" in
     pin*) [ "$(git -C "$home/app" rev-parse HEAD)" = "$pin" ] || git -C "$home/app" checkout --quiet --detach "$pin" -- ;;
-    edge|stable) follow_tag "$home/app" "$channel" ;;
+    edge|test|stable) follow_tag "$home/app" "$channel" ;;
     *) follow_main "$home/app" ;;
   esac || { pulled=0; echo "warning: updating $home/app ($channel) failed; using the code as it is" >&2; }
   if [ "$pulled" = 1 ]; then  # shown on the dashboard

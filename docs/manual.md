@@ -641,7 +641,7 @@ Every repo ships through channels, and you pick the one you run:
 | Channel | Moved by | Images | Git | GitHub release |
 |---|---|---|---|---|
 | `edge` | every push to main | `:edge`, `:sha-<12>` | tag `edge` | none |
-| `test` (optional) | promote `channel=test` | `:test`, `:vX.Y.Z-rc.N` | `vX.Y.Z-rc.N` | pre-release |
+| `test` (optional) | promote `channel=test` | `:test`, `:vX.Y.Z-rc.N` | tag `test`, `vX.Y.Z-rc.N` | pre-release |
 | `stable` | promote `channel=stable` | `:stable`, `:latest`, `:vX.Y.Z` | tag `stable`, `vX.Y.Z` | release |
 
 - **Promote, never rebuild.** `scripts/release.sh` (from `docs/templates/release.sh`) takes the commit `edge` (for
@@ -658,12 +658,12 @@ Every repo ships through channels, and you pick the one you run:
   dispatches `promote.yml` with the workflow-scoped token, with no Claude run, follows the run, and closes the issue
   with the release link (or marks it `blocked` with the failed run). That token needs **Actions: write** on each repo
   (a fine-grained PAT; a classic one with `repo` and `workflow` scopes has it).
-- **Your server** follows what you cloned: setup writes `stable` into `local.toml` when `app/` was cloned at that tag,
-  otherwise `main`. To change it, put `[self] channel = "stable"` (or `"edge"`) in
-  `local.toml` and `run-queue.sh` checks out that tag in `app/` instead, so the runner only changes when that channel is
-  promoted. Your settings in `queue/` always follow `main`. agentdiner's
+- **Your server** follows what you cloned: setup writes `stable` or `test` into `local.toml` when `app/` was cloned at
+  that tag, otherwise `main`. To change it, put `[self] channel = "stable"` (or `"test"`, `"edge"`) in `local.toml` and
+  `run-queue.sh` checks out that tag in `app/` instead, so the runner only changes when that channel is promoted. Your settings in `queue/` always follow `main`. agentdiner's
   `.github/workflows/edge.yml` moves `edge` after the tests pass on every push to `main`, and its **Promote** workflow
-  (`channel=stable`) releases the `edge` commit as `vX.Y.Z` and moves `stable`. It has no test channel and no image.
+  takes that commit to `test` as the pre-release `vX.Y.Z-rc.N`, then the `test` commit to `stable` as `vX.Y.Z`. It has
+  no image.
 
 ### Dream
 
@@ -1558,7 +1558,7 @@ setup says that the user has no range in `/etc/subuid`, it shows the command for
 **2. Setup** (as that user):
 ```
 cd /srv/agent-runner
-git clone https://github.com/AndyG-0/agentdiner.git app
+git clone --branch stable https://github.com/AndyG-0/agentdiner.git app
 app/agentdiner setup
 ```
 It goes through these steps, and you can stop and run it again at any time:
@@ -1771,7 +1771,8 @@ red merge. Run `scripts/apply-rulesets.sh <owner>/agentdiner` once, as yourself,
 - `main`: changes go through an approved PR whose checks pass. Deletion and force pushes are blocked.
   Admins (you) can bypass the rule, so you can still merge a red PR or push directly. The bot is a write
   collaborator, so it can't bypass; that makes "never on `main`" a server-side rule as well.
-- Release tags (`v*`): once made, they can't be moved or deleted, not even by you. The tags `edge` and `stable` move.
+- Release tags (`v*`): once made, they can't be moved or deleted, not even by you. The tags `edge`, `test`
+  and `stable` move.
 
 ## Spikes (things the docs don't settle)
 
