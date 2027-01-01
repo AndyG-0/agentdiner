@@ -2292,6 +2292,7 @@ def proposal_hold(p: dict, repo_ok: bool, item_id: str | None, chained: bool, cr
     return None
 
 
+TESTED = {True: "passed in a clean re-run", None: "**untested** (no test_cmd in repos.toml)"}
 PROPOSED_BY = f"\nProposed by {N.NAME} "  # near the start of every proposal's text, which begins with MARKER
 PROPOSAL_CAP_EXEMPT = ("security-scan",)  # maintenance items that still file when a repo is at its proposal cap
 _TITLE_STOP = {"a", "an", "the", "and", "or", "of", "to", "in", "on", "for", "with", "from", "by", "is", "are", "it"}
@@ -6545,9 +6546,7 @@ class Runner:
         if outcome == "usage_limit":
             self.limit_reached(task, detail)
             return "usage_limit", ""
-        self.file_proposed(task, result.get("proposed_issues"))
-        self.propose_lessons(task, result.get("lessons"))
-        summary = (result.get("summary") or "").strip()[:3000]
+        summary = self.take_notes(task, result)
         if outcome in ("failed", "timeout", "needs_input"):
             if issue:
                 if outcome == "needs_input":
@@ -6577,18 +6576,12 @@ class Runner:
                 return "review", link
             return ("report" if task.item and task.item.mode == "report" else "no-op"), ""
 
-        env_bad = self.env_check(mirror, f"refs/heads/{default}", ref, files)
-        if env_bad:
-            return self.reject(task, logdir, "of environment files:\n\n" + "\n".join(f"- {p}" for p in env_bad),
-                               "environment")
-        dep_bad = self.dependency_check(task, mirror, f"refs/heads/{default}", ref, files)
-        if dep_bad:
-            return self.reject(task, logdir, "it forces a transitive dependency (MAINTENANCE.md, Dependency policy):"
-                               "\n\n" + "\n".join(f"- {p}" for p in dep_bad), "dependency")
         # Any commit counts, also one that a later commit reverts: GitHub refuses it with the normal token.
         workflows = any(f.startswith(WORKFLOW_DIR) for f in files) \
             or self.touches_workflows(mirror, f"refs/heads/{default}", ref)
-        if workflows and task.bundle:  # only a run for one issue can be held: the others would wait on its approval
+        refused, why, tests_ok = self.check_commits(task, mirror, f"refs/heads/{default}", ref, files, logdir,
+                                                    workflows and values["allow_workflows"] != "yes")
+        if refused == "workflows" and task.bundle:  # only a run for one issue can be held: the others would wait on it
             nob = self.read_json(NO_BUNDLE_FILE, {})
             nob[str(issue["number"])] = self.now().isoformat()
             self.write_json(NO_BUNDLE_FILE, nob)
@@ -6597,19 +6590,17 @@ class Runner:
                          "on its own next time.")
             self.set_state(issue, "ready")
             return "unbundled", ""
-        if workflows and values["allow_workflows"] != "yes":
+        if refused == "workflows":
             return self.reject(task, logdir, "the change modifies `.github/workflows/`. That needs "
                                f"`allow_workflows = true` for `{task.repo}` in `repos.toml`, or the `{ALLOW_WORKFLOWS}` "
-                               f"label on its queue issue, added by {self.owner}.", "workflows")
-        tests_ok, tail = self.run_tests(task, mirror, ref, logdir)
-        if tests_ok is False:
-            return self.reject(task, logdir, f"the clean test re-run failed:\n\n```\n{tail[-3000:]}\n```", "tests")
+                               f"label on its queue issue, added by {self.owner}.", refused)
+        if refused:
+            return self.reject(task, logdir, why, refused)
         pr_body = without_heading((result.get("pr_body") or summary or "").strip(), "What changed")
         if issue:  # "Closes #N" would point at issue N of the target repo, not the queue issue
             pr_body = neutralize_closing_refs(pr_body, issue["number"], self.queue_repo, self.tasks.ref)
         src = self.tasks.source(issue["number"]) if issue else f"maintenance `{task.item.id}`"
-        tested = {True: "passed in a clean re-run", None: "**untested** (no test_cmd in repos.toml)"}[tests_ok]
-        pr_body += (f"\n\n---\n{MARKER}\nOpened by agentdiner from {src}. Tests: {tested}. "
+        pr_body += (f"\n\n---\n{MARKER}\nOpened by agentdiner from {src}. Tests: {TESTED[tests_ok]}. "
                     f"Commits: {commits}. @{self.owner}, please review.")
         pr_body = startup_note(files) + test_plan_section(result.get("test_plan")) + "## What changed\n\n" + pr_body
         if self.is_own(task.repo):
@@ -6618,13 +6609,49 @@ class Runner:
         if workflows:
             return self.hold_for_workflow_review(task, logdir, mirror, ref, branch, default, title, pr_body,
                                                  files, summary, tests_ok)
-        self.push(task.repo, mirror, ref, branch, default)
-        if issue:
-            self.drop_held(issue["number"], task.repo)  # it was built on the held commit, or replaces it
-        state, url = self.open_pr(task, branch, default, title, pr_body, summary)
-        self.record_gate(task.repo, url, self.rev(mirror, ref), tests_ok, task)
-        self.request_preview(task.repo, url, mirror, ref)
-        return state, url
+
+        def pushed() -> str:
+            if issue:
+                self.drop_held(issue["number"], task.repo)  # it was built on the held commit, or replaces it
+            return self.open_pr(task, branch, default, title, pr_body, summary)[1]
+        return "review", self.publish(task, mirror, ref, branch, default, tests_ok, pushed)
+
+    def take_notes(self, task: Task, result: dict, lessons: bool = True) -> str:
+        """File the issues and lessons that a run proposes, however it ended. Returns its summary."""
+        self.file_proposed(task, result.get("proposed_issues"))
+        if lessons:
+            self.propose_lessons(task, result.get("lessons"))
+        return (result.get("summary") or "").strip()[:3000]
+
+    # ---- an agent's commits: one way to check them, one way to push them --------------------------------
+    def check_commits(self, task: Task, mirror: Path, base: str, ref: str, files: list[str], logdir: Path,
+                      workflows_refused: bool) -> tuple[str, str, bool | None]:
+        """Whether the commits base..ref may be pushed: (the check that refuses them or "", why, whether the tests
+        passed; None: untested). `files` is the PR's whole diff. What counts as a workflow change differs between a new
+        branch and a follow-up, so the caller decides that, and words the refusal. The tests run last, and only on
+        commits that nothing else refuses."""
+        if bad := self.env_check(mirror, base, ref, files):
+            return "environment", "of environment files:\n\n" + "\n".join(f"- {p}" for p in bad), None
+        if bad := self.dependency_check(task, mirror, base, ref, files):
+            return "dependency", ("it forces a transitive dependency (MAINTENANCE.md, Dependency policy):\n\n"
+                                  + "\n".join(f"- {p}" for p in bad)), None
+        if workflows_refused:
+            return "workflows", "", None
+        tests_ok, tail = self.run_tests(task, mirror, ref, logdir)
+        if tests_ok is False:
+            return "tests", f"the clean test re-run failed:\n\n```\n{tail[-3000:]}\n```", False
+        return "", "", tests_ok
+
+    def publish(self, task: Task, mirror: Path, ref: str, branch: str, default: str, tests_ok: bool | None,
+                pushed: Callable[[], str]) -> str:
+        """Push commits that check_commits() passed, record that for the review and auto-merge, and ask for a preview.
+        `pushed` runs right after the push and returns the PR's URL."""
+        repo = task.repo or ""
+        self.push(repo, mirror, ref, branch, default)
+        url = pushed()
+        self.record_gate(repo, url, self.rev(mirror, ref), tests_ok, task)
+        self.request_preview(repo, url, mirror, ref)
+        return url
 
     def open_pr(self, task: Task, branch: str, default: str, title: str, pr_body: str,
                 summary: str) -> tuple[str, str]:
@@ -7017,10 +7044,8 @@ class Runner:
                 return self._followup(task, logdir)
             self.limit_reached(task, detail)
             return "usage_limit", ""
-        self.file_proposed(task, result.get("proposed_issues"))
-        if not branch.startswith(MEMORY_BRANCHES):  # that would commit to this same branch, and refuse the push below
-            self.propose_lessons(task, result.get("lessons"))
-        summary = (result.get("summary") or "").strip()[:3000]
+        # Lessons go to the memory branch: on that same branch, they would get the push below refused.
+        summary = self.take_notes(task, result, lessons=not branch.startswith(MEMORY_BRANCHES))
         reply = (result.get("comment") or summary).strip()
         if outcome in ("failed", "timeout", "needs_input"):
             lead = (f"I need input before I can continue:\n\n{detail}" if outcome == "needs_input"
@@ -7049,14 +7074,6 @@ class Runner:
         if run(["git", "-C", mirror, "merge-base", "--is-ancestor", old, ref], check=False).returncode != 0:
             return self.reject_followup(task, logdir, "the branch history was rewritten; only new commits on top "
                                         "of the PR can be pushed (never a force push).", "history")
-        env_bad = self.env_check(mirror, old, ref, files)
-        if env_bad:
-            return self.reject_followup(task, logdir, "of environment files:\n\n" + "\n".join(f"- {p}" for p in env_bad),
-                                        "environment")
-        dep_bad = self.dependency_check(task, mirror, old, ref, files)
-        if dep_bad:
-            return self.reject_followup(task, logdir, "it forces a transitive dependency (MAINTENANCE.md, Dependency "
-                                        "policy):\n\n" + "\n".join(f"- {p}" for p in dep_bad), "dependency")
         # Workflow files already in the PR were approved before they were pushed, and those that only changed on the
         # base branch aren't in the PR's diff. What counts is a file in that diff that this follow-up changed, or a new
         # commit that touches one, even if it is reverted later: GitHub refuses that with the normal token.
@@ -7064,24 +7081,21 @@ class Runner:
         workflows = bool(set(moved) & set(files)) or bool(
             run(["git", "-C", mirror, "rev-list", "--no-merges", "-1", ref, f"^{old}", f"^refs/heads/{default}", "--",
                  WORKFLOW_DIR]).stdout.strip())
-        if workflows and not allow_wf:
-            return self.reject_followup(task, logdir, "it changes `.github/workflows/`. " + (
+        refused, why, tests_ok = self.check_commits(task, mirror, old, ref, files, logdir, workflows and not allow_wf)
+        if refused == "workflows":
+            why = "it changes `.github/workflows/`. " + (
                 f"That needs `allow_workflows = true` for `{repo}` in `repos.toml`, or the `{ALLOW_WORKFLOWS}` label on "
                 f"{self.tasks.ref(task.issue['number'])}, added by {self.owner}." if task.issue else
-                "This PR has no open queue issue to hold the commit on for your approval: open a queue issue for it."),
-                                        "workflows")
-        tests_ok, tail = self.run_tests(task, mirror, ref, logdir)
-        if tests_ok is False:
-            return self.reject_followup(task, logdir, f"the clean test re-run failed:\n\n```\n{tail[-3000:]}\n```",
-                                        "tests")
-        tested = {True: "passed in a clean re-run", None: "**untested** (no test_cmd in repos.toml)"}[tests_ok]
+                "This PR has no open queue issue to hold the commit on for your approval: open a queue issue for it.")
+        if refused:
+            return self.reject_followup(task, logdir, why, refused)
         what = {"asked": "your `ready` label", "feedback": "your feedback", "ci": "the CI failure", "conflict": "the merge conflicts",
                 "review": "the review findings", "coverage": "the coverage drop"}
         extra = startup_note(files)
         if result.get("test_plan"):
             extra += test_plan_section(result["test_plan"]).replace("## How to test this", "### Updated test plan", 1)
         pushed = (f"@{self.owner} I pushed {commits} commit(s) for {' and '.join(what[r] for r in task.reasons)}. "
-                  f"Tests: {tested}.")
+                  f"Tests: {TESTED[tests_ok]}.")
         extra = f"\n\n{extra.strip()}" if extra else ""
         if workflows:
             # The PR's own files that this follow-up changed: a merge also moves files that are the base branch's.
@@ -7096,10 +7110,13 @@ class Runner:
                                 "`.github/workflows/`, so they are **not pushed yet**. Review the diff and add "
                                 f"`{APPROVE_WORKFLOWS}` on {self.tasks.ref(task.issue['number'])}.\n\n{reply}{answers}")
             return out
-        self.push(repo, mirror, ref, branch, default)
-        answers = self.answer_review(task, result)
-        self.record_gate(repo, pr["url"], self.rev(mirror, ref), tests_ok, task)
-        self.request_preview(repo, pr["url"], mirror, ref)
+        answers = ""
+
+        def after_push() -> str:
+            nonlocal answers
+            answers = self.answer_review(task, result)
+            return pr["url"]
+        self.publish(task, mirror, ref, branch, default, tests_ok, after_push)
         if held:  # this push went past the held commit
             self.drop_held(held[0], repo)
         self.pr_comment(repo, number, f"{pushed}\n\n{reply}{answers}{extra}")
