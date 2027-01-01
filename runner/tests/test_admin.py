@@ -527,7 +527,11 @@ class DoctorTests(test_instance.Folders):
             mock.patch.object(A, "system_checks", return_value=[]),  # for the report at the end
             contextlib.redirect_stdout(out),
         ):
-            for name, why in (("nope", "isn't supported"), ("claude", "claude setup-token"), ("agy", "turn")):
+            for name, why in (
+                ("nope", "isn't supported"),
+                ("claude", "claude setup-token"),
+                ("agy", "needs its section"),
+            ):
                 with self.assertRaisesRegex(A.Stop, why):
                     A.login(self.s, name)
             self.assertEqual(ran, [])

@@ -4486,7 +4486,8 @@ class Runner:
         local = self.home / "local.toml"
         for problem in merge_local_config(self.cfg, local.read_text() if local.exists() else None):
             log.error("%s (%s)", problem, local)
-        load_clis().routing.fill_old(self.cfg)
+        routing = load_clis().routing
+        routing.fill_old(routing.switch(self.cfg, routing.switches(self.state)))
         gh = self.cfg["github"]
         self.owner, self.bot, self.queue_repo = gh["owner"], gh["bot"], gh["queue_repo"]
         self.app_repos = self.find_app_repos()
@@ -5035,7 +5036,7 @@ class Runner:
         return routing.setups(self.cfg).get(name) or routing.Setup(name, enabled=False)
 
     def enabled(self) -> list[str]:
-        """The CLIs that config.toml turns on, by priority. The ones that aren't in `[cli] order` come last."""
+        """The CLIs that are on, by priority. The ones that aren't in `[cli] order` come last."""
         clis = load_clis()
         on = [n for n, s in clis.routing.setups(self.cfg).items() if s.enabled and n in clis.CLIS]
         first = clis.routing.order(self.cfg) if len(on) > 1 else []
@@ -5072,9 +5073,12 @@ class Runner:
         return self.read_json(self.state_file(LIMITS_FILE, cli), None)
 
     def blocked(self, cli: str, now: dt.datetime) -> str | None:
-        """Why nothing at all can run on this CLI, or None: it is paused, cooling down, or at its daily spend cap."""
+        """Why nothing at all can run on this CLI, or None: it is off, paused, cooling down, or at its daily
+        spend cap."""
         pause = self.state / f"{CLI_PAUSE}{cli}"
         label = load_clis().get(cli).label
+        if not self.setup(cli).enabled:  # enabled() names Claude when none is on
+            return f"{label} is off"
         if pause.exists():
             return f"{label} is paused"
         if cooldown := self.cooldown(cli, now):
@@ -10357,6 +10361,8 @@ class Runner:
                 since = parse_time(todo["since"]) if todo else None
                 if catch_up and since and utcnow() - since < dt.timedelta(minutes=CHAT_CATCH_UP_MIN):
                     todo = None
+                if todo and not catch_up:  # the owner may have turned a CLI off meanwhile
+                    self.load_config()
                 why = self.chat_wait(self.now(), self.tasks) if todo else None
                 if why:
                     log.info("messages wait: %s", why)
@@ -10367,8 +10373,6 @@ class Runner:
                 if todo:
                     if self.chat_reply(todo["number"], todo["upto"]):
                         tell[todo["number"]] = time.monotonic() + CHAT_TELL_AFTER_S
-                    if not catch_up:
-                        self.load_config()
                     continue
                 if not tell:
                     break
@@ -10403,7 +10407,7 @@ class Runner:
         logdir = self.logs / f"{started:%Y-%m-%d}" / run_id
         logdir.mkdir(parents=True, exist_ok=True)
         if not self.setup().enabled:
-            return "Claude is off in config.toml."
+            return "Claude is off."
         (cli, login, budget), name, stream = self.adapter(""), f"cqchat-{run_id}", logdir / STREAM_FILE
         cmd = self.local.podman_base(name, self.limits(CHAT_CPUS, CHAT_MEMORY)) + [
             *login,

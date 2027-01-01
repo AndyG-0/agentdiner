@@ -178,6 +178,28 @@ class Clis(Home):
             with self.assertRaises(ValueError):
                 self.dash.cli_act(name, action, NOW)
 
+    def test_turn_one_off_and_on(self) -> None:
+        D.R.change_burn(self.home / "state", lambda old: {"id": "b"})
+        self.assertIn("finishes first", self.dash.cli_act("claude", "turn_off", NOW))
+        self.assertFalse((self.home / "state" / D.R.BURN_FILE).exists())  # a burn is about Claude's session
+        self.assertEqual(self.states(), {"codex": "ready", "claude": "off"})
+        found = {c["name"]: c for c in self.dash.snapshot(NOW)["clis"]}
+        self.assertEqual([found[n]["switched"] for n in ("claude", "codex")], [True, False])
+        self.assertIn("private repo only if", found["codex"]["note"])
+        self.assertIn("session burns", found["claude"]["note"])
+        for action in ("turn_off", "use_config"):  # the last one stays on
+            if action == "use_config":
+                config = self.home / "queue/config.toml"
+                config.write_text(config.read_text() + "enabled = false\n")
+            with self.assertRaises(D.T.Refused) as e:
+                self.dash.cli_act("codex", action, NOW)
+            self.assertEqual(e.exception.code, 409)
+        self.assertEqual(D.Dashboard(self.home).cfg["cli"]["claude"]["enabled"], False)  # it is kept
+        self.assertEqual(self.dash.cli_act("claude", "use_config", NOW), "Claude is on, as config.toml says.")
+        self.assertEqual(self.states(), {"claude": "ready", "codex": "off"})
+        self.assertEqual(self.dash.cli_act("codex", "turn_on", NOW), "Codex is on.")
+        self.assertEqual(json.loads((self.home / "state/cli-switches.json").read_text()), {"codex": True})
+
     def test_the_cap(self) -> None:
         config = '[cli.claude]\nversion = "1.2.3"\nmodel = "m"\nauth = "api_key"\ndaily_usd_cap = 5\n'
         (self.home / "queue/config.toml").write_text(config)

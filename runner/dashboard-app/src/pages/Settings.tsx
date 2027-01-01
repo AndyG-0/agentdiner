@@ -30,17 +30,17 @@ export function Settings() {
   );
 }
 
-/** The agent CLIs. What they are set to is in config.toml; here you can only hold one back. */
+/** The agent CLIs. What they are set to is in config.toml; here you turn them on and off, or hold one back. */
 function Clis() {
   const query = useStatus();
   const {busy, said, send} = useSend();
-  const act = (name: string, action: "pause" | "resume" | "clear-cooldown" | "test") =>
+  const act = (name: string, action: "pause" | "resume" | "clear-cooldown" | "test" | "turn-on" | "turn-off" | "use-config") =>
     void send(() => request("post", "/clis/{name}/{action}", {params: {name, action}}));
   return (
     <section className="card">
       <h2>Agent CLIs</h2>
       <p className="quiet">
-        In the order they get tasks. Change the order, logins and models in <code>config.toml</code>, and per repo
+        In the order they get tasks. Turning one on or off counts for all runners. Change the order, logins and models in <code>config.toml</code>, and per repo
         in <code>repos.toml</code>. A test has each runner answer one short prompt, also with a CLI that is off. It uses a
         little of your plan.
       </p>
@@ -55,15 +55,21 @@ function Clis() {
                 <span>{c.auth === "api_key" ? "API key" : "subscription"}</span>
                 {c.cap !== null && <span>${(c.spent ?? 0).toFixed(2)} of ${c.cap.toFixed(2)} spent today</span>}
               </div>
-              {c.state !== "off" && <>
-                <Limits limits={c.limits} />
-                <div className="bar">
+              {c.note && <p className="quiet">{c.note}</p>}
+              {c.state !== "off" && <Limits limits={c.limits} />}
+              <div className="bar">
+                {c.state !== "off" && <>
                   {c.state === "paused" ? <button type="button" disabled={busy} onClick={() => act(c.name, "resume")}>Resume {c.label}</button>
                     : <button type="button" disabled={busy} onClick={() => act(c.name, "pause")}>Pause {c.label}</button>}
                   {c.state === "cooldown" && <button type="button" disabled={busy}
                     onClick={() => act(c.name, "clear-cooldown")}>Clear cooldown</button>}
-                </div>
-              </>}
+                </>}
+                <button type="button" disabled={busy} onClick={() => act(c.name, c.state === "off" ? "turn-on" : "turn-off")}>
+                  Turn {c.label} {c.state === "off" ? "on" : "off"}
+                </button>
+                {c.switched && <button type="button" disabled={busy} aria-label={`Use config.toml for ${c.label}`}
+                  onClick={() => act(c.name, "use-config")}>Use config.toml</button>}
+              </div>
               <Tests cli={c} />
               <div className="bar">
                 <button type="button" disabled={busy || c.tests.some((t) => t.state === "waiting")} onClick={() => act(c.name, "test")}>

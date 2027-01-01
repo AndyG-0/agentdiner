@@ -32,7 +32,7 @@ if [[ ! -d "$home/queue/.git" ]]; then
     clone --quiet "https://github.com/$queue_repo.git" "$home/queue"
 fi
 
-# At least one of the CLIs that config.toml turns on needs a login.
+# At least one of the CLIs that are on needs a login.
 python3 - "$home" <<'PY'
 import sys, tomllib
 from pathlib import Path
@@ -40,6 +40,7 @@ home = Path(sys.argv[1])
 sys.path.insert(0, str(home / "app/runner/bin"))
 import clis
 cfg = tomllib.loads((home / "queue/config.toml").read_text())
+cfg = clis.routing.switch(cfg, clis.routing.switches(home / "state"))
 on = {n: s for n, s in clis.routing.setups(cfg).items() if s.enabled and n in clis.CLIS}
 wrong = {n: p[0] for n, s in on.items() if (p := clis.CLIS[n].problem(home / "secrets", s))}
 for name, problem in wrong.items():

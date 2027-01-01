@@ -835,6 +835,7 @@ the password (this signs every device out and ends all [API tokens](#the-api)), 
 | Burn this session / Stop burn | Runs tasks until the current Claude session resets, [whatever the pause and the window say](#burning-one-session). |
 | Refresh (under Claude usage) | Makes one tiny Claude call on the server that reports both limits, even while paused. It starts a 5-hour session if none is active. |
 | Clear cooldown | Ends the cooldown of every CLI by deleting its file, such as `state/cooldown.json` for Claude. If a CLI is still at its limit, the next task sets it again. |
+| Turn on / Turn off / Use config.toml (Settings, under Agent CLIs) | Says which CLIs get work, [on all runners](#turning-a-cli-on-or-off), without a change to `config.toml`. |
 | Pause / Resume / Clear cooldown (Settings, under Agent CLIs) | The same for [one CLI](#several-agent-clis). The others go on. |
 | Pause / Resume (Settings, under Runners) | The same for [one machine](#more-runners), if there are several. |
 | Get a join code / Move up / Remove (Settings, under Runners) | Adds [another machine](#more-runners), changes who picks tasks first, or takes a machine's access away. |
@@ -1027,6 +1028,7 @@ If nothing arrives, look for `notifier failed` in `logs/runner.log`. To send eve
     - `session-burn.json`: the [session burn](#burning-one-session) that is on, and the task it still has to finish;
     - `health.json`: what is [wrong on the server](#problems-of-a-runner), and `told-problems.json`: the problems you were
       already notified about;
+    - `cli-switches.json`: which CLIs you [turned on or off](#turning-a-cli-on-or-off) in the dashboard;
     - `cli-tests.json`: the last [test](#testing-a-cli) of each CLI on each runner;
     - `ui.json` and `events.jsonl`: what the [dashboard](#dashboard) shows, and the last 500 events;
     - `dream.json`;
@@ -1110,9 +1112,22 @@ A config with the older `[claude]` and `[window]` sections works as before.
 From that list, the task gets the first CLI that is enabled, logged in and free. If none is, it waits; a CLI that isn't on
 the list is never used instead. So a task with the label `cli:agy` waits until agy is logged in. An enabled CLI that isn't in `order` gets only the work that names it.
 
+#### Turning a CLI on or off
+
+**Settings → Agent CLIs → Turn on / Turn off** in the dashboard goes before `enabled` in `config.toml`, until you press
+**Use config.toml**. It counts for all runners and stays after an update. A task that is running finishes first, and the
+agent image isn't built again. The CLI needs its section in `config.toml`. One that `config.toml` has off and that isn't
+in `[cli] order` comes last in the order while you have it on.
+
+The last CLI that is on can't be turned off: use [Pause](#what-a-pause-still-does) to stop all work. While Claude is off,
+what only Claude can do waits: answers to your messages on tasks, session burns, and tasks of repos that name only Claude.
+Turning it off also ends a session burn. Turning on an experimental CLI doesn't give it your private repos: see below.
+
+#### Limits, reviews and API keys
+
 **Limits.** Each CLI has its own usage limit, burn window and reserve. When one reaches its limit in the middle of a task,
 only that one cools down, and the next one on the list continues from the commits made so far. Other failures don't move a
-task to another CLI. To hold one CLI back, use **Pause** under **Settings → Agent CLIs** in the
+task to another CLI. To hold one CLI back for a while, use **Pause** under **Settings → Agent CLIs** in the
 dashboard, or create `state/pause-<name>`; delete the file to go on. Its current task finishes first. A CLI without a
 `window` may work at any time. [Burning a session](#burning-one-session) is about Claude's session, so only Claude runs
 during one.
@@ -1160,6 +1175,7 @@ To turn one on:
    file that the CLI saves, in `secrets/<name>/login.json`.
 3. [Test it](#testing-a-cli) on every runner. It can still be off for that.
 4. Add its name to `[cli] order`, or to `cli` of one repo.
+5. Set `enabled = true`, or [turn it on](#turning-a-cli-on-or-off) in the dashboard.
 
 #### Testing a CLI
 

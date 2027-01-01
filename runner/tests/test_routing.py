@@ -2,6 +2,7 @@
 
 import datetime as dt
 import json
+import tempfile
 import tomllib
 import unittest
 from pathlib import Path
@@ -104,6 +105,47 @@ class Choices(unittest.TestCase):
         repo = {"review": {"model": {"claude": "best"}}}
         self.assertEqual([routing.review_model(cfg, repo, n) for n in CLIS], ["best", "", ""])
         self.assertEqual(routing.review_model(cfg, {"review": {"cli": "claude"}}, "claude"), "")
+
+
+class Switches(unittest.TestCase):
+    """What the dashboard turned on or off goes before config.toml."""
+
+    def on(self, cfg: dict) -> list[str]:
+        return [n for n, s in routing.setups(cfg).items() if s.enabled]
+
+    def test_off_and_on(self) -> None:
+        cfg = config(cli={"order": ["claude"], "other": {"enabled": False, "version": "1", "model": "m"}})
+        routing.fill_old(routing.switch(cfg, {"claude": False, "other": True, "gone": True}))
+        self.assertEqual(self.on(cfg), ["other", "third"])
+        self.assertFalse(cfg["claude"]["enabled"])
+        self.assertEqual(routing.order(cfg), ["other"])  # last in the order; "third" stays out of it
+        found = routing.setups(cfg)
+        self.assertEqual(
+            [(s.in_config, s.switched) for s in found.values()], [(True, True), (False, True), (True, False)]
+        )
+
+    def test_one_that_config_toml_keeps_out_of_the_order_stays_out(self) -> None:
+        cfg = routing.switch(config(cli={"order": ["claude"]}), {"other": True})
+        self.assertEqual(routing.order(cfg), ["claude"])
+
+    def test_an_old_config(self) -> None:
+        cfg = routing.fill_old(routing.switch({"claude": {"model": "m"}, "window": WINDOW}, {"claude": False}))
+        self.assertEqual((self.on(cfg), cfg["claude"]["model"]), ([], "m"))
+
+    def test_the_reviewers_model_stays_with_the_cli_it_was_written_for(self) -> None:
+        cfg = config(review={"model": "opus"}, cli={n: {"enabled": False, "model": "m"} for n in ("other", "third")})
+        routing.switch(cfg, {"claude": False, "other": True})
+        self.assertEqual([routing.review_model(cfg, {}, n) for n in CLIS], ["opus", "", ""])
+
+    def test_the_file(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / routing.SWITCHES
+            self.assertEqual(routing.switches(Path(tmp)), {})
+            path.write_text('{"claude": false, "other": "yes"}')
+            self.assertEqual(routing.switches(Path(tmp)), {"claude": False})
+            path.write_text("{")
+            with self.assertLogs("queue", "WARNING"):
+                self.assertEqual(routing.switches(Path(tmp)), {})
 
 
 class Config(unittest.TestCase):

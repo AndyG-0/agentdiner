@@ -66,6 +66,15 @@ class SettingsTests(Folders):
     def test_code_comes_from_the_checkout_that_runs(self) -> None:
         self.assertEqual(runner.Runner.app, ROOT)
 
+    def test_the_dashboards_switches_go_before_config_toml(self) -> None:
+        (self.home / "state/cli-switches.json").write_text('{"claude": false}')
+        r = self.runner()
+        r.lane = runner.LOCAL_LANE
+        self.assertEqual(r.blocked("claude", runner.utcnow()), "Claude is off")
+        self.assertIsNotNone(r.cooling_down(runner.utcnow()))  # no CLI is on, so nothing runs
+        (self.home / "state/cli-switches.json").unlink()
+        self.assertTrue(self.runner().setup("claude").enabled)
+
     def test_the_instance_may_have_its_own_lists(self) -> None:
         r = self.runner()
         self.assertGreater(len(r.items), 3)

@@ -132,6 +132,10 @@ class Table(V1):
             self.assertEqual(self.ask("POST", "/clis/claude/test")[0], 200)
         start.assert_called_once()
         self.assertEqual(self.ask("GET", "/status")[1]["clis"][0]["tests"][0]["state"], "waiting")
+        self.assertEqual(self.ask("POST", "/clis/claude/turn-off")[0], 409)  # the only one
+        self.assertEqual(self.ask("POST", "/clis/claude/turn-on")[0], 200)
+        self.assertTrue(self.ask("GET", "/status")[1]["clis"][0]["switched"])
+        self.assertEqual(self.ask("POST", "/clis/claude/use-config")[0], 200)
         for path in ("/clis/nope/pause", "/clis/claude/burn"):
             self.assertEqual(self.ask("POST", path)[0], 404)
 

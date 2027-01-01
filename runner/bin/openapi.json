@@ -196,7 +196,7 @@
     "/clis/{name}/{action}": {
       "post": {
         "operationId": "cliAction",
-        "summary": "Pause or resume one agent CLI, or clear its cooldown",
+        "summary": "Turn one agent CLI on or off, pause, resume or test it, or clear its cooldown",
         "x-scope": "owner",
         "parameters": [
           {
@@ -217,7 +217,10 @@
                 "pause",
                 "resume",
                 "clear-cooldown",
-                "test"
+                "test",
+                "turn-on",
+                "turn-off",
+                "use-config"
               ]
             }
           }
@@ -3087,7 +3090,7 @@
               "login",
               "off"
             ],
-            "description": "window: outside its burn window. reserve: its usage reserve is reached. cap: its daily spend cap is. login: it has no login on the server. off: in config.toml."
+            "description": "window: outside its burn window. reserve: its usage reserve is reached. cap: its daily spend cap is. login: it has no login on the server. off: turned off, see `switched`."
           },
           "until": {
             "type": "string",
@@ -3095,6 +3098,14 @@
           },
           "reason": {
             "type": "string"
+          },
+          "switched": {
+            "type": "boolean",
+            "description": "Whether the dashboard turned it on or off. False: config.toml says it."
+          },
+          "note": {
+            "type": "string",
+            "description": "What follows from it being on or off, or empty."
           },
           "auth": {
             "type": "string",
@@ -3146,6 +3157,8 @@
           "state",
           "until",
           "reason",
+          "switched",
+          "note",
           "auth",
           "model",
           "version",

@@ -1,5 +1,6 @@
-"""Which agent CLI does a task: what config.toml and repos.toml say about it. No files, no network: the runner knows
-which CLIs are free (Runner.cli_level) and asks here which ones a task may run on, the preferred one first.
+"""Which agent CLI does a task: what config.toml and repos.toml say about it. No network, and no file but
+the dashboard's switches: the runner knows which CLIs are free (Runner.cli_level) and asks here which ones a task may run
+on, the preferred one first.
 
 config.toml:
 
@@ -21,16 +22,25 @@ An older config has [claude] and [window] instead, which mean the same for Claud
 from __future__ import annotations
 
 import dataclasses
+import json
+import logging
 from collections.abc import Callable, Iterable, Mapping
+from pathlib import Path
 from typing import Any
 
 from .base import Cli
+
+log = logging.getLogger("queue")
 
 LABEL = "cli:"  # `cli:<name>` on an issue: the owner chose the CLI for its runs
 SAME, DIFFERENT = "same", "different"  # [review] cli: the author's CLI, or another one if it is free
 SUBSCRIPTION, API_KEY = "subscription", "api_key"
 SECTION_KEYS = {"enabled", "auth", "version", "model", "models", "window", "daily_usd_cap"}
 WINDOW_KEYS = {"reset", "hours", "reserve_pct", "session_limit_cooldown_min"}
+SWITCHES = (
+    "cli-switches.json"  # in state/, {name: on}: what the dashboard turned on or off, before config.toml's `enabled`
+)
+IN_CONFIG = "enabled_in_config"  # what `enabled` was in a section that has a switch
 SETTINGS = {"order", "kinds"}  # the keys of [cli] that aren't a CLI
 CLAUDE = "claude"
 LOGIN_ENDED = "its login has ended"  # the reason of a cooldown that isn't about a limit
@@ -44,6 +54,8 @@ class Setup:
 
     name: str
     enabled: bool = True
+    in_config: bool = True  # what config.toml says about that
+    switched: bool = False  # the dashboard's switch says it, and not config.toml
     auth: str = SUBSCRIPTION
     version: str = ""
     model: str = ""
@@ -78,6 +90,8 @@ def setups(cfg: dict) -> dict[str, Setup]:
         out[name] = Setup(
             name=name,
             enabled=s.get("enabled", True) is True,
+            in_config=s.get(IN_CONFIG, s.get("enabled", True)) is True,
+            switched=IN_CONFIG in s,
             auth=auth,
             version=str(s.get("version") or ""),
             model=str(s.get("model") or ""),
@@ -86,6 +100,33 @@ def setups(cfg: dict) -> dict[str, Setup]:
             cap=float(s.get("daily_usd_cap") or 0),
         )
     return out
+
+
+def switches(state: Path) -> dict[str, bool]:
+    """What the dashboard turned on or off. A damaged file counts as none."""
+    try:
+        found = json.loads((state / SWITCHES).read_text())
+    except FileNotFoundError:
+        return {}
+    except (OSError, ValueError) as e:
+        log.warning("%s can't be read, so config.toml says which CLIs are on: %s", SWITCHES, e)
+        return {}
+    return {n: on for n, on in _table(found).items() if isinstance(on, bool)}
+
+
+def switch(cfg: dict, wanted: Mapping[str, bool]) -> dict:
+    """Let the dashboard's switches go before `enabled`. For a config as it was read, so before fill_old(). A CLI that
+    config.toml has off and that isn't in `[cli] order` goes last there, or it would get no work. Returns the same dict."""
+    for name, setup in setups(cfg).items():
+        if name not in wanted:
+            continue
+        cli = _table(cfg.get("cli"))
+        section = cli[name] if isinstance(cli.get(name), dict) else cfg.setdefault(CLAUDE, {})
+        section[IN_CONFIG], section["enabled"] = setup.enabled, wanted[name]
+        first = cli.get("order")
+        if wanted[name] and not setup.enabled and first is not None and name not in _names(first):
+            cli["order"] = [*_names(first), name]
+    return cfg
 
 
 def fill_old(cfg: dict) -> dict:
@@ -136,11 +177,11 @@ def review_setting(cfg: dict, repo: dict | None) -> tuple[str, object]:
 
 def review_model(cfg: dict, repo: dict | None, name: str) -> str:
     """The model that the review settings give this CLI, or "": then its own settings decide. A name on its own only says
-    something about one CLI."""
+    something about one CLI: the only one that config.toml turns on, whatever the dashboard's switches say."""
     cli, chosen = review_setting(cfg, repo)
     if isinstance(chosen, dict):
         return str(chosen.get(name) or "")
-    return str(chosen) if cli == name or sum(s.enabled for s in setups(cfg).values()) < 2 else ""
+    return str(chosen) if cli == name or {n for n, s in setups(cfg).items() if s.in_config} <= {name} else ""
 
 
 def choices(

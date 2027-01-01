@@ -98,7 +98,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Pause or resume one agent CLI, or clear its cooldown */
+        /** Turn one agent CLI on or off, pause, resume or test it, or clear its cooldown */
         post: operations["cliAction"];
         delete?: never;
         options?: never;
@@ -838,13 +838,17 @@ export interface components {
             /** @description False: its support is experimental. */
             tested: boolean;
             /**
-             * @description window: outside its burn window. reserve: its usage reserve is reached. cap: its daily spend cap is. login: it has no login on the server. off: in config.toml.
+             * @description window: outside its burn window. reserve: its usage reserve is reached. cap: its daily spend cap is. login: it has no login on the server. off: turned off, see `switched`.
              * @enum {string}
              */
             state: "ready" | "window" | "reserve" | "cap" | "cooldown" | "paused" | "login" | "off";
             /** @description ISO 8601 time when a cooldown or cap ends, or empty. */
             until: string;
             reason: string;
+            /** @description Whether the dashboard turned it on or off. False: config.toml says it. */
+            switched: boolean;
+            /** @description What follows from it being on or off, or empty. */
+            note: string;
             /** @enum {string} */
             auth: "subscription" | "api_key";
             model: string;
@@ -1683,7 +1687,7 @@ export interface operations {
             header?: never;
             path: {
                 name: string;
-                action: "pause" | "resume" | "clear-cooldown" | "test";
+                action: "pause" | "resume" | "clear-cooldown" | "test" | "turn-on" | "turn-off" | "use-config";
             };
             cookie?: never;
         };
