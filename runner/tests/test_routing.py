@@ -82,6 +82,45 @@ class Choices(unittest.TestCase):
         ours = {"review": {"cli": "other"}}
         self.assertEqual(self.choose(repo=ours, kind="review", author="claude", **private), ["other"])
 
+    def test_what_it_may_do(self) -> None:
+        def cfg(work: object, **more: Any) -> dict:
+            return config(cli={"order": ["third", "claude"], "third": {"work": work}, **more})
+
+        def first(c: dict, **how: Any) -> str:
+            return self.choose(c, **how)[0]
+
+        lint, scan = ({"kind": "maintenance", "item": i} for i in ("lint-fix", "security-scan"))
+        for work, kinds in (
+            ("all", "code research lint scan"),
+            ("basic", "lint"),
+            (["maintenance"], "lint scan"),
+            (["basic", "research"], "research lint"),
+            (["security-scan"], "scan"),
+        ):
+            got = {"code": {}, "research": {"kind": "research"}, "lint": lint, "scan": scan}
+            does = [n for n, how in got.items() if first(cfg(work), **how) == "third"]
+            self.assertEqual(does, kinds.split(), work)
+        basic = cfg("basic")
+        self.assertEqual(self.choose(basic, repo={"cli": ["third", "claude"]}), ["claude"])
+        self.assertEqual(self.choose(basic, repo={"cli": "third"}), [])  # nobody else may, so it waits
+        self.assertEqual(self.choose(basic, label="third"), ["third"])
+        self.assertEqual(self.choose(basic, repo={"cli_kinds": {"code": "third"}}), ["third"])
+        self.assertEqual(self.choose(cfg("basic", kinds={"code": ["third"]})), ["third"])
+        self.assertEqual(self.choose(cfg("basic", kinds={"dream": ["third"]}), kind="dream", repo=None), ["third"])
+        self.assertEqual(self.choose(basic, kind="review", author="third"), ["claude"])
+
+    def test_an_own_model_server_gets_basic_work_unless_the_config_says_more(self) -> None:
+        own = {"auth": "none", "version": "1.2.3", "model": "a/b"}
+        for section, wanted in (
+            (own, routing.BASIC),
+            ({**own, "work": "all"}, None),
+            ({**own, "work": ["code"]}, ("code",)),
+            ({"model": "m"}, None),
+        ):
+            self.assertEqual(routing.setups({"cli": {"opencode": section}})["opencode"].work, wanted)
+        items = R.parse_maintenance((test_burn.ROOT / "MAINTENANCE.md").read_text())
+        self.assertLessEqual(set(routing.BASIC), {i.id for i in items})
+
     def test_the_review(self) -> None:
         for who, author, wanted in (
             ("same", "third", ["third"]),
@@ -188,6 +227,9 @@ class Config(unittest.TestCase):
             ("no CLI is enabled", {"cli": {"claude": {**good, "enabled": False}}}),
             ("has no [cli.other]", {"cli": {"claude": good, "order": ["claude", "other"]}}),
             ("unknown kind", config(cli={"kinds": {"cooking": ["claude"]}})),
+            ("unknown kind", {"cli": {"claude": {**good, "work": ["cooking"]}}}),
+            ("work must be", {"cli": {"claude": {**good, "work": "lint-fix"}}}),
+            ("work must be", {"cli": {"claude": {**good, "work": []}}}),
             ("name the model of each", config(review={"model": "big"})),
             ("both [claude]", {**config(), "claude": good}),
             ("hours is missing", {"cli": {"claude": {**good, "window": {"reset": "Friday 00:00 UTC"}}}}),

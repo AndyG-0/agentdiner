@@ -55,6 +55,7 @@ function Clis() {
                 <span>{{api_key: "API key", subscription: "subscription", none: "your own model server"}[c.auth]}</span>
                 {c.cap !== null && <span>${(c.spent ?? 0).toFixed(2)} of ${c.cap.toFixed(2)} spent today</span>}
               </div>
+              {c.work && <p className="quiet">Only for: {c.work.join(", ")}. Or what your settings or a label give it by name.</p>}
               {c.note && <p className="quiet">{c.note}</p>}
               {c.state !== "off" && <Limits limits={c.limits} />}
               <div className="bar">

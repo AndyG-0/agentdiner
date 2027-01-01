@@ -26,8 +26,37 @@ A config with the older `[claude]` and `[window]` sections works as before.
 4. `cli` of the repo.
 5. `[cli] kinds`, then `[cli] order`.
 
+In 4 and in `order`, a CLI with [`work`](#which-work-a-cli-gets) only counts for that work.
+
 From that list, the task gets the first CLI that is enabled, logged in and free. If none is, it waits; a CLI that isn't on
 the list is never used instead. So a task with the label `cli:agy` waits until agy is logged in. An enabled CLI that isn't in `order` gets only the work that names it.
+
+## Which work a CLI gets
+
+Not every model is strong enough for every task. `work` in a CLI's section says what it gets:
+
+```toml
+[cli]
+order = ["opencode", "claude"]   # OpenCode first, for what it may do; all else goes to Claude
+
+[cli.opencode]
+work = "basic"
+```
+
+| `work` | What the CLI gets |
+|---|---|
+| `"all"` | Everything. The default for a CLI with a login. |
+| `"basic"` | Routine maintenance: `lint-fix`, `docs-drift`, `dead-code-todo`, `stale-branches`, `deps-dependabot` and `deps-audit`. The default with [your own model server](../guides/model-server.md), as such a model is usually much smaller. |
+| `["basic", "research"]` | What you list: kinds of task, [maintenance items](../guides/maintenance.md), and `"basic"`. `"maintenance"` means all items. The kinds are `code`, `research`, `plan`, `new-repo`, `maintenance`, `followup`, `review`, `proposal`, `dream`, `memory` and `chat`. |
+
+- agentdiner doesn't measure how good a model is. The default only looks at whether the CLI uses your own model server, so set
+  `work` yourself if your model can do more.
+- What names the CLI for one kind of work or one issue goes before `work`: the label `cli:<name>`, `cli_kinds` and `[cli] kinds`.
+- A follow-up on a PR is the kind `followup`, and a review is `review`. So when a PR of a CLI with basic work fails its
+  checks, the next CLI on the list fixes it, and also reviews it.
+- Work that no CLI on the list does waits. If only CLIs with limited work are on, the dashboard says so.
+
+A CLI can also use another model for some work, with `models`: see [Which model runs what](configuration.md#which-model-runs-what).
 
 ## Limits, reviews and API keys
 

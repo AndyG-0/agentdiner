@@ -849,6 +849,8 @@ export interface components {
             switched: boolean;
             /** @description What follows from it being on or off, or empty. */
             note: string;
+            /** @description The only kinds of task and maintenance items it gets, or null for all. A `cli:` label and a list for one kind of work go before it. */
+            work: string[] | null;
             /**
              * @description none: it uses the owner's own model server.
              * @enum {string}

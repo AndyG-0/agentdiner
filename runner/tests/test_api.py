@@ -136,6 +136,11 @@ class Table(V1):
         self.assertEqual(self.ask("POST", "/clis/claude/turn-on")[0], 200)
         self.assertTrue(self.ask("GET", "/status")[1]["clis"][0]["switched"])
         self.assertEqual(self.ask("POST", "/clis/claude/use-config")[0], 200)
+        shown = self.ask("GET", "/status")[1]["clis"][0]
+        self.assertEqual((shown["work"], shown["note"]), (None, ""))
+        setup = D.clis.routing.Setup("claude", work=("lint-fix",))
+        with mock.patch.object(D.clis.routing, "setups", return_value={"claude": setup}):
+            self.assertIn("some tasks may wait", self.dash.cli_note("claude"))
         for path in ("/clis/nope/pause", "/clis/claude/burn"):
             self.assertEqual(self.ask("POST", path)[0], 404)
 

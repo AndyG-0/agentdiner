@@ -74,6 +74,8 @@ memory = "sonnet"                # condensing a memory file that got too long
 # auth = "none"
 # model = "ollama/<model>"       # as `ollama list` shows it
 # server = { url = "http://192.0.2.10:11434/v1", context = 65536, output = 8192 }
+# work = "basic"                 # routine maintenance only, the default with your own server. Or "all", or a list of the keys
+#                                # in [cli.claude.models]. Any CLI can have this (docs/reference/agent-clis.md)
 # task_timeout_min = 360         # any CLI can have this: instead of the one in [limits]
 #
 # [cli.agy]

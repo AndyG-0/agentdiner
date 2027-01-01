@@ -16,6 +16,7 @@ config.toml:
   models = { docs-drift = "sonnet" }    # optional: by task kind or maintenance item
   window = { reset = "Tue 23:00 UTC", hours = 48, reserve_pct = 0 }
   task_timeout_min = 120                # optional: instead of the one in [limits] or of the runner
+  work = ["maintenance", "research"]    # optional: the only task kinds and maintenance items it gets, or "basic" or "all"
 
 With `auth = "none"`, a CLI works with the owner's own model server, in `server`: see server.py.
 
@@ -49,6 +50,7 @@ SECTION_KEYS = {
     "daily_usd_cap",
     "server",
     "task_timeout_min",
+    "work",
 }
 WINDOW_KEYS = {"reset", "hours", "reserve_pct", "session_limit_cooldown_min"}
 SWITCHES = (
@@ -57,6 +59,9 @@ SWITCHES = (
 IN_CONFIG = "enabled_in_config"  # what `enabled` was in a section that has a switch
 SETTINGS = {"order", "kinds"}  # the keys of [cli] that aren't a CLI
 CLAUDE = "claude"
+ALL_WORK, BASIC_WORK = "all", "basic"  # what `work` can be besides a list, where "basic" can be one of the names
+# The maintenance items for a model that isn't very strong: small, routine changes that the repo's tests can judge.
+BASIC = ("lint-fix", "docs-drift", "dead-code-todo", "stale-branches", "deps-dependabot", "deps-audit")
 TIMEOUT_MAX_MIN = 600  # systemd ends a whole run of the queue after 12 hours
 LOGIN_ENDED = "its login has ended"  # the reason of a cooldown that isn't about a limit
 SERVER_DOWN = "its model server doesn't answer"  # the other one
@@ -81,6 +86,10 @@ class Setup:
     cap: float = 0  # US dollars a day, with an API key
     server: Mapping[str, Any] = dataclasses.field(default_factory=dict)  # the owner's own, without a login: server.py
     timeout_min: float = 0  # for a task, 0: as for the others
+    work: tuple[str, ...] | None = None  # the only task kinds and maintenance items it gets, None: all
+
+    def does(self, kind: str, item: str = "") -> bool:
+        return self.work is None or kind in self.work or item in self.work
 
 
 def _table(value: object) -> dict:
@@ -91,6 +100,15 @@ def _names(value: object) -> list[str]:
     """A CLI's name or a list of them, as a list."""
     values = value if isinstance(value, list) else [value]
     return [v for v in values if isinstance(v, str)]
+
+
+def _work(value: object, auth: str) -> tuple[str, ...] | None:
+    """What a CLI may do. Unless config.toml says it, one with the owner's own model server gets only basic work: such a
+    model is usually much smaller than the ones of a plan."""
+    names = _names(value if value is not None else BASIC_WORK if auth == NO_LOGIN else ALL_WORK)
+    if ALL_WORK in names:
+        return None
+    return tuple(dict.fromkeys(w for n in names for w in (BASIC if n == BASIC_WORK else (n,))))
 
 
 def setups(cfg: dict) -> dict[str, Setup]:
@@ -119,6 +137,7 @@ def setups(cfg: dict) -> dict[str, Setup]:
             cap=float(s.get("daily_usd_cap") or 0),
             server=_table(s.get("server")) if auth == NO_LOGIN else {},
             timeout_min=float(s.get("task_timeout_min") or 0),
+            work=_work(s.get("work"), auth),
         )
     return out
 
@@ -222,6 +241,7 @@ def choices(
     repo: its entry in repos.toml, None for a task without one. label: the CLI the owner chose on the issue. author: for
     a review, the CLI that wrote the commit. public: whether the repo is public. needs: what the CLI must be able to do.
 
+    A CLI's `work` holds for the general lists: what names the CLI for this very kind goes before it.
     An untested CLI only gets a public repo's code, or what names it: another company gets to see it then."""
     found = setups(cfg)
     on = [n for n, s in found.items() if s.enabled and n in clis]
@@ -233,19 +253,24 @@ def choices(
         return [label]
     entry, everywhere = repo or {}, _table(_table(cfg.get("cli")).get("kinds"))
     by_kind = _table(entry.get("cli_kinds"))
-    named = _names(by_kind.get(item) or by_kind.get(kind)) or _names(entry.get("cli"))
-    general = _names(everywhere.get(item) or everywhere.get(kind)) or order(cfg)
-    if repo is None and (everywhere.get(item) or everywhere.get(kind)):
-        named = general  # nothing else can name a CLI for a task without a repo
+
+    def does(names: list[str]) -> list[str]:
+        return [n for n in names if n not in found or found[n].does(kind, item)]
+
+    here, in_repo = _names(by_kind.get(item) or by_kind.get(kind)), _names(entry.get("cli"))
+    for_kind = _names(everywhere.get(item) or everywhere.get(kind))
+    named = here or in_repo or (for_kind if repo is None else [])  # nothing else can name one for a task without a repo
+    wanted = here or (does(in_repo) if in_repo else for_kind or does(order(cfg)))
 
     def allowed(name: str, by_name: bool) -> bool:
         return name in on and able(name) and (by_name or clis[name].tested or public())
 
-    usual = [n for n in dict.fromkeys(named or general) if allowed(n, bool(named))]
+    usual = [n for n in dict.fromkeys(wanted) if allowed(n, bool(named))]
     if kind != "review":
         return usual
     who, _ = review_setting(cfg, repo)
-    theirs = [author] if author in on and able(author) else []  # it has seen the code already
+    seen = author in on and able(author) and (author in usual or found[author].does(kind))
+    theirs = [author] if seen else []  # it has seen the code already
     if who == SAME:
         return theirs or usual
     if who == DIFFERENT:
@@ -272,7 +297,7 @@ def check(cfg: dict, clis: Mapping[str, Cli], kinds: Iterable[str]) -> list[str]
         elif not isinstance(section, dict):
             out.append(f"{at} must be a table")
         else:
-            out += _check_section(at, section, clis[name])
+            out += _check_section(at, section, clis[name]) + _check_work(at, section.get("work"), known)
     found = setups(cfg) if not out else {}
     if found and not any(s.enabled for s in found.values()):
         out.append("config.toml: no CLI is enabled")
@@ -335,6 +360,14 @@ def _check_section(at: str, s: dict, cli: Cli) -> list[str]:
     elif cap is not None:
         out.append(f"{at} daily_usd_cap is only for auth = {API_KEY}")
     return out
+
+
+def _check_work(at: str, value: object, known: set[str]) -> list[str]:
+    if value is None or value in (ALL_WORK, BASIC_WORK):
+        return []
+    if not isinstance(value, list) or not value or not all(isinstance(v, str) for v in value):
+        return [f'{at} work must be "{ALL_WORK}", "{BASIC_WORK}" or a list of task kinds and maintenance items']
+    return [f"{at} work: unknown kind or maintenance item {v}" for v in value if v not in known | {BASIC_WORK}]
 
 
 def _check_names(at: str, value: object, found: Mapping[str, Setup]) -> list[str]:
