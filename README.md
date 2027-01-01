@@ -86,6 +86,8 @@ This installs the newest release, and the server then follows the releases. To g
 
 ## Documentation
 
+Read it as a site: **[andyg-0.github.io/agentdiner](https://andyg-0.github.io/agentdiner/)**. The same pages are in this repo:
+
 - [Manual](docs/manual.md): the list of all pages
   - To start: [how it works](docs/getting-started/how-it-works.md), [server setup](docs/getting-started/server-setup.md),
     [testing it safely](docs/getting-started/first-run.md)

@@ -1,6 +1,6 @@
 # Memory
 
-What the bot should know about you and your repos, on every run. It lives in [`memory/`](../../examples/instance/memory) on `main`:
+What the bot should know about you and your repos, on every run. It lives in [`memory/`](https://github.com/AndyG-0/agentdiner/tree/main/examples/instance/memory) on `main`:
 
 | File | Who writes it | Sent with |
 |---|---|---|

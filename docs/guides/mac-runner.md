@@ -69,11 +69,11 @@ If something is wrong later, the dashboard says what, with the command to run he
 - **Logs:** `~/agentdiner/state/worker.log`. To restart the worker: `launchctl kickstart -k gui/$(id -u)/agentdiner-worker`.
 - **Registries:** it downloads images without your own logins for them.
 - **To remove it:** remove the runner on the server, then run this on the Mac:
-  ```sh
-  launchctl bootout gui/$(id -u)/agentdiner-worker
-  rm ~/Library/LaunchAgents/agentdiner-worker.plist
-  podman machine stop agentdiner
-  podman machine rm agentdiner
-  umount ~/agentdiner/secrets/memory
-  rm -rf ~/agentdiner
-  ```
+    ```sh
+    launchctl bootout gui/$(id -u)/agentdiner-worker
+    rm ~/Library/LaunchAgents/agentdiner-worker.plist
+    podman machine stop agentdiner
+    podman machine rm agentdiner
+    umount ~/agentdiner/secrets/memory
+    rm -rf ~/agentdiner
+    ```

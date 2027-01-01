@@ -2,18 +2,18 @@
 
 1. Invite `octo-bot` as a **Write** collaborator, then accept the invite while signed in as the bot.
 2. Add `[repo."octo-owner/<name>"]` to `repos.toml`:
-   - `setup_cmd` and `test_cmd`: copy them from the repo's CI, leaving out anything that needs Docker,
-     browsers or services. The runner runs `setup_cmd` with a network, then `test_cmd` and `coverage_cmd` in a second
-     container **without** one. That container gets the same checkout and home folder, so installed packages and the
-     caches of uv, npm and pnpm are there. Nothing else is kept: no exported variables, no current folder;
-   - does `test_cmd` download something itself, such as with `uvx` or `uv run --with`? Fetch it in `setup_cmd` too, with
-     the same version (`uvx ruff@0.17.7 --version`, `uv run --with pytest-cov true`);
-   - `test_network = true`: only for tests that need the internet. Everything then runs in one container with a network;
-   - `egress`: hosts that this repo's runs need and the built-in list doesn't have, see
-     [What a run may reach](../reference/network.md);
-   - `allowed_tools`: start from the Python or Node set listed at the top of `repos.toml`. After some runs, the
-     [Metrics](../reference/metrics.md) page lists what agents tried and weren't allowed to use;
-   - `priority`: optional, see [Repo priority](../guides/tasks.md#repo-priority).
+    - `setup_cmd` and `test_cmd`: copy them from the repo's CI, leaving out anything that needs Docker,
+        browsers or services. The runner runs `setup_cmd` with a network, then `test_cmd` and `coverage_cmd` in a second
+        container **without** one. That container gets the same checkout and home folder, so installed packages and the
+        caches of uv, npm and pnpm are there. Nothing else is kept: no exported variables, no current folder;
+    - does `test_cmd` download something itself, such as with `uvx` or `uv run --with`? Fetch it in `setup_cmd` too, with
+        the same version (`uvx ruff@0.17.7 --version`, `uv run --with pytest-cov true`);
+    - `test_network = true`: only for tests that need the internet. Everything then runs in one container with a network;
+    - `egress`: hosts that this repo's runs need and the built-in list doesn't have, see
+        [What a run may reach](../reference/network.md);
+    - `allowed_tools`: start from the Python or Node set listed at the top of `repos.toml`. After some runs, the
+        [Metrics](../reference/metrics.md) page lists what agents tried and weren't allowed to use;
+    - `priority`: optional, see [Repo priority](../guides/tasks.md#repo-priority).
 3. Optional: check the test gate with a `--no-publish` run of a tiny code issue against that repo.
 
 ## New project repos

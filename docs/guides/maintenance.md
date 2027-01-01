@@ -48,12 +48,13 @@ left**. It uses the window's leftover capacity, which would otherwise expire.
 - **What it reads** (from a read-only folder): the run log, the bot's PRs with your review comments and whether
   you merged or closed them, the queue's issues, and its previous dream notes.
 - **What it writes:** a journal entry in `dreams/<date>.md` on `runner-data`, covering:
-  - what happened;
-  - what your reviews are telling it;
-  - exact suggested edits to prompts, maintenance items and test commands;
-  - up to 3 ideas.
+    - what happened;
+    - what your reviews are telling it;
+    - exact suggested edits to prompts, maintenance items and test commands;
+    - up to 3 ideas.
 
-  It also files up to 3 `proposed` + `dream` issues.
+    It also files up to 3 `proposed` + `dream` issues.
+
 - **What it can't do:** change anything. Its suggestions take effect only if you apply them, or relabel a
   proposal `ready`. The exception is a low-risk proposal for a repo, which is queued by itself (see
   [Proposals](tasks.md#proposals)).

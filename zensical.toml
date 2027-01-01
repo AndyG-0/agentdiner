@@ -1,0 +1,68 @@
+# The documentation site, https://andyg-0.github.io/agentdiner/. .github/workflows/docs.yml builds and publishes it.
+# To see it here: uvx zensical==0.1.8 serve
+[project]
+site_name = "agentdiner"
+site_description = "A self-hosted queue that runs coding agents on your GitHub tasks and opens pull requests"
+site_url = "https://andyg-0.github.io/agentdiner/"
+repo_url = "https://github.com/AndyG-0/agentdiner"
+repo_name = "AndyG-0/agentdiner"
+docs_dir = "docs"
+strict = true  # a link to a page or heading that isn't there fails the build
+
+# In the order of docs/manual.md. Each page's own title is used. test_docs.py checks that none is missing.
+nav = [
+  { "Home" = "index.md" },
+  { "Getting started" = [
+    "getting-started/how-it-works.md",
+    "getting-started/server-setup.md",
+    "getting-started/first-run.md",
+    "getting-started/add-a-repo.md",
+  ] },
+  { "Guides" = [
+    "guides/tasks.md",
+    "guides/pausing.md",
+    "guides/pull-requests.md",
+    "guides/maintenance.md",
+    "guides/standards.md",
+    "guides/release-channels.md",
+    "guides/memory.md",
+    "guides/previews.md",
+    "preview-server-setup.md",
+    "guides/dashboard.md",
+    "guides/mcp-servers.md",
+    "guides/add-a-cli.md",
+    "guides/write-a-cli-adapter.md",
+    "guides/model-server.md",
+    "guides/more-runners.md",
+    "guides/windows-runner.md",
+    "guides/mac-runner.md",
+    "guides/fix-a-runner.md",
+    "guides/operate.md",
+  ] },
+  { "Reference" = [
+    "reference/safety-model.md",
+    "reference/configuration.md",
+    "reference/agent-clis.md",
+    "reference/network.md",
+    "reference/task-storage.md",
+    "reference/logs.md",
+    "reference/metrics.md",
+    "reference/api.md",
+    "reference/development.md",
+    "reference/open-questions.md",
+  ] },
+  { "All pages" = "manual.md" },
+]
+
+[project.theme]
+features = ["navigation.tabs", "navigation.top", "content.code.copy"]
+
+[[project.theme.palette]]
+scheme = "default"
+toggle.icon = "lucide/sun"
+toggle.name = "Switch to dark mode"
+
+[[project.theme.palette]]
+scheme = "slate"
+toggle.icon = "lucide/moon"
+toggle.name = "Switch to light mode"

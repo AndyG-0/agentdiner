@@ -16,6 +16,7 @@ bot's own repos), and starts a **follow-up** on the PR's existing branch when:
 | **Coverage** is below the repo's floor, or dropped more than `coverage_max_drop` | The numbers, the floor and the base | Once per commit, 2 fixes |
 
 What happens next:
+
 - The agent commits on top of the PR branch. The runner checks that the old head is still an ancestor (no rewritten
   history), applies the workflow-file rule and the clean test re-run, then pushes without force. A follow-up that
   changes workflows is held on the PR's queue issue first, and goes to the same PR once you add `approve-workflows`.
@@ -42,6 +43,7 @@ What happens next:
   If only medium and low findings are left, you can also merge the PR as it is.
 
 Controls:
+
 - **Stop follow-ups on one PR:** convert it to a draft. Mark it ready for review again, or add `ready` to its issue, to resume.
 - **Outside the burn window:** follow-ups and reviews on open PRs run at any time, all week. Only new tasks, maintenance
   and re-runs of issues without an open PR wait for the window. To limit what this uses, set `reserve_pct` in `[cli.claude.window]`:
@@ -85,6 +87,7 @@ What is left then depends on the severity:
 
 If the follow-up itself fails (its tests fail, or it has a question), the PR waits for your reply. Until the findings
 are answered and checked, the PR stays `cq:testing` and never merges by itself.
+
 - **Security findings on a public repo:** the PR review shows only their severity. The details go to the PR's queue
   issue, or a new issue in the private queue repo.
 
@@ -110,66 +113,69 @@ A review never runs on a draft. It runs before new work and doesn't wait for the
 The goal: you read closely only what's risky, and the rest takes a minute or merges itself.
 
 - **Risk** on every bot PR, as a `risk:*` label and the first line of the Confidence comment, with the reasons.
-  It comes from facts, not opinion:
-  - **High:** auth, sessions, secrets, migrations, CI workflows, Dockerfiles, compose, infra or `.preview/`, or
-    over 800 changed lines outside lock files, or a high finding from the review or the security scan.
-  - **Medium:** a dependency manifest, over 250 lines or 20 files, code changed with no test changed, or
-    medium review findings. Also over 800 lines when it is the lock files that make it that long.
-  - **Low:** docs, tests or lock files only, or a small code change with tests.
+    It comes from facts, not opinion:
+    - **High:** auth, sessions, secrets, migrations, CI workflows, Dockerfiles, compose, infra or `.preview/`, or
+        over 800 changed lines outside lock files, or a high finding from the review or the security scan.
+    - **Medium:** a dependency manifest, over 250 lines or 20 files, code changed with no test changed, or
+        medium review findings. Also over 800 lines when it is the lock files that make it that long.
+    - **Low:** docs, tests or lock files only, or a small code change with tests.
 
-  The reviewer also rates it and can raise the level, never lower it.
+    The reviewer also rates it and can raise the level, never lower it.
+
 - **The review brief**, in the Confidence comment: what changed in up to 3 bullets, the 1 to 3 places worth your
   look (linked to the line), and what nobody checked. The gates table under it says what was verified.
 - **Auto-merge, by kind of work.** `[automerge.levels]` in `config.toml` sets a level for every repo:
 
-  | Key | PRs from | Now |
-  |---|---|---|
-  | `features` | issues you wrote, or approved from anyone but the bot | `off` |
-  | `bugs` | the same, with the `bug` label (add it yourself: the issue form doesn't) | `low` |
-  | `proposals` | issues the bot filed itself, bundles included | `low` |
-  | `maintenance` | maintenance items without their own line | `medium` |
-  | an item id, e.g. `deps-dependabot`, `deps-audit` | that `mode: pr` item of `MAINTENANCE.md` | `medium` |
-  | `memory` | the bot's lessons (see [Memory](memory.md)) | `low` |
+    | Key | PRs from | Now |
+    |---|---|---|
+    | `features` | issues you wrote, or approved from anyone but the bot | `off` |
+    | `bugs` | the same, with the `bug` label (add it yourself: the issue form doesn't) | `low` |
+    | `proposals` | issues the bot filed itself, bundles included | `low` |
+    | `maintenance` | maintenance items without their own line | `medium` |
+    | an item id, e.g. `deps-dependabot`, `deps-audit` | that `mode: pr` item of `MAINTENANCE.md` | `medium` |
+    | `memory` | the bot's lessons (see [Memory](memory.md)) | `low` |
 
-  In `repos.toml`, `auto_merge = { features = "low" }` overrides only the kinds it names, and `auto_merge = "low"`
-  covers every PR of that repo. The repo goes before the global levels, so its `maintenance = "off"` also stops its
-  dependency PRs. Repos in the bot's own namespace never auto-merge. The Confidence comment names the setting that
-  held a PR back. PRs left to you still count toward the cap on open PRs below.
+    In `repos.toml`, `auto_merge = { features = "low" }` overrides only the kinds it names, and `auto_merge = "low"`
+    covers every PR of that repo. The repo goes before the global levels, so its `maintenance = "off"` also stops its
+    dependency PRs. Repos in the bot's own namespace never auto-merge. The Confidence comment names the setting that
+    held a PR back. PRs left to you still count toward the cap on open PRs below.
 
-  The levels: `"off"`; `"trivial"` merges docs, tests or lock file-only PRs; `"low"` merges any low-risk
-  PR; `"medium"` (or `"med"`) also merges medium-risk PRs and accepts medium review findings; `"high"` merges any
-  risk level. A high finding from the review never merges (if it can't be settled, the PR becomes a draft), and riskier
-  PRs wait longer (`quiet_hours_medium` and `quiet_hours_high`, by default 2x and 3x `quiet_hours`). A PR merges only
-  when:
-  - it is all green, e2e included;
-  - it has a clean independent review of its head commit (docs-only PRs skip the review, but never for `memory/`);
-  - it was pushed by the runner;
-  - it doesn't change `runner/`, `prompts/`, `scripts/`, `.github/`, `config.toml`, `repos.toml` or `MAINTENANCE.md`
-    in agentdiner or in your queue repo: merging those changes the runner itself, so you always do it;
-  - it doesn't change your queue repo's `memory/`, unless it is the memory PR and changes only lessons;
-  - it has stayed unchanged, with no comment from you, for `[automerge] quiet_hours` (24; 48 for medium, 72 for high;
-    `quiet_hours_memory`, 4, for the memory PR).
+    The levels: `"off"`; `"trivial"` merges docs, tests or lock file-only PRs; `"low"` merges any low-risk
+    PR; `"medium"` (or `"med"`) also merges medium-risk PRs and accepts medium review findings; `"high"` merges any
+    risk level. A high finding from the review never merges (if it can't be settled, the PR becomes a draft), and riskier
+    PRs wait longer (`quiet_hours_medium` and `quiet_hours_high`, by default 2x and 3x `quiet_hours`). A PR merges only
+    when:
 
-  The Confidence comment says when it will merge. `cq:hold`, a comment or making it a draft stops it. It merges
-  with `--match-head-commit`, and says so on the PR; the queue issue then closes as usual.
+    - it is all green, e2e included;
+    - it has a clean independent review of its head commit (docs-only PRs skip the review, but never for `memory/`);
+    - it was pushed by the runner;
+    - it doesn't change `runner/`, `prompts/`, `scripts/`, `.github/`, `config.toml`, `repos.toml` or `MAINTENANCE.md`
+        in agentdiner or in your queue repo: merging those changes the runner itself, so you always do it;
+    - it doesn't change your queue repo's `memory/`, unless it is the memory PR and changes only lessons;
+    - it has stayed unchanged, with no comment from you, for `[automerge] quiet_hours` (24; 48 for medium, 72 for high;
+        `quiet_hours_memory`, 4, for the memory PR).
+
+    The Confidence comment says when it will merge. `cq:hold`, a comment or making it a draft stops it. It merges
+    with `--match-head-commit`, and says so on the PR; the queue issue then closes as usual.
+
 - **A cap on open PRs:** a `ready` code issue waits while its repo has `max_open_prs_per_repo_issues` (4) open bot
   PRs. Merging or closing one lets the next start. `run-now` skips the cap, and research and plans aren't capped.
 - **Grouped dependency updates:** `deps-dependabot` runs weekly and combines the open Dependabot PRs (up to 10)
   into one bot PR, listing the ones it supersedes. It leaves out GitHub Actions bumps, because a maintenance run may
   not change workflows: merge those Dependabot PRs yourself.
 - **The digest:** one pinned queue issue, labelled `digest`, lists every bot PR by what it needs from you:
-  - **Needs you:** blocked, e2e stuck or drafts.
-  - **Ready for review:** lowest risk first, with when each would merge itself.
-  - **Still testing.**
-  - **Waiting for the cap:** the queue issues held back by it.
-  - **Proposals waiting for you:** every bot proposal not yet approved, grouped by repo (up to 15 each), each with a
-    checkbox. **Tick one to queue it.** Tick a repo's last box ("close the proposals above that I didn't tick") to
-    close that repo's unticked ones. Ticking works from the GitHub mobile app. The runner acts on it at its next run,
-    but only when the digest's latest edit is yours (checked with GitHub's `editor` field, not the body text) and newer
-    than the last edit it handled. Someone else's edit, or the bot's own, does nothing. An approval is recorded with a
-    hash of the proposal's text (`state/digest-approved.json`), like a `ready` label you added, so editing the
-    proposal afterwards cancels it.
+    - **Needs you:** blocked, e2e stuck or drafts.
+    - **Ready for review:** lowest risk first, with when each would merge itself.
+    - **Still testing.**
+    - **Waiting for the cap:** the queue issues held back by it.
+    - **Proposals waiting for you:** every bot proposal not yet approved, grouped by repo (up to 15 each), each with a
+        checkbox. **Tick one to queue it.** Tick a repo's last box ("close the proposals above that I didn't tick") to
+        close that repo's unticked ones. Ticking works from the GitHub mobile app. The runner acts on it at its next run,
+        but only when the digest's latest edit is yours (checked with GitHub's `editor` field, not the body text) and newer
+        than the last edit it handled. Someone else's edit, or the bot's own, does nothing. An approval is recorded with a
+        hash of the proposal's text (`state/digest-approved.json`), like a `ready` label you added, so editing the
+        proposal afterwards cancels it.
 
-  It is edited every run. Once a day after `[digest] hour` (8, in the time zone of the weekly `reset`), it gets a short
-  comment if the list changed, so GitHub notifies you, by email if you have that on. Records:
-  `state/automerge.json`, `state/digest.json`, `state/capped.json`.
+    It is edited every run. Once a day after `[digest] hour` (8, in the time zone of the weekly `reset`), it gets a short
+    comment if the list changed, so GitHub notifies you, by email if you have that on. Records:
+    `state/automerge.json`, `state/digest.json`, `state/capped.json`.

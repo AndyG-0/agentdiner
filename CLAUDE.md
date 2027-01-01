@@ -80,6 +80,7 @@ README's install steps. `install-test.yml` runs it on PRs that change those, and
   [Write a CLI adapter](docs/guides/write-a-cli-adapter.md) goes through the steps.
 - **Docs:** the user manual is the pages under `docs/`, listed in `docs/manual.md`. A behaviour change updates its page in the
   same PR. A new problem id of a runner gets its entry in `docs/guides/fix-a-runner.md` (`test_docs.py` checks that, and all links).
+  A new page also goes in `zensical.toml`, the site's menu. In `docs/`, indent nested lists by four spaces.
 
 ## Gotchas
 

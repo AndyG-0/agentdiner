@@ -25,7 +25,7 @@ It goes through these steps, and you can stop and run it again at any time:
 |---|---|
 | The server | Fix each line with `FAIL`. |
 | The bot | Create a free GitHub account with 2FA for it. Paste a **classic PAT with the `repo` scope only**: fine-grained tokens can't reach repos where the bot is only a collaborator. Don't grant `workflow`, `delete_repo` or `admin:*`. |
-| Your queue repo | Create an empty **private** repo and invite the bot with **Write** access. Setup accepts the invitation and fills the repo from [`examples/instance/`](../../examples/instance). If the repo has a `config.toml` already, that one is used. |
+| Your queue repo | Create an empty **private** repo and invite the bot with **Write** access. Setup accepts the invitation and fills the repo from [`examples/instance/`](https://github.com/AndyG-0/agentdiner/tree/main/examples/instance). If the repo has a `config.toml` already, that one is used. |
 | Your repos | Name them and invite the bot to each. Setup accepts the invitations. |
 | The agent's login | Run `claude setup-token` on your own computer and put the token on the server with the command that setup shows. Setup never asks for it. |
 | The rest | Setup builds the image, installs the units, shows a dry run, and turns on the timer with the queue paused (`<home>/PAUSE`). |
@@ -35,6 +35,7 @@ command to `~/.local/bin/agentdiner`.
 
 **3. More secrets** (optional, in `<home>/secrets/`, dir mode 700, files mode 600). Setup writes `gh-bot.env`
 (`GH_TOKEN=<bot PAT>`), and you write `claude.env` (`CLAUDE_CODE_OAUTH_TOKEN=<token>`, never with an `ANTHROPIC_API_KEY`).
+
 - `claude-api.env`: to pay by API key instead, see [Several agent CLIs](../reference/agent-clis.md).
 - `codex/`, `opencode/`, `agy/`: written by `agentdiner login <name>`, see
   [Codex, OpenCode and agy](../reference/agent-clis.md#codex-opencode-and-agy).

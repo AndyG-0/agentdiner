@@ -4,7 +4,7 @@ Two checkouts on the server make up the runner:
 
 | Folder | Repo | What it holds |
 |---|---|---|
-| `/srv/claude-runner/queue` | Your private queue repo, the *instance* | `config.toml`, `repos.toml`, `memory/`, the `PAUSE` and `BURN_NOW` files. Start from [`examples/instance/`](../../examples/instance). |
+| `/srv/claude-runner/queue` | Your private queue repo, the *instance* | `config.toml`, `repos.toml`, `memory/`, the `PAUSE` and `BURN_NOW` files. Start from [`examples/instance/`](https://github.com/AndyG-0/agentdiner/tree/main/examples/instance). |
 | `/srv/claude-runner/app` | agentdiner | The code, the prompts, and the default `MAINTENANCE.md` and `STANDARDS.md` |
 
 You edit the instance on GitHub (from the phone if you like). The server pulls its `main` before every run and between

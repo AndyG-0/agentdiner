@@ -17,7 +17,7 @@ version = "1.6.6"
 model = ""           # as the CLI itself calls the model
 ```
 
-The [example config](../../examples/instance/config.toml) has a section for each, with the version it was tried with. Each CLI
+The [example config](https://github.com/AndyG-0/agentdiner/blob/main/examples/instance/config.toml) has a section for each, with the version it was tried with. Each CLI
 names its models differently:
 
 | CLI | Where to find the name |
