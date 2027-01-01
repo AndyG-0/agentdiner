@@ -70,6 +70,10 @@ If it stays offline, look at its log: `journalctl --user -u agentdiner-worker -n
 the cause is a firewall on the server (TCP port 18090), or a server address that changed: then remove the runner, add it again
 and join with the new code. A Mac's worker runs only while its user is signed in, and WSL only after you signed in to Windows.
 
+**On a Mac, the log says `No route to host`,** but the hub opens in a browser there: macOS keeps the worker off your local
+network. Allow Python under System Settings → Privacy & Security → Local Network. If it is allowed already, turn it off and on
+again and restart the Mac. Starting only the worker again may not be enough.
+
 ## Job
 
 The last task didn't fail because of its tests or the model, but because this machine couldn't run it. The problem has the

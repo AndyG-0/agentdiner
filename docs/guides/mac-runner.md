@@ -35,7 +35,8 @@ The code works once, for 15 minutes. If the server has a firewall for incoming c
 ```
 It checks the Mac first. If something is missing, it says what; fix that and run it again with the same code. If macOS asks
 whether `python3` may find devices on your local network, allow it: that is how it reaches the hub. You find it later under
-System Settings → Privacy & Security → Local Network.
+System Settings → Privacy & Security → Local Network. If the worker's log says `No route to host` although Python is allowed
+there, see [Offline](fix-a-runner.md#offline).
 
 The worker then gets the hub's version and builds the agent's image, which takes a while the first time. To watch it:
 `tail -f ~/agentdiner/state/worker.log`.
