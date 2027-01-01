@@ -123,6 +123,7 @@ export function cliState(c: Cli): [string, Tone] {
     case "cooldown": return [`${capital(c.reason)}, until ${clock(c.until)}`, "warn"];
     case "paused": return ["Paused", "warn"];
     case "login": return ["Not signed in on the server", "bad"];
+    case "server": return ["Its model server doesn't answer", "bad"];
     case "off": return [c.switched ? "Off" : "Off in config.toml", ""];
   }
 }

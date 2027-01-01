@@ -246,7 +246,8 @@ def suggestion(host: str, port: int, lan: bool) -> str:
 
 
 def mcp_rules(servers: dict[str, dict]) -> list[str]:
-    """The addresses of the MCP servers that are not a program in the container. These may be on the home network."""
+    """The addresses of the MCP servers that are not a program in the container, and of the owner's own model server. These
+    may be on the home network."""
     out = []
     for server in servers.values():
         with contextlib.suppress(ValueError):

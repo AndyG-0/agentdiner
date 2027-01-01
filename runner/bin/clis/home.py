@@ -5,7 +5,7 @@ read-only, and two runs can't each have a copy. Each CLI has a folder in secrets
 
   secrets/<name>/login.json   the login. Written by `agentdiner login <name>`, and after a run that renewed it
   secrets/<name>/home/        the CLI's own folder (~/.codex and the like) while a run is on, with a copy of the login
-  secrets/<name>/home.sha     which login that copy was made from
+  secrets/<name>/home.sha     which login that copy was made from. None for a run without a login (server.py)
 
 The agent can read the login, as with every CLI, and can also write anything into its home. So nothing but the login is
 taken back from there, and only if it still looks like one. The rest is deleted after the run.
@@ -26,7 +26,8 @@ import tempfile
 from collections.abc import Iterator
 from pathlib import Path
 
-from .base import Cli, LoginError
+from . import server
+from .base import Cli, LoginError, ServerDown
 
 log = logging.getLogger("queue")
 MAX_LOGIN = 1_000_000  # bytes
@@ -109,24 +110,33 @@ class HomeCli(Cli):
 
     @contextlib.contextmanager
     def ready(self, secrets: Path, cfgdir: Path) -> Iterator[None]:
-        if problem := self.login_problem(secrets):
+        own = server.read(cfgdir)
+        if own and (down := server.problem(own["url"], now=True)):
+            raise ServerDown(f"{self.label}: {down[0]}")
+        if not own and (problem := self.login_problem(secrets)):
             raise LoginError(problem)
         folder = secrets / self.name
+        folder.mkdir(mode=0o700, parents=True, exist_ok=True)
         lock = os.open(folder / "lock", os.O_RDWR | os.O_CREAT | os.O_CLOEXEC, 0o600)
         try:
             try:
                 fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
             except BlockingIOError:
-                raise LoginError(f"another run is using {self.label}'s login") from None
+                raise LoginError(f"another run is using {self.label} here") from None
             home = folder / "home"
             self._finish(secrets)  # after a run that was cut off with the server
             if os.path.lexists(home):  # never start with what an agent left there
                 raise LoginError(f"{home} can't be deleted")
-            login = self.login_file(secrets).read_bytes()
-            _write(folder / "home.sha", _sha(login).encode())
+            if own:
+                (folder / "home.sha").unlink(missing_ok=True)
+                login = b""
+            else:
+                login = self.login_file(secrets).read_bytes()
+                _write(folder / "home.sha", _sha(login).encode())
             home.mkdir(mode=0o700)
             try:
-                _write(home / self.login_at, login)
+                if login:
+                    _write(home / self.login_at, login)
                 self.home_files(home, cfgdir)
                 yield
             finally:
@@ -146,6 +156,8 @@ class HomeCli(Cli):
         _remove(home)
 
     def _take_back(self, secrets: Path, home: Path) -> None:
+        if not (secrets / self.name / "home.sha").exists():
+            return  # the run had no login, so this one is the agent's
         file = self.login_file(secrets)
         old, new = file.read_bytes(), _read_inside(home, self.login_at)
         if new is None or new == old:

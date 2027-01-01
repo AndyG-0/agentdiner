@@ -35,6 +35,8 @@ from collections.abc import Iterator
 from pathlib import Path
 from typing import TYPE_CHECKING
 
+from . import server
+
 if TYPE_CHECKING:
     from .routing import Setup
 
@@ -43,6 +45,11 @@ OVER_BUDGET = "error_max_budget_usd"  # a result's subtype: it stopped at Launch
 
 class LoginError(RuntimeError):
     """The CLI's login can't be used for a run now. The text says why."""
+
+
+class ServerDown(LoginError):
+    """The CLI needs no login, but the owner's own model server (server.py) doesn't answer this machine. For the queue it is
+    the same: the CLI can't work here for now, and the task isn't to blame."""
 
 
 @dataclasses.dataclass(frozen=True)
@@ -74,7 +81,7 @@ class Cli:
     secret_env: tuple[
         str, ...
     ] = ()  # environment variables with its login: never passed on, see SECRET_ENV in runner.py
-    can: frozenset[str] = frozenset()  # resume, mcp, no_tools, turn_cap, limit_report, permission_rules, cost
+    can: frozenset[str] = frozenset()  # resume, mcp, no_tools, turn_cap, limit_report, permission_rules, cost, server
     hosts: tuple[str, ...] = ()  # what it has to reach for its AI service, whatever its settings: see reaches()
     login_over: re.Pattern[str] | None = None  # what its errors say when the login has ended
     reads_pages = False  # whether pages() can tell what its reader fetches
@@ -93,6 +100,8 @@ class Cli:
     def problem(self, secrets: Path, setup: Setup) -> tuple[str, str] | None:
         """Why it can't work on this machine with these settings, and how the owner fixes that. None if it is ready, as far
         as a look at the files here can tell."""
+        if setup.server:
+            return server.problem(setup.server["url"])
         key = setup.auth == "api_key"
         why = self.login_problem(secrets, key)
         return (why, self.login_help(secrets, key)) if why else None
@@ -127,7 +136,8 @@ class Cli:
 
     @contextlib.contextmanager
     def ready(self, secrets: Path, cfgdir: Path) -> Iterator[None]:
-        """Around the run: what login_args() mounts has to exist meanwhile. LoginError if it can't."""
+        """Around the run: what login_args() mounts has to exist meanwhile. LoginError if it can't. For a run on the owner's
+        own model server, /cfg has its settings (server.read()), and there is no login."""
         yield
 
     def home_args(self, home: Path, at: str) -> list[str]:
@@ -180,6 +190,10 @@ class Cli:
     def stuck(self, line: str) -> bool:
         """Whether this line on stderr says that the CLI now waits for a usage limit to end, which can take days. The
         runner stops it then. Only if `watched`."""
+        return False
+
+    def no_server(self, code: int | None, out: str, err: str) -> bool:
+        """Whether a run on the owner's own model server failed because that stopped answering. `out`: last_result()'s."""
         return False
 
     def read(self, stream: Path, words: tuple[str, ...] = ()) -> Iterator[dict]:

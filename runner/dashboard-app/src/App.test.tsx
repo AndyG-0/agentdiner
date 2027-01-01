@@ -590,6 +590,14 @@ describe("signed in", () => {
     expect(server.posts().map((p) => p.path)).toEqual(["/clis/codex/clear-cooldown", "/clis/claude/pause"]);
   });
 
+  test("Settings shows a CLI with the owner's own model server", async () => {
+    serve({"GET /status": status({clis: [cli({name: "opencode", label: "OpenCode", state: "server", auth: "none"})]})});
+    open("#/settings");
+    const row = within(await screen.findByRole("listitem", {name: "OpenCode"}));
+    expect(row.getByText("Its model server doesn't answer")).toBeTruthy();
+    expect(row.getByText("your own model server")).toBeTruthy();
+  });
+
   test("Settings turns a CLI on and off, and says what follows", async () => {
     const codex = cli({name: "codex", label: "Codex", state: "off"});
     const claude = cli({state: "off", switched: true, note: "While it is off, messages wait."});

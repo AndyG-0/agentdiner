@@ -588,6 +588,8 @@ class Dashboard:
                 return f"{what} waits until you resume {held['cli']} in Settings."
             if held.get("reason") == clis.routing.LOGIN_ENDED:
                 return f"{what} waits until you log in to {held['cli']} again on the server."
+            if held.get("reason") == clis.routing.SERVER_DOWN:
+                return f"{what} waits until {held['cli']}'s model server answers again."
             return f"{what} waits for a {held['cli']} usage limit: {cooling}."
         reserve = self.probe.reserve_reason(now)  # work on open PRs doesn't wait for the burn window
         if reserve and not (burning or todo.get("urgent")):
@@ -809,6 +811,8 @@ class Dashboard:
             return f"when you resume {held['cli']}"
         if held and held["reason"] == clis.routing.LOGIN_ENDED:
             return f"when you log in to {held['cli']} again on the server"
+        if held and held["reason"] == clis.routing.SERVER_DOWN:
+            return f"when {held['cli']}'s model server answers again"
         return f"when the {held['cli'] if held else 'CLI'} usage limit ends"
 
     def cli_held(self, name: str, now: dt.datetime) -> tuple[str, str, str] | None:
@@ -830,7 +834,7 @@ class Dashboard:
         if not setup.enabled:
             return "off", "", ""
         if not probe.logged_in(name):
-            return "login", "", ""
+            return "server" if setup.server else "login", "", ""
         if held := self.cli_held(name, now):
             return held
         if why := probe.reserve_of(name, now):
@@ -899,7 +903,10 @@ class Dashboard:
         said = f"{label} is {'on' if goes else 'off'}{', as config.toml says' if on is None else ''}."
         if not goes:
             return f"{said} A task that it is working on finishes first."
-        return said if self.probe.logged_in(name) else f"{said} It has no login on this server yet."
+        if self.probe.logged_in(name):
+            return said
+        why = "Its model server doesn't answer now." if found[name].server else "It has no login on this server yet."
+        return f"{said} {why}"
 
     def cli_tests(self, cli: str, now: dt.datetime) -> list[dict]:
         """What came of "Test on all runners", for each runner there is."""

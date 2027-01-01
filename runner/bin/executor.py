@@ -81,6 +81,7 @@ class AgentJob:
     prompt: str
     egress: Egress | None = None  # None: an ordinary network
     mcp: Any = field(default_factory=mcp_servers.RunConfig, repr=False)  # holds secrets
+    server: bool = False  # it uses the owner's own model server, and no login: /cfg says where that is
 
 
 @dataclass(frozen=True)
@@ -185,7 +186,8 @@ class LocalExecutor:
 
     def run_agent(self, job: AgentJob, folders: Folders, stream: Path, owner: Owner | None = None) -> AgentRun:
         """`stream`: the file that gets the agent's output as it is written. `owner`: who can allow more meanwhile.
-        ExecutorError if its gate didn't start, clis.LoginError if its login can't be used."""
+        ExecutorError if its gate didn't start, clis.LoginError if its login can't be used, or
+        clis.ServerDown."""
         cli, name = clis.get(job.cli), f"cq-{job.id}"
         cmd = self.agent_command(job, folders)
         with self.gate(name, job.image, job.egress, cli, owner, stream) as net, cli.ready(self.secrets, folders.cfg):

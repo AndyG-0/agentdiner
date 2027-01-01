@@ -137,7 +137,8 @@ class RemoteExecutor:
         error = done.get("error")
         if isinstance(error, dict):
             text = f"On runner {self.name}: {error.get('text')}"
-            raise clis.LoginError(text) if error.get("kind") == "login" else X.ExecutorError(text)
+            kinds = {"login": clis.LoginError, "server": clis.ServerDown}
+            raise kinds.get(str(error.get("kind")), X.ExecutorError)(text)
         return done
 
     def take_commits(self, clone: Path, bundle: Path, heads: object) -> None:

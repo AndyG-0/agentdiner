@@ -153,7 +153,7 @@ class Job:
                 self.worker.failed = ""
             except clis.LoginError as e:
                 self.worker.tell_at = 0.0
-                done = {"error": {"kind": "login", "text": str(e)}}
+                done = {"error": {"kind": "server" if isinstance(e, clis.ServerDown) else "login", "text": str(e)}}
             except (Gone, W.Down):
                 raise
             except Exception as e:  # noqa: BLE001  (the hub has to hear of it)
@@ -171,7 +171,8 @@ class Job:
     def agent(self) -> dict:
         job = self.job
         assert isinstance(job, X.AgentJob)
-        if problem := clis.get(job.cli).login_problem(self.worker.local.secrets, job.api_key):
+        cli = clis.get(job.cli)
+        if not job.server and (problem := cli.login_problem(self.worker.local.secrets, job.api_key)):
             raise clis.LoginError(problem)  # the hub gives the task to another runner
         W.unpack_folders(self.folder / "input", self.folder)
         (self.folder / "input").unlink()

@@ -3088,9 +3088,10 @@
               "cooldown",
               "paused",
               "login",
+              "server",
               "off"
             ],
-            "description": "window: outside its burn window. reserve: its usage reserve is reached. cap: its daily spend cap is. login: it has no login on the server. off: turned off, see `switched`."
+            "description": "window: outside its burn window. reserve: its usage reserve is reached. cap: its daily spend cap is. login: it has no login on the server. server: its model server doesn't answer. off: turned off, see `switched`."
           },
           "until": {
             "type": "string",
@@ -3111,8 +3112,10 @@
             "type": "string",
             "enum": [
               "subscription",
-              "api_key"
-            ]
+              "api_key",
+              "none"
+            ],
+            "description": "none: it uses the owner's own model server."
           },
           "model": {
             "type": "string"

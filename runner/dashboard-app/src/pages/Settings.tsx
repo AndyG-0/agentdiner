@@ -52,7 +52,7 @@ function Clis() {
               <div>{c.label} {!c.tested && <span className="tag">Experimental</span>}</div>
               <div className="meta">
                 <Tone tone={tone}>{text}</Tone>{c.model && <span>{c.model}</span>}{c.version && <span>version {c.version}</span>}
-                <span>{c.auth === "api_key" ? "API key" : "subscription"}</span>
+                <span>{{api_key: "API key", subscription: "subscription", none: "your own model server"}[c.auth]}</span>
                 {c.cap !== null && <span>${(c.spent ?? 0).toFixed(2)} of ${c.cap.toFixed(2)} spent today</span>}
               </div>
               {c.note && <p className="quiet">{c.note}</p>}
