@@ -36,6 +36,9 @@ function Clis() {
   const {busy, said, send} = useSend();
   const act = (name: string, action: "pause" | "resume" | "clear-cooldown" | "test" | "turn-on" | "turn-off" | "use-config") =>
     void send(() => request("post", "/clis/{name}/{action}", {params: {name, action}}));
+  /** A runner that is offline can keep its test waiting for hours. That doesn't hold up a new one for the others. */
+  const testing = (c: Schemas["Cli"]) => c.tests.some((t) => t.state === "waiting"
+    && query.data?.runners.find((r) => r.name === t.runner)?.state !== "offline");
   return (
     <section className="card">
       <h2>Agent CLIs</h2>
@@ -73,7 +76,7 @@ function Clis() {
               </div>
               <Tests cli={c} />
               <div className="bar">
-                <button type="button" disabled={busy || c.tests.some((t) => t.state === "waiting")} onClick={() => act(c.name, "test")}>
+                <button type="button" disabled={busy || testing(c)} onClick={() => act(c.name, "test")}>
                   Test {c.label} on {c.tests.length > 1 ? "all runners" : "this server"}
                 </button>
               </div>

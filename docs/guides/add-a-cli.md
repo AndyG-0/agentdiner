@@ -86,8 +86,8 @@ the list. See [Fix a runner](fix-a-runner.md#login).
 A login can exist and still not work. **Settings → Agent CLIs → Test** in the dashboard has every runner answer one short
 prompt with that CLI, in the same container and with the same network rules as a task. Each runner does it before its next
 task, also during a pause, and a CLI that is off can be tested too. You then see for each runner whether it works, or
-what went wrong and how to fix it. A runner that is offline does it when it is back, for up to 6 hours. A test uses a
-little of your plan, so none runs by itself.
+what went wrong and how to fix it. A runner that is offline does it when it is back, for up to 6 hours. You can
+test the others again in the meantime. A test uses a little of your plan, so none runs by itself.
 
 A CLI is in the agent image as soon as its section has a `version`, also while it is off.
 

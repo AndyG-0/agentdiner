@@ -633,6 +633,21 @@ describe("signed in", () => {
     expect(server.posts().map((p) => p.path)).toEqual(["/clis/codex/test"]);
   });
 
+  test("a test that waits for an offline runner doesn't hold up a new one", async () => {
+    const waits = {runner: "mac", state: "waiting" as const, at: "2026-01-05T10:00:00+00:00", text: "", hint: "", command: ""};
+    const tests = [{...waits, runner: "local", state: "failed" as const}, waits];
+    const runners = (state: "offline" | "ready") => status({clis: [cli({name: "codex", label: "Codex", tests})],
+      runners: [runner(), runner({name: "mac", state})]});
+    const server = serve({"GET /status": runners("offline"), "POST /clis/codex/test": {message: "Each runner tries Codex."}});
+    open("#/settings");
+    await userEvent.click(await button("Test Codex on all runners"));
+    expect(server.posts().map((p) => p.path)).toEqual(["/clis/codex/test"]);
+    cleanup();
+    serve({"GET /status": runners("ready")});
+    open("#/settings");
+    expect((await button("Test Codex on all runners")).hasAttribute("disabled")).toBe(true);
+  });
+
   test("a runner's problems are in Settings with the fix, and Home says that it needs you", async () => {
     const problem = {id: "disk", cli: "", text: "1 GB free for the agent's image", hint: "Free some space", command: ""};
     const offline = {...problem, id: "offline", text: "It doesn't answer."};

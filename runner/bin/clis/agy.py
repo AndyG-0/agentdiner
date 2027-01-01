@@ -22,8 +22,14 @@ MAX_PROMPT = 100_000  # bytes
 class Agy(HomeCli):
     name = "agy"
     label = "Antigravity"
-    # From its own logs, but for the last one, which is where Google renews a login
-    hosts = ("daily-cloudcode-pa.googleapis.com", "aicode.googleapis.com", "oauth2.googleapis.com")
+    # Seen with 1.6.7, which gives no answer without www.googleapis.com (it looks up the account there). It also asks for
+    # play.googleapis.com and lh3.googleusercontent.com, but works without. The last one is where Google renews a login.
+    hosts = (
+        "daily-cloudcode-pa.googleapis.com",
+        "aicode.googleapis.com",
+        "www.googleapis.com",
+        "oauth2.googleapis.com",
+    )
     secret_env = ("GEMINI_API_KEY", "GOOGLE_API_KEY")
     can = frozenset()
     at = "/home/node/.gemini"
