@@ -2521,6 +2521,172 @@ class CleanTestRunTests(unittest.TestCase):
         self.assertIn("cq-coverage app=c.xml", self.calls[1][0][-1])
 
 
+class DefaultBranchTests(unittest.TestCase):
+    """No maintenance PRs for a repo whose default branch fails its own tests, and a slow start for new repos."""
+    NOW = dt.datetime(2026, 12, 19, 12, tzinfo=UTC)
+
+    def setUp(self):
+        self.tmp = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, self.tmp, ignore_errors=True)
+        self.src, self.mirror = self.tmp / "src", self.tmp / "m.git"
+        subprocess.run(["git", "init", "-q", "-b", "main", self.src], check=True)
+        self.commit()
+        subprocess.run(["git", "clone", "-q", "--mirror", self.src, self.mirror], check=True)
+        r = self.r = runner.Runner.__new__(runner.Runner)
+        r.owner, r.bot, r.readonly, r.queue_repo = "octo-owner", "octo-bot", False, "octo-owner/queue"
+        r.cfg, r.logs, r.work = {"limits": {}}, self.tmp / "logs", self.tmp / "work"
+        r.args = type("A", (), {"dry_run": False})()
+        r.items = [runner.MaintItem("lint-fix", 7, "pr", "x"), runner.MaintItem("docs-drift", 7, "pr", "x"),
+                   runner.MaintItem("code-smells", 30, "report", "x")]
+        r.repos = {"o/app": {"test_cmd": "pytest"}}
+        r.repo_cfg = lambda repo: r.repos.get(repo)
+        self.state = {}
+        r.read_json = lambda name, default: json.loads(json.dumps(self.state.get(name, default)))
+        r.write_json = lambda name, data: self.state.__setitem__(name, json.loads(json.dumps(data)))
+        r.open_bot_prs = lambda repo: []
+        r.proposal_cap = lambda: 0
+        r.routed = lambda task, now: True
+        r.default_branch = lambda repo: "main"
+        r.mirror = self.fetch
+        r.comment = mock.Mock()
+        tasks = mock.Mock()
+        patch = mock.patch.object(runner.Runner, "tasks", tasks)
+        patch.start()
+        self.addCleanup(patch.stop)
+        tasks.create.return_value = (77, "url")
+        tasks.view.return_value = {"state": "OPEN", "labels": [{"name": "proposed"}]}
+        self.ok, self.suites = False, []
+        r.suite = lambda task, mirror, ref, logdir, label: self.suites.append(ref) or (self.ok, "1 failed\n")
+
+    def commit(self):
+        subprocess.run(["git", "-C", self.src, "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q",
+                        "--allow-empty", "-m", "x"], check=True)
+
+    def fetch(self, repo):
+        subprocess.run(["git", "-C", self.mirror, "fetch", "-q", "origin"], check=True)
+        return self.mirror
+
+    def pick(self, hours=0):
+        task = self.r.pick_maintenance(self.NOW + dt.timedelta(hours=hours))
+        return task and task.item.id
+
+    def test_red(self):
+        with self.assertLogs(runner.log, "INFO") as logs:
+            self.assertEqual(self.pick(), "code-smells")  # a report needs no passing tests
+        self.assertIn("its default branch fails its own tests at", "\n".join(logs.output))
+        self.assertIn("(#77)", "\n".join(logs.output))
+        self.assertEqual(len(self.suites), 1)
+        (title, body), kw = self.r.tasks.create.call_args
+        self.assertEqual(title, "The default branch of app fails its tests")
+        self.assertEqual(kw["labels"], "proposed,maintenance,bug")
+        self.assertIn("1 failed", body)
+        self.assertTrue(body.startswith(runner.MARKER + runner.PROPOSED_BY))
+        self.assertEqual(runner.parse_issue_repo(body), "o/app")
+
+    def test_the_result_is_kept_per_commit(self):
+        for ok in (False, True):
+            self.ok = ok
+            self.commit()
+            self.suites.clear()
+            self.assertEqual([self.pick(), self.pick(1)], ["lint-fix" if ok else "code-smells"] * 2)
+            self.assertEqual(len(self.suites), 1)
+
+    def test_no_second_issue(self):
+        self.pick()
+        self.commit()
+        self.assertEqual(self.pick(), "code-smells")
+        self.assertEqual(len(self.suites), 2)
+        self.r.tasks.view.return_value = None  # no answer
+        self.commit()
+        self.pick()
+        self.r.tasks.view.return_value = {"state": "CLOSED", "stateReason": "NOT_PLANNED"}
+        self.commit()
+        self.pick()
+        self.assertEqual(self.r.tasks.create.call_count, 1)
+        self.r.tasks.view.return_value = {"state": "CLOSED", "stateReason": "COMPLETED"}  # but it still fails
+        self.commit()
+        self.pick()
+        self.assertEqual(self.r.tasks.create.call_count, 2)
+
+    def test_green_again(self):
+        self.pick()
+        self.commit()
+        self.ok = True
+        self.assertEqual(self.pick(), "lint-fix")
+        self.r.tasks.close.assert_called_once_with(77, "completed", check=False)
+        self.assertNotIn("issue", self.state[runner.DEFAULT_TESTS_FILE]["o/app"])
+        self.ok = False
+        self.commit()
+        self.pick()
+        self.assertEqual(self.r.tasks.create.call_count, 2)
+
+    def test_an_approved_issue_stays(self):
+        self.pick()
+        self.commit()
+        self.ok = True
+        self.r.tasks.view.return_value = {"state": "OPEN", "labels": [{"name": "proposed"}, {"name": "ready"}]}
+        self.pick()
+        self.r.tasks.close.assert_not_called()
+
+    def test_the_same_commit_again_after_a_day(self):
+        self.pick()
+        self.ok = True
+        self.assertEqual(self.pick(23), "code-smells")
+        self.assertEqual(self.pick(25), "lint-fix")
+        self.assertEqual(self.pick(99), "lint-fix")
+        self.assertEqual(len(self.suites), 2)  # a pass isn't looked at again
+
+    def test_an_issue_that_can_not_be_filed(self):
+        self.r.tasks.create.side_effect = runner.RunnerError("no GitHub")
+        self.assertEqual(self.pick(), "code-smells")
+        self.assertTrue(self.r.is_red("o/app"))
+
+    def test_not_tested(self):
+        self.r.repos["o/app"] = {}  # no test_cmd
+        self.assertEqual(self.pick(), "lint-fix")
+        self.r.repos["o/app"] = {"test_cmd": "pytest"}
+        self.r.args.dry_run = True
+        self.assertEqual(self.pick(), "lint-fix")
+        self.r.args.dry_run = False
+        self.r.mirror = mock.Mock(side_effect=runner.RunnerError("no access"))
+        self.assertEqual(self.pick(), "lint-fix")  # the task then says what is wrong
+        self.assertEqual(self.suites, [])
+
+    def test_an_interrupted_run_goes_on(self):
+        self.assertEqual(self.r.pick_maintenance(self.NOW, only=("o/app", "lint-fix")).item.id, "lint-fix")
+        self.assertEqual(self.suites, [])
+
+    def test_features_do_not_wait_for_an_uplift_that_can_not_come(self):
+        self.r.cfg["standards"] = {"enabled": True}
+        gaps = [mock.Mock(fix="pr"), mock.Mock(fix="issue")]
+        self.r.std_debt = lambda repo, now: gaps
+        task = runner.Task("code", "t", "o/app", issue={"number": 1, "body": "", "labels": [], "author": {}})
+        self.assertEqual(self.r.gate_hold(task, self.NOW, {}), gaps)
+        self.pick()
+        self.assertEqual(self.r.gate_hold(task, self.NOW, {}), gaps[1:])
+
+    def start(self, hours=0):
+        """Pick the next item, and begin and finish it, as execute() does."""
+        now = self.NOW + dt.timedelta(hours=hours)
+        self.r.now = lambda: now
+        task = self.r.pick_maintenance(now)
+        if task:
+            self.r.note_sweep(task)
+            self.r.record_rotation(task, "no-op")
+        return task and task.repo
+
+    def test_two_new_repos_a_day(self):
+        self.ok = True
+        self.r.items = self.r.items[:1]
+        self.r.repos = {f"o/{x}": {"test_cmd": "pytest"} for x in ("old", "a", "b", "c", "d", "e")}
+        self.state["rotation.json"] = {"o/old::docs-drift": {"last": "2026-01-01T00:00:00+00:00"},
+                                       "o/c::fixed-issues": {"last": "2026-12-19T00:00:00+00:00"}}
+        self.assertEqual([self.start() for _ in range(4)], ["o/old", "o/a", "o/b", None])
+        self.assertIn("o/a and o/b began", self.r.sweep_wait("o/c", self.NOW))
+        self.assertEqual(self.r.sweep_wait("o/a", self.NOW), "")  # it goes on with its other items
+        self.assertEqual([self.start(25) for _ in range(3)], ["o/c", "o/d", None])
+
+
 class GeneratedSecretsContractTests(unittest.TestCase):
     def test_generated_table(self):
         base = "entry = 'web'\n[expose.web]\nport = 3000\n"
@@ -2801,7 +2967,8 @@ class StandardsRunnerTests(unittest.TestCase):
         self.closed, self.issues = [], []
         r.queue = Path(__file__).resolve().parents[2]
         r.now = lambda: dt.datetime(2026, 12, 19, tzinfo=UTC)
-        r.args = type("A", (), {"task": None, "pr": None})()
+        r.args = type("A", (), {"task": None, "pr": None, "dry_run": False})()
+        r.red_default_branch = lambda task, now: ""  # see DefaultBranchTests
         self.r = r
 
     def test_audit_from_mirror(self):

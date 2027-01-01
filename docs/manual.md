@@ -594,6 +594,14 @@ that are removed when the parent catches up, never moved.
 
 - **Limits:** a repo with `max_open_bot_prs_per_repo` (2) open bot PRs is skipped for PR-mode items until you
   merge or close some. An item whose previous PR is still open isn't repeated.
+- **Failing default branch:** before an item that opens a PR (the standards uplift too), the runner runs the repo's
+  `setup_cmd` and `test_cmd` on its default branch, once per commit. If they fail, the repo gets no maintenance PRs until
+  they pass, and one `proposed` bug issue says what failed. Approve it with `ready` to have it fixed. Reports still run,
+  and missing `fix: pr` standards don't hold features back meanwhile. The same commit is tested again after a day, because
+  the cause can be outside the repo. The runner's log names the skipped repo. Once the tests pass, the issue is closed if
+  you haven't approved it.
+- **New repos:** the first maintenance, including the standards uplift, begins for at most 2 new repos in 24 hours, so that
+  adding several doesn't use up the plan. Your own issues don't wait for this.
 - **Per-repo control:** set `maintenance = [...]` in `repos.toml` to choose items for a repo; `[]` turns it off.
 - **Adding an item:** add a `## <id>` section with `cadence_days` and `mode`. The format is described at the top of
   `MAINTENANCE.md`.
@@ -624,7 +632,7 @@ suite, release channels (edge, optional test, stable) with promotion and generat
 - **Opting out.** Per repo, `standards_na = [...]` marks items that don't fit (➖ in the table), and
   `standards = false` leaves the repo out. `[standards]` in `config.toml` turns the whole thing off.
 - **Onboarding a repo** is then: add it to `repos.toml`. It is audited on the next tick, and the uplift (PR, or issue
-  when workflows are missing) follows at once.
+  when workflows are missing) follows at once, for at most 2 new repos a day.
 
 ### Release channels
 
@@ -976,6 +984,8 @@ If nothing arrives, look for `notifier failed` in `logs/runner.log`. To send eve
   - Failed tasks keep their checkout in `work/<task-id>/` for 7 days.
   - `state/` holds:
     - `rotation.json`: when each maintenance item last ran, per repo;
+    - `default-tests.json`: per repo, whether its default branch passes its own tests, and the issue about it;
+    - `first-sweeps.json`: when each new repo's first maintenance began;
     - `cooldown.json`;
     - `session-burn.json`: the [session burn](#burning-one-session) that is on, and the task it still has to finish;
     - `ui.json` and `events.jsonl`: what the [dashboard](#dashboard) shows, and the last 500 events;
