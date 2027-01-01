@@ -15,7 +15,9 @@ from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "bin"))
 import egress  # noqa: E402
+import remote  # noqa: E402
 import runner as R  # noqa: E402
+import wire as W  # noqa: E402
 
 NOW = dt.datetime(2026, 12, 25, 1, 20, tzinfo=dt.UTC)
 PICK = """
@@ -28,6 +30,8 @@ r.state, r.readonly, r.lane = Path(sys.argv[2]), False, sys.argv[3]
 r.logs = r.state / "logs"
 r.forget_continues = r.apply_starts = lambda: None
 r.note_sweep = lambda task: None
+r.away = lambda name: ""
+r.take_back = lambda: None  # no lane holds its lock here
 def choose():
     for repo in ("o/a", "o/b"):
         if not r.busy("code", repo):
@@ -70,7 +74,22 @@ class Lanes(unittest.TestCase):
         r.now = lambda: NOW
         r.forget_continues = lambda: None
         r.note_sweep = lambda task: None
+        r.repo_cfg = lambda repo: {}
+        r.ntfy = mock.Mock()
+        if lane != "local":  # it has joined, and is there
+            self.join(r.hub, lane)
         return r
+
+    def join(self, hub, name, **more):
+        W.write_json(hub.folder / "runners.json", {n: {} for n in {*hub.names(), name}})
+        hub.saw(name, {"protocol": W.PROTOCOL, "boot": "one", **more})
+
+    @contextlib.contextmanager
+    def running(self, r):
+        with open(self.home / "lock", "w") as shared, open(r.lane_lock(), "w") as own:
+            fcntl.flock(shared, fcntl.LOCK_SH)
+            fcntl.flock(own, fcntl.LOCK_EX)
+            yield
 
     def task(self, repo="o/app", number=1, kind="code"):
         return R.Task(kind, f"i{number}", repo, issue=issue(number, repo or ""))
@@ -147,7 +166,8 @@ class Picking(Lanes):
             return self.task("o/third", 3)
 
         r.choose_task = choose
-        self.assertEqual(r.next_task(set()).repo, "o/third")
+        with self.running(self.big):
+            self.assertEqual(r.next_task(set()).repo, "o/third")
         self.assertEqual(seen, ["", "runner big-pc works on o/other"])
         self.assertEqual(self.claims()["local"]["repo"], "o/third")
 
@@ -187,6 +207,134 @@ class Picking(Lanes):
         r.see_claims()
         r.recover_stale()
         self.assertEqual([c.args[0]["number"] for c in r.set_state.call_args_list], [1, 3])
+
+
+class OtherRunners(Lanes):
+    def setUp(self):
+        super().setUp()
+        for r in (self.local, self.big):
+            r._tasks = mock.Mock()
+            r.comment, r.set_state, r.labelled_by_owner = mock.Mock(), mock.Mock(), mock.Mock()
+            r.labelled_by_owner.return_value = {"event": "labeled"}
+
+    def chosen(self, *names):
+        task = self.task()
+        task.issue = issue(1, "o/app", *(f"runner:{n}" for n in names))
+        return task
+
+    def test_where_the_work_runs(self):
+        self.big.secrets = self.local.secrets = self.home
+        self.assertIs(self.local.executor, self.local.local)
+        self.assertIsInstance(self.big.executor, remote.RemoteExecutor)
+        self.assertEqual(self.big.executor.name, "big-pc")
+
+    def test_away(self):
+        r, hub = self.local, self.big.hub
+        self.assertEqual((r.away("local"), r.away("big-pc"), r.away("other")), ("", "", "not set up"))
+        self.join(hub, "old", protocol=W.PROTOCOL + 1)
+        self.assertEqual(r.away("old"), "on another version")
+        with mock.patch.object(W, "ONLINE_S", -1):
+            self.assertEqual(r.away("big-pc"), "offline")
+            self.assertIsNone(self.big.next_task(set()))
+
+    def test_a_runner_that_needs_a_login(self):
+        task = self.task()
+        self.big.unfit(task, "Claude Code needs a new login there")
+        self.big.unfit(task, "Claude Code needs a new login there")
+        self.big.ntfy.assert_called_once()
+        self.assertIn("big-pc can't work: Claude Code needs a new login", task.lost)
+        self.assertEqual(self.local.away("big-pc"), "Claude Code needs a new login there")
+        self.big.limit_reached(task, "login")  # the login here is another one
+        self.assertFalse((self.home / "cooldown.json").exists())
+        self.big.hub.saw("big-pc", {"boot": "two"})
+        self.assertEqual(self.local.away("big-pc"), "")
+        self.big.hub.saw("big-pc", {"boot": "one"})
+        with mock.patch.object(R, "UNFIT_FOR", dt.timedelta(0)):
+            self.assertEqual(self.local.away("big-pc"), "")
+        self.big.fit()
+        self.assertEqual(self.local.away("big-pc"), "")
+
+    def test_a_task_for_one_runner(self):
+        self.assertEqual(self.local.elsewhere(self.task()), "")
+        task = self.chosen("big-pc")
+        self.assertEqual(self.big.elsewhere(task), "")
+        self.assertEqual(self.local.elsewhere(task), "goes to runner big-pc")
+        self.assertFalse(self.local.routed(task, NOW))
+        with mock.patch.object(W, "ONLINE_S", -1):
+            self.assertEqual(self.local.elsewhere(task), "waits for runner big-pc (offline)")
+        self.assertEqual(self.local.elsewhere(self.chosen("nas")), "waits for runner nas (not set up)")
+        self.assertEqual(self.big.elsewhere(self.chosen("local")), "goes to runner local")
+        push = R.Task("workflow-push", "i1", "o/app", issue=task.issue)
+        self.assertEqual(self.local.elsewhere(push), "")
+
+    def test_only_the_owners_label_counts(self):
+        self.local.labelled_by_owner.return_value = None
+        self.assertEqual(self.local.elsewhere(self.chosen("big-pc")), "")
+
+    def test_a_repo_for_some_runners(self):
+        for names, here in (("big-pc", False), (["big-pc", "local"], True), ([], True)):
+            self.local.repo_cfg = lambda repo, names=names: {"runner": names}
+            self.assertEqual(not self.local.elsewhere(self.task()), here)
+        self.local.repo_cfg = lambda repo: {"runner": "big-pc"}
+        self.assertEqual(self.local.elsewhere(self.chosen("local")), "")  # the label comes first
+
+    def test_two_losses(self):
+        task = self.task()
+        for times in (1, 2):
+            self.assertEqual(self.big.elsewhere(task), "")
+            self.assertEqual(self.big.note_lost(self.big.lost_key(task), "big-pc"), times)
+        self.assertIn("went away 2 times", self.big.elsewhere(task))
+        self.assertEqual(self.local.elsewhere(task), "")
+        self.assertEqual(self.big.elsewhere(self.chosen("big-pc")), "")
+        self.local.forget_lost(task)
+        self.assertEqual(self.big.elsewhere(task), "")
+
+    def test_what_a_stopped_lane_worked_on_goes_back(self):
+        self.big.claim(self.task("o/app", 2))
+        self.local.claim(self.task("o/other", 1))
+        W.write_json(self.home / R.UI_FILE, {"runs": {"big-pc": {"run": {"pid": 1}, "task": {"id": "i2"}}}})
+        find = self.local._tasks.find
+        find.return_value = [issue(1), issue(2), issue(3)]
+        with self.running(self.big):
+            self.local.take_back()
+        find.assert_not_called()
+        self.local.take_back()
+        self.assertEqual(
+            [(c.args[0]["number"], c.args[1]) for c in self.local.set_state.call_args_list], [(2, "ready")]
+        )
+        self.assertNotIn("task", self.claims()["big-pc"])
+        self.assertEqual(self.claims()["local"]["numbers"], [1])
+        self.assertIsNone(self.local.read_json(R.UI_FILE, {})["runs"]["big-pc"]["task"])
+        self.assertEqual(self.local.read_json(R.LOST_FILE, {}), {"#2": {"big-pc": 1}})
+        self.local.take_back()
+        find.assert_called_once()
+
+    def test_a_lane_takes_back_its_own_at_its_start(self):
+        self.big._tasks.find.return_value = [issue(2)]
+        for state in ("ready", "ready", "blocked"):  # the third time only because the owner chose the runner
+            self.big.claim(self.task("o/app", 2))
+            with self.running(self.big):
+                self.big.take_back()
+                self.assertIn("task", self.claims()["big-pc"])
+                self.big.take_back(own=True)
+            self.assertEqual(self.big.set_state.call_args.args[1], state)
+
+    def test_the_end_of_a_task_whose_runner_went_away(self):
+        r = self.big
+        r.task_started = r.bundle_start = mock.Mock()
+        r.run_log, r.bundle_finish, r.record_rotation = mock.Mock(), mock.Mock(), mock.Mock()
+        r.open_pr_now = lambda issue: None
+        r.burn_interrupted = mock.Mock()
+        r._execute = mock.Mock(side_effect=R.RunnerGone("Runner big-pc stopped answering."))
+        task = self.task()
+        task.burn = "b1"
+        with mock.patch.object(r, "cooldown", return_value=None, create=True):
+            self.assertEqual(r.execute(task), R.LOST)
+        self.assertEqual([c.args[1] for c in r.set_state.call_args_list], ["in-progress", "ready"])
+        self.assertIn("stopped answering. Back in the queue", r.comment.call_args.args[1])
+        self.assertEqual(r.run_log.call_args.args[1], R.LOST)
+        r.burn_interrupted.assert_not_called()
+        r.record_rotation.assert_not_called()
 
 
 class Sync(Lanes):
@@ -247,13 +395,6 @@ class Locks(Lanes):
         with contextlib.suppress(AttributeError):
             r.main()
         return r.run_loop.called
-
-    @contextlib.contextmanager
-    def running(self, r):
-        with open(self.home / "lock", "w") as shared, open(r.lane_lock(), "w") as own:
-            fcntl.flock(shared, fcntl.LOCK_SH)
-            fcntl.flock(own, fcntl.LOCK_EX)
-            yield
 
     def test_a_lane_runs_once_but_next_to_others(self):
         with self.running(self.big):

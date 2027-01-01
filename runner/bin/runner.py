@@ -113,6 +113,10 @@ class RunnerError(Exception):
     pass
 
 
+class RunnerGone(RunnerError):
+    """Another runner went away during its work. That says nothing about the task: it can run again."""
+
+
 class Unsure(RunnerError):
     """Possible, but the owner has to confirm it first."""
 
@@ -3521,6 +3525,7 @@ class Task:
     cli: str = ""              # the agent CLI that runs it: set by Runner.routed()
     model: str = ""            # the model its agent run was started with
     used: dict = dataclasses.field(default_factory=dict)  # model_usage() of that run
+    lost: str = ""             # why its runner couldn't go on with it (Runner.executor), which isn't the task's fault
     cause: str = ""            # for the metrics: which check refused what it made (reject()), or `clone`
 
     def label(self) -> str:
@@ -3554,6 +3559,12 @@ PRS_FILE = "prs.json"                # the open PRs in detail, for the dashboard
 LOCAL_LANE = "local"                 # the lane that works on this machine: the only one, unless there are more runners
 LANE_NAME = re.compile(r"[a-z0-9][a-z0-9-]{0,31}")
 CLAIMS_FILE = "claims.json"          # what each lane works on: see Runner.claim()
+RUNNER_LABEL = "runner:"             # on an issue, with a runner's name: only that one works on it
+LOST_FILE = "lost-tasks.json"        # {task: {runner: how often it went away during that task}}
+LOST_MAX = 2                         # then that runner doesn't get the task again, unless the owner chose it
+UNFIT_FILE = "unfit-runners.json"    # {runner: what it has to get from the owner first}: see Runner.unfit()
+UNFIT_FOR = dt.timedelta(hours=1)    # then it is tried again
+LOST = "runner-lost"                 # how such a run ends, in the run log
 STOP_FILE = "stop-after-task"        # the dashboard's "Update now" during a run: stop after the current task
 SPEND_FILE = "spend.json"            # with an API key: {cli: {UTC day: US dollars}}
 CLI_PAUSE = "pause-"                 # state/pause-<cli> exists: that CLI gets no work
@@ -3573,6 +3584,7 @@ METRICS_FILE = RUNNER_FILE.with_name("metrics.py")
 TOOLS_FILE = RUNNER_FILE.with_name("tool_problems.py")
 EGRESS_FILE = RUNNER_FILE.with_name("egress.py")
 EXECUTOR_FILE = RUNNER_FILE.with_name("executor.py")
+REMOTE_PARTS = tuple(RUNNER_FILE.with_name(f"{name}.py") for name in ("remote", "hub", "wire"))
 MCP_FILE = RUNNER_FILE.with_name("mcp_servers.py")
 MCP_PARTS = (MCP_FILE, RUNNER_FILE.with_name("mcp_oauth.py"), RUNNER_FILE.with_name("vault.py"))
 CLI_PARTS = tuple(sorted(RUNNER_FILE.with_name("clis").glob("*.py")))
@@ -3643,6 +3655,7 @@ LOADED_METRICS_SHA = file_sha(METRICS_FILE)
 LOADED_TOOLS_SHA = file_sha(TOOLS_FILE)
 LOADED_EGRESS_SHA = file_sha(EGRESS_FILE)
 LOADED_EXECUTOR_SHA = file_sha(EXECUTOR_FILE)
+LOADED_REMOTE_SHA = [file_sha(f) for f in REMOTE_PARTS]
 LOADED_MCP_SHA = [file_sha(f) for f in MCP_PARTS]
 LOADED_CLIS_SHA = [file_sha(f) for f in CLI_PARTS]
 
@@ -3678,6 +3691,12 @@ def load_executor():
     """executor.py, which runs the containers, in the same way."""
     import executor
     return executor
+
+
+def load_remote():
+    """remote.py, which has them run by another runner, in the same way."""
+    import remote
+    return remote
 
 
 def load_tool_problems():
@@ -3764,6 +3783,7 @@ class Runner:
         load_metrics()
         load_clis()
         load_executor()
+        load_remote()
 
     @property
     def tasks(self):
@@ -4012,15 +4032,19 @@ class Runner:
     def lane_lock(self) -> Path:
         return self.state / f"lane-{self.lane}.lock"
 
-    def other_lanes_run(self) -> bool:
-        for path in self.state.glob("lane-*.lock"):
-            if path != self.lane_lock():
-                with open(path) as lock:
-                    try:
-                        fcntl.flock(lock, fcntl.LOCK_SH | fcntl.LOCK_NB)
-                    except BlockingIOError:
-                        return True
+    @staticmethod
+    def is_locked(path: Path) -> bool:
+        try:
+            with open(path) as lock:
+                fcntl.flock(lock, fcntl.LOCK_SH | fcntl.LOCK_NB)
+        except BlockingIOError:
+            return True
+        except FileNotFoundError:
+            pass
         return False
+
+    def other_lanes_run(self) -> bool:
+        return any(self.is_locked(path) for path in self.state.glob("lane-*.lock") if path != self.lane_lock())
 
     @contextlib.contextmanager
     def picking(self) -> Iterator[None]:
@@ -4072,7 +4096,8 @@ class Runner:
         """Say that this lane works on a task, so that no other lane picks it, or anything else in its repo."""
         with self.update_json(CLAIMS_FILE) as claims:
             claims[self.lane] = {"task": task.id, "kind": task.kind, "repo": task.repo, "at": utcnow().isoformat(),
-                                 "pr": (task.pr or {}).get("number"), "numbers": sorted(self.task_numbers(task))}
+                                 "pr": (task.pr or {}).get("number"), "numbers": sorted(self.task_numbers(task)),
+                                 **({"lost_key": self.lost_key(task)} if self.lane != LOCAL_LANE else {})}
 
     def release(self) -> None:
         with self.update_json(CLAIMS_FILE) as claims:
@@ -4095,6 +4120,143 @@ class Runner:
             if repo and repo.lower() == (c.get("repo") or "").lower():
                 return f"runner {lane} works on {repo}"
         return ""
+
+    def take_back(self, own: bool = False) -> None:
+        """Under the pick lock: what another runner's lane worked on when it stopped goes back in the queue. Any lane does
+        this, as that runner may be away for long. `own`: also this lane's, when it starts. The local lane's own work is
+        left to recover_stale(): there, the task may be what stopped it."""
+        dead = {lane: c for lane, c in self.read_json(CLAIMS_FILE, {}).items() if lane != LOCAL_LANE and c.get("task")
+                and (own if lane == self.lane else not self.is_locked(self.state / f"lane-{lane}.lock"))}
+        if not dead or self.readonly:
+            return
+        issues = self.tasks.find("number,title,labels", label="in-progress", limit=50)
+        for lane, c in dead.items():
+            log.warning("the lane of runner %s stopped during %s", lane, c["task"])
+            numbers = set(c.get("numbers") or [])
+            times = self.note_lost(c["lost_key"], lane) if c.get("lost_key") else 1
+            for issue in (i for i in issues if i["number"] in numbers):
+                why = f"The run on runner {lane} stopped before this was done (crash, reboot or manual stop)."
+                if times > LOST_MAX:  # it is only tried there again because the owner chose that runner
+                    self.comment(issue["number"], f"@{self.owner} {why} That was the {times}th time, so I marked this "
+                                 "`blocked`. Relabel it `ready` to try again.")
+                    self.set_state(issue, "blocked")
+                else:
+                    self.comment(issue["number"], f"{why} Back in the queue.")
+                    self.set_state(issue, "ready")
+            with self.update_json(CLAIMS_FILE) as claims:
+                claims[lane] = {"free_since": utcnow().isoformat()}
+            with self.update_json(UI_FILE) as snap:
+                if lane in (snap.get("runs") or {}):
+                    snap["runs"][lane].update(run=None, task=None)
+
+    # ---- other runners -----------------------------------------------------------------------------
+    # Each has a lane here, with its name. That does all the work of a task, except that the agent and the tests run over
+    # there (remote.py). Which tasks a lane may pick is up to the owner first; a task never moves away from their choice.
+    @property
+    def hub(self):
+        """The runners that joined, and when each was last heard of (hub.py)."""
+        if self.__dict__.get("_hub") is None:
+            load_remote()
+            import hub
+            self._hub = hub.Hub(self.state)
+        return self._hub
+
+    @property
+    def executor(self):
+        """Runs this lane's agents and tests: on this machine, or on the lane's runner. What has to stay here (the
+        security scan, the chat) uses `local`."""
+        if self.lane == LOCAL_LANE:
+            return self.local
+        if self.__dict__.get("_executor") is None:
+            self._executor = load_remote().RemoteExecutor(self.hub, self.lane, self.local, run)
+        return self._executor
+
+    def away(self, name: str) -> str:
+        """Why a runner can't work now, or ""."""
+        if name == LOCAL_LANE:
+            return ""
+        if not (self.state / "hub").is_dir() or name not in self.hub.names():
+            return "not set up"
+        import wire
+        seen = self.hub.seen(name)
+        if time.time() - seen["at"] > wire.ONLINE_S:
+            return "offline"
+        if seen.get("protocol") != wire.PROTOCOL:
+            return "on another version"
+        unfit = self.read_json(UNFIT_FILE, {}).get(name) or {}
+        if unfit.get("boot") == seen.get("boot") and (at := parse_time(unfit.get("at"))) and utcnow() - at < UNFIT_FOR:
+            return unfit["why"]
+        return ""
+
+    def unfit(self, task: Task, why: str) -> None:
+        """This lane's runner can't work until the owner has done something there. It gets no task until it starts anew, or
+        for UNFIT_FOR. The task goes to another one meanwhile."""
+        task.lost = f"Runner {self.lane} can't work: {why}."
+        log.warning("%s", task.lost)
+        before = self.read_json(UNFIT_FILE, {}).get(self.lane) or {}
+        with self.update_json(UNFIT_FILE) as recs:
+            recs[self.lane] = {"why": why, "boot": self.hub.seen(self.lane).get("boot"), "at": utcnow().isoformat()}
+        if before.get("why") != why:
+            try:
+                self.ntfy({"kind": "needs_you"})
+            except Exception as e:  # noqa: BLE001
+                log.warning("notifier failed on an unfit runner: %s", str(e)[-300:])
+
+    def fit(self) -> None:
+        if self.lane != LOCAL_LANE and self.lane in self.read_json(UNFIT_FILE, {}):
+            with self.update_json(UNFIT_FILE) as recs:
+                recs.pop(self.lane, None)
+
+    @staticmethod
+    def lost_key(task: Task) -> str:
+        """What stays the same when a task is picked again."""
+        if task.pr:
+            return f"{task.repo}#{task.pr['number']}"
+        if about := task.issue or task.origin:
+            return f"#{about['number']}"
+        return f"{task.repo or ''}::{task.item.id if task.item else task.kind}"
+
+    def note_lost(self, key: str, lane: str) -> int:
+        """Count that a runner went away during a task, and say how often it has."""
+        with self.update_json(LOST_FILE) as recs:
+            rec = recs.setdefault(key, {})
+            rec[lane] = rec.get(lane, 0) + 1
+            return rec[lane]
+
+    def forget_lost(self, task: Task) -> None:
+        if self.lost_key(task) in self.read_json(LOST_FILE, {}):
+            with self.update_json(LOST_FILE) as recs:
+                recs.pop(self.lost_key(task), None)
+
+    def chosen_runners(self, task: Task) -> list[str]:
+        """The only ones that may work on a task, if the owner chose: with a `runner:<name>` label on its issue, or with
+        `runner` of the repo in repos.toml."""
+        names, issue = [], task.issue or task.origin or {}
+        for label in (lb["name"] for lb in issue.get("labels") or [] if lb["name"].startswith(RUNNER_LABEL)):
+            try:
+                if not self.labelled_by_owner(issue, label):
+                    log.warning("#%s: ignoring `%s`, which %s didn't add", issue["number"], label, self.owner)
+                    continue
+            except Exception as e:  # noqa: BLE001  (all of them are the owner's, so it is safe to take its word)
+                log.warning("#%s: `%s` could not be checked: %s", issue["number"], label, str(e)[-300:])
+            names.append(label.removeprefix(RUNNER_LABEL))
+        if not names and task.repo:
+            names = (self.repo_cfg(task.repo) or {}).get("runner") or []
+        return [names] if isinstance(names, str) else names
+
+    def elsewhere(self, task: Task) -> str:
+        """Why this lane leaves a task to another runner, or ""."""
+        if task.kind in NO_AGENT or task.kind == "memory":  # needs no runner; part of this lane's own work
+            return ""
+        if chosen := self.chosen_runners(task):
+            if self.lane in chosen:
+                return ""
+            away = {name: self.away(name) for name in chosen}
+            ready = [name for name in chosen if not away[name]]
+            return f"goes to runner {' or '.join(ready)}" if ready else \
+                "waits for runner " + " or ".join(f"{name} ({why})" for name, why in away.items())
+        times = self.read_json(LOST_FILE, {}).get(self.lost_key(task), {}).get(self.lane, 0) if self.lane != LOCAL_LANE else 0
+        return f"left to another runner: {self.lane} went away {times} times during it" if times >= LOST_MAX else ""
 
     # ---- the agent CLIs ----------------------------------------------------------------------------
     # clis/routing.py says which ones a task may run on; here is which ones are free. What is known about each is in files
@@ -4233,8 +4395,8 @@ class Runner:
     def routed(self, task: Task, now: dt.datetime) -> bool:
         """Choose the CLI for a task: the first one it may run on that is free for it. False if there is none, so it
         waits. With one CLI there is nothing to choose, and the caller has looked at its limits. Nor may another lane be
-        at work on the same thing."""
-        if why := self.busy(task.kind, task.repo, self.task_numbers(task)):
+        at work on the same thing, or the task be for another runner."""
+        if why := self.busy(task.kind, task.repo, self.task_numbers(task)) or self.elsewhere(task):
             log.info("skip %s: %s", task.label(), why)
             return False
         if task.kind in NO_AGENT:
@@ -4376,7 +4538,10 @@ class Runner:
             log.warning("notifier failed on an ended login: %s", str(e)[-300:])
 
     def limit_reached(self, task: Task, kind: str | None) -> None:
-        """A task's run ended at a usage limit: only the CLI it ran on cools down."""
+        """A task's run ended at a usage limit: only the CLI it ran on cools down. None does if its runner went away, which
+        ends a run in the same way: the task is due again."""
+        if task.lost:
+            return
         other = [task.cli] if task.cli not in ("", load_clis().DEFAULT) else []
         self.set_cooldown(kind or "session", utcnow(), *other)
 
@@ -5055,6 +5220,9 @@ class Runner:
             if busy := self.busy(task.kind, task.repo, [issue["number"]]):
                 out.append((issue, None, f"waits: {busy}"))
                 continue
+            if other := self.elsewhere(task):
+                out.append((issue, None, other))
+                continue
             hold = [] if self.args.task else self.gate_hold(task, now, debt_cache)
             if hold:
                 ids = ", ".join(s.id for s in hold)
@@ -5094,7 +5262,7 @@ class Runner:
             return False
         labels = {lb["name"] for lb in task.issue.get("labels") or []}
         if "proposed" not in labels or labels & {ALLOW_WORKFLOWS, APPROVE_WORKFLOWS, "review", "blocked", *MODEL_LABELS} \
-                    or any(x.startswith(load_clis().routing.LABEL) for x in labels):
+                    or any(x.startswith((load_clis().routing.LABEL, RUNNER_LABEL)) for x in labels):
             return False
         if str(task.issue["number"]) in self.read_json(NO_BUNDLE_FILE, {}):
             return False
@@ -5149,7 +5317,7 @@ class Runner:
             with self.update_json(NO_BUNDLE_FILE) as nob:
                 nob.update({str(b["number"]): self.now().isoformat() for b in task.bundle})
         for b in task.bundle:
-            self.comment(b["number"], f"The run shared with #{p} ended `{outcome}`, so this is back in the queue"
+            self.comment(b["number"], f"The run shared with #{p} ended `{LOST if task.lost else outcome}`, so this is back in the queue"
                                       f"{'' if outcome == 'usage_limit' else ' and runs on its own next time'}.")
             self.set_state(b, "ready")
 
@@ -6150,7 +6318,9 @@ class Runner:
         task.model = self.model_for(task)
         # A task that may have to go on in a later session gets a CLI home of its own, to keep its transcript from.
         home, session = self.work / task.id / "home", ""
-        if task.resume or (task.burn and task.kind in BURN_RESUMABLE):
+        where = self.local if task.kind == "memory" else self.executor  # that one is about a file, not commits
+        here = where is self.local
+        if task.resume or (here and task.burn and task.kind in BURN_RESUMABLE):  # another runner keeps no session
             session = task.resume["session"] if task.resume else str(uuid.uuid4())
             shutil.rmtree(home, ignore_errors=True)
             kept = home / cli.session_file(session)
@@ -6176,15 +6346,23 @@ class Runner:
         log.info("agent start %s (%s%s, timeout %s min)", task.id,
                  f"{cli.label}, " if cli.name != load_clis().DEFAULT else "", task.model, self.cfg["limits"]["task_timeout_min"])
         t0, started = time.monotonic(), utcnow()
-        flag = self.preview_spool() / "requests" / ".agent-running" if self.preview_cfg().get("enabled") else None
+        flag = self.preview_spool() / "requests" / ".agent-running" \
+            if self.preview_cfg().get("enabled") and self.lane == LOCAL_LANE else None
         try:
             if flag and flag.parent.is_dir():
                 flag.touch()  # the previewer defers image builds while the agent runs (one heavy job at a time)
-            done = self.local.run_agent(job, folders, logdir / STREAM_FILE, self.task_owner(number))
+            done = where.run_agent(job, folders, logdir / STREAM_FILE, self.task_owner(number))
+        except load_remote().RunnerLost as e:
+            log.warning("%s: %s", task.id, e)
+            task.lost = str(e)
+            self.note_lost(self.lost_key(task), self.lane)
+            return "usage_limit", "lost", {}
         except X.ExecutorError as e:
             raise RunnerError(str(e)) from e
         except load_clis().LoginError as e:
             log.warning("%s can't work: %s", cli.label, e)
+            if not here:
+                self.unfit(task, f"{cli.label} needs a new login there")
             return "usage_limit", "login", {}
         finally:
             if flag:
@@ -6205,6 +6383,11 @@ class Runner:
         if cli.name == load_clis().DEFAULT:
             self.capture_usage(outdir)
         outcome, detail = cli.classify(code, timed_out, out, err, result)
+        if not here:  # its login is another one than the one here
+            if (outcome, detail) == ("usage_limit", "login"):
+                self.unfit(task, f"{cli.label} needs a new login there")
+            else:
+                self.fit()
         self.note_call(logdir, task.kind, task.repo, task.model, started, outcome, out, stream=logdir / STREAM_FILE,
                        resumed=bool(task.resume), burn=task.burn or "", cli=cli.name,
                        tools=self.tool_problems(cli, cfgdir, logdir / STREAM_FILE))
@@ -6270,7 +6453,10 @@ class Runner:
             timeout_s=self.cfg["limits"]["task_timeout_min"] * 60, setup=rcfg.get("setup_cmd") or "", tests=tests,
             network=bool(rcfg.get("test_network")), egress=self.egress(task.repo, load_clis().get(task.cli), {}))
         try:
-            done = self.local.run_suite(job, mirror, ref, self.task_owner(self.task_number(task)))
+            done = self.executor.run_suite(job, mirror, ref, self.task_owner(self.task_number(task)))
+        except load_remote().RunnerLost as e:
+            self.note_lost(self.lost_key(task), self.lane)
+            raise RunnerGone(str(e)) from e
         except X.ExecutorError as e:
             raise RunnerError(str(e)) from e
         self.note_egress(done.egress, logdir, task.repo, f"{label}-egress.json")
@@ -6304,6 +6490,8 @@ class Runner:
                         log.warning("could not report the tests of %s: %s", repo, str(e)[-300:])
                     with self.update_json(DEFAULT_TESTS_FILE) as states:
                         states[repo] = rec
+        except RunnerGone:
+            raise
         except RunnerError as e:  # nothing known about the branch: the task itself finds out
             log.warning("could not test the default branch of %s: %s", repo, str(e)[-300:])
             return ""
@@ -6487,6 +6675,9 @@ class Runner:
             self.set_state(i, "review")
         try:
             outcome, link = self._execute(task, logdir)
+        except RunnerGone as e:
+            log.warning("%s: %s", task.id, e)
+            task.lost, outcome, link = str(e), "usage_limit", ""
         except Exception as e:  # runner bug or infrastructure failure: block the task, stop the run
             log.error("task %s crashed:\n%s", task.id, traceback.format_exc())
             if issue:
@@ -6499,15 +6690,19 @@ class Runner:
             self.run_log(task, "runner-error", "", started)
             self.record_rotation(task, "runner-error")
             raise
-        goes_on = outcome == "usage_limit" and bool(task.burn) and self.burn_interrupted(task)
+        goes_on = outcome == "usage_limit" and not task.lost and bool(task.burn) and self.burn_interrupted(task)
         if goes_on:
             log.info("session burn: %s goes on where it stopped, after the reset", task.id)
         if outcome == "usage_limit" and issue and task.kind == "followup":
             self.set_state(issue, "ready" if len(others) < len(task.asked) else "review")  # a later run retries it, on the same PR
         elif outcome == "usage_limit" and issue:
             label, held = load_clis().get(task.cli).label, self.cooldown(task.cli, utcnow()) or {}
-            why = f"Interrupted: {label} needs a new login. " if held.get("reason") == load_clis().routing.LOGIN_ENDED \
-                else f"Interrupted by a {label} usage limit. "
+            if task.lost:
+                why = f"{task.lost} "
+            elif held.get("reason") == load_clis().routing.LOGIN_ENDED:
+                why = f"Interrupted: {label} needs a new login. "
+            else:
+                why = f"Interrupted by a {label} usage limit. "
             self.comment(issue["number"], why + (
                 "I'll go on where I stopped when it resets." if goes_on
                 else "Back in the queue; a later run continues from the commits made so far."))
@@ -6518,6 +6713,9 @@ class Runner:
         self.bundle_finish(task, outcome, link)
         if outcome != "usage_limit":
             self.record_rotation(task, outcome)
+            self.forget_lost(task)
+        if task.lost:
+            outcome = LOST
         self.run_log(task, outcome, link, started)
         if not self.readonly and issue and outcome in ("review", ALREADY_DONE) and task.kind != "followup":
             for d in self.work.glob(f"i{issue['number']}-*"):  # published or closed: nothing left to continue from
@@ -7135,13 +7333,17 @@ class Runner:
         if res is None:  # dry run
             return "dry-run", ""
         outcome, detail, result = res
-        again = self.start_over(task, logdir, outcome)
-        if again or outcome == "usage_limit":  # not attempted: undo the record so a later run picks it up again
+
+        def undo() -> None:
+            """Not attempted: undo the record so a later run picks it up again."""
             with self.update_json("followups.json") as states:
                 if prev is None:
                     states.pop(key, None)
                 else:
                     states[key] = prev
+        again = self.start_over(task, logdir, outcome)
+        if again or outcome == "usage_limit":
+            undo()
             if again:
                 return self._followup(task, logdir)
             self.limit_reached(task, detail)
@@ -7183,7 +7385,11 @@ class Runner:
         workflows = bool(set(moved) & set(files)) or bool(
             run(["git", "-C", mirror, "rev-list", "--no-merges", "-1", ref, f"^{old}", f"^refs/heads/{default}", "--",
                  WORKFLOW_DIR]).stdout.strip())
-        refused, why, tests_ok = self.check_commits(task, mirror, old, ref, files, logdir, workflows and not allow_wf)
+        try:
+            refused, why, tests_ok = self.check_commits(task, mirror, old, ref, files, logdir, workflows and not allow_wf)
+        except RunnerGone:  # the next run goes on from these commits
+            undo()
+            raise
         if refused == "workflows":
             why = "it changes `.github/workflows/`. " + (
                 f"That needs `allow_workflows = true` for `{repo}` in `repos.toml`, or the `{ALLOW_WORKFLOWS}` label on "
@@ -9824,6 +10030,7 @@ class Runner:
             (LOADED_TASKS_SHA, file_sha(TASKS_FILE)),
             (LOADED_METRICS_SHA, file_sha(METRICS_FILE)), (LOADED_TOOLS_SHA, file_sha(TOOLS_FILE)),
             (LOADED_EGRESS_SHA, file_sha(EGRESS_FILE)), (LOADED_EXECUTOR_SHA, file_sha(EXECUTOR_FILE)),
+            *zip(LOADED_REMOTE_SHA, map(file_sha, REMOTE_PARTS)),
             *zip(LOADED_MCP_SHA, map(file_sha, MCP_PARTS)),
             *zip(LOADED_CLIS_SHA, map(file_sha, CLI_PARTS))))
 
@@ -9984,6 +10191,9 @@ class Runner:
             return 0
         if switch:
             return self.switch_store(switch)
+        if why := self.away(self.lane):
+            log.info("runner %s can't work now (%s); exiting", self.lane, why)
+            return 0
         self.run_started()
         try:
             return self.run_loop()
@@ -10005,7 +10215,11 @@ class Runner:
     def next_task(self, ran: set[str]) -> Task | None:
         """Pick a task and claim it, or None: there is nothing to do now. `ran`: the ids of this run's tasks."""
         while True:
+            if why := self.away(self.lane):
+                log.info("stop: runner %s can't work now (%s)", self.lane, why)
+                return None
             with self.picking():
+                self.take_back()
                 self.see_claims()
                 task = None
                 try:
@@ -10054,6 +10268,9 @@ class Runner:
                 return None
             log.info("%s, but running %s (`%s` since the pause, or an open PR)", reason, task.label(), RUN_NOW)
             cooldown = closed = None  # pick_despite_pause() has looked at both
+        elif finishing and not cooldown and self.lane != LOCAL_LANE:
+            log.info("stop: the session burn's interrupted task goes on where it began, on runner %s", LOCAL_LANE)
+            return None
         elif finishing and not cooldown:
             resume = burn["resume"]
             if busy := self.busy(resume["kind"], resume.get("repo"), filter(None, [resume.get("number")])):
@@ -10095,6 +10312,7 @@ class Runner:
         self.prune_work()
         self.sync_all(standards=True)
         with self.picking():
+            self.take_back(own=True)
             self.see_claims()
             self.recover_stale()
             self.release()  # after that, or the next start wouldn't know whose task it was
@@ -10117,7 +10335,11 @@ class Runner:
                     break
                 if done > synced and self.sync_due(self.now()) and self.sync_all():
                     synced = done
-            task = self.next_task(ran)
+            try:
+                task = self.next_task(ran)
+            except RunnerGone as e:
+                log.warning("stop: %s", e)
+                break
             if not task:
                 break
             try:
@@ -10125,6 +10347,9 @@ class Runner:
             finally:
                 self.release()
             done += 1
+            if outcome == LOST:
+                log.info("stop: %s", task.lost)
+                break
             if outcome == "usage_limit" and not self.free_clis(self.now(), but=task.cli):
                 break  # otherwise another CLI goes on, also with this task: from the commits made so far
             if self.args.once or self.args.task or self.args.pr or self.args.no_publish or (max_tasks and done >= max_tasks):

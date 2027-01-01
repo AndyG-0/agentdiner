@@ -130,6 +130,7 @@ class PublishPathTests(unittest.TestCase):
         r._open_pr_cache = {}
         r.now = lambda: NOW
         state = {"followups.json": {"o/app#7": {"ci_sha": "before"}}}
+        self.state, self.did = state, did
         r.read_json = lambda name, default: json.loads(json.dumps(state.get(name, default)))
         r.write_json = lambda name, data: state.__setitem__(name, json.loads(json.dumps(data)))
         r.state_lock = lambda name, wait=True: contextlib.nullcontext(True)
@@ -144,10 +145,14 @@ class PublishPathTests(unittest.TestCase):
         r.close_already_done = lambda *a: False
         r.saved_work = r.unpushed_commit = lambda *a: None
         r.run_agent = agent
-        r.run_tests = lambda task, m, ref, logdir: (
-            did.append(["run_tests", r.rev(m, ref)]),
-            (tests, "1 failed" if tests is False else ""),
-        )[1]
+
+        def run_tests(task, m, ref, logdir):
+            did.append(["run_tests", r.rev(m, ref)])
+            if tests == "gone":
+                raise runner.RunnerGone("gone")
+            return tests, "1 failed" if tests is False else ""
+
+        r.run_tests = run_tests
         r.push = lambda repo, m, ref, branch, default: did.append(["push", repo, r.rev(m, ref), branch, default])
         r.request_preview = lambda repo, url, m, ref: did.append(["request_preview", repo, url, r.rev(m, ref)])
         r.record_gate = lambda repo, url, sha, ok, task: did.append(["record_gate", repo, url, sha, ok, task.id])
@@ -227,6 +232,15 @@ class PublishPathTests(unittest.TestCase):
         for name, one in want.items():
             with self.subTest(name):
                 self.assertEqual(got[name], one)
+
+    def test_a_runner_that_goes_away_during_the_tests(self):
+        """Nothing is pushed or refused, and the PR gets its follow-up again."""
+        for kind in KINDS:
+            with self.subTest(kind), self.assertRaises(runner.RunnerGone):
+                self.run_case(kind, lambda c: commit(c, "a.py"), tests="gone")
+            self.assertEqual(self.state["followups.json"], {"o/app#7": {"ci_sha": "before"}})
+            self.assertEqual(self.did[-1][0], "run_tests")
+            self.assertNotIn("push", [d[0] for d in self.did])
 
     def test_nothing_refused_is_pushed(self):
         """The same, read from the file: a refusal never pushes, and a push comes after the tests."""

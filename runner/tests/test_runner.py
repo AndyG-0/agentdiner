@@ -2579,6 +2579,13 @@ class DefaultBranchTests(unittest.TestCase):
         task = self.r.pick_maintenance(self.NOW + dt.timedelta(hours=hours))
         return task and task.item.id
 
+    def test_a_runner_that_went_away_says_nothing_about_the_branch(self):
+        self.r.suite = mock.Mock(side_effect=runner.RunnerGone("gone"))
+        self.r.not_picking = lambda task: contextlib.nullcontext()
+        with self.assertRaises(runner.RunnerGone):
+            self.r.red_default_branch(runner.Task("maintenance", "m1", "o/app"), self.NOW)
+        self.assertNotIn(runner.DEFAULT_TESTS_FILE, self.state)
+
     def test_red(self):
         with self.assertLogs(runner.log, "INFO") as logs:
             self.assertEqual(self.pick(), "code-smells")  # a report needs no passing tests

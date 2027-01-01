@@ -17,9 +17,12 @@ from typing import Any
 from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "bin"))
+import clis
 import egress as E
 import fake_creds
+import remote
 import runner as R
+import wire as W
 
 ROOT = Path(__file__).resolve().parents[2]
 EXPECTED = Path(__file__).parent / "podman-commands.json"
@@ -163,6 +166,39 @@ class PodmanCommands(unittest.TestCase):
         kept.write_text("{}\n")
         first = self.agent("code", "t-1", burn="b1")
         self.compare("agent, sessions", first, self.agent("code", "t-2", resume={"session": SESSION}))
+
+    def elsewhere(self, **does: Any) -> Any:
+        """This lane's work runs on another runner, which does this."""
+        self.r.lane, self.r.ntfy = "big-pc", mock.Mock()
+        W.write_json(self.r.hub.folder / "runners.json", {"big-pc": {}})
+        self.r.hub.saw("big-pc", {"protocol": W.PROTOCOL, "boot": "one"})
+        self.r._executor = mock.Mock(**does)
+        return self.r._executor
+
+    def test_another_runner_that_goes_away(self) -> None:
+        gone = remote.RunnerLost("Runner big-pc stopped answering.")
+        there = self.elsewhere(**{"run_agent.side_effect": gone, "run_suite.side_effect": gone})
+        self.r.cfg["preview"] = {"enabled": True}
+        task = R.Task("code", "t-1", "o/app", issue={"number": 7}, burn="b1")
+        self.assertEqual(self.r.run_agent(task, "Do it", None, False, self.logdir("t-1")), ("usage_limit", "lost", {}))
+        self.assertEqual(task.lost, str(gone))
+        self.assertFalse(there.run_agent.call_args.args[0].launch.session)  # it can't go on there later
+        with self.assertRaisesRegex(R.RunnerGone, "stopped answering"):
+            self.suite("t-2", self.mirror())
+        self.assertEqual(self.r.read_json(R.LOST_FILE, {}), {"#7": {"big-pc": 2}})
+        self.assertEqual(self.did, [])
+
+    def test_another_runner_that_needs_a_login(self) -> None:
+        self.elsewhere(**{"run_agent.side_effect": clis.LoginError("no login")})
+        self.assertEqual(self.agent("code", "t-1")[0], ("usage_limit", "login"))
+        self.assertIn("new login", self.r.away("big-pc"))
+        self.assertEqual(self.r.read_json(R.LOST_FILE, {}), {})
+
+    def test_what_stays_here(self) -> None:
+        there = self.elsewhere()
+        self.agent("memory", "t-1")
+        there.run_agent.assert_not_called()
+        self.assertTrue(self.did)
 
     def test_agent_with_an_api_key(self) -> None:
         self.r.cfg["claude"] |= {"auth": "api_key", "daily_usd_cap": 2}

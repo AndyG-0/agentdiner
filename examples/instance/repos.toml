@@ -25,6 +25,8 @@
 #                   A private repo gets a CLI whose support is still experimental only if it is named here.
 #   cli_kinds       the same for one kind of work or maintenance item, e.g. { research = ["claude"] }
 #   review          who reviews its PRs, instead of [review], e.g. { cli = "claude", model = "opus" }
+#   runner          the only runners that may work on this repo, e.g. "big-pc" or ["big-pc", "local"]. "local" is this
+#                   machine. Its tasks wait while none of them is there.
 #   maintenance     maintenance item ids from MAINTENANCE.md to rotate through (default: all)
 #   enabled         false = keep the entry but skip the repo
 #   auto_merge      leave it out to use the levels in config.toml [automerge.levels]. A table overrides only the kinds
