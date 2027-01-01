@@ -164,6 +164,35 @@ task_timeout_min = 120
                 found = self.problems(self.NEW + good.replace(old, new, 1))
                 self.assertTrue(any(says in p for p in found), found)
 
+    def test_a_model_server_of_your_own(self):
+        good = """[cli.opencode]
+auth = "none"
+version = "1.19.6"
+model = "ollama/some-model:latest"
+server = { url = "http://192.0.2.10:11434/v1", context = 65536, output = 8192 }
+task_timeout_min = 360
+"""
+        self.assertEqual(self.problems(self.NEW + good), [])
+        for old, new, says in (
+            ('"none"', '"subscription"', 'server is only for auth = "none"'),
+            ('"none"', '"no"', "auth must be subscription, api_key or none"),
+            ("[cli.opencode]", "[cli.codex]", "can't use a model server of your own"),
+            ("server = {", "servers = {", "needs server = {"),
+            ("http://192.0.2.10:11434/v1", "192.0.2.10:11434", "url must be like"),
+            ("192.0.2.10:11434", "192.0.2.10:port", "url must be like"),
+            ("192.0.2.10", "localhost", "the agent's container itself"),
+            ("192.0.2.10", "127.0.0.1", "the agent's container itself"),
+            ("//192", "//me:pw@192", "can't have a login"),
+            ("context = 65536, ", "", "context can't be left out"),
+            ("65536", "8192", "output must be less than context"),
+            ("output", "outputs", "unknown key outputs"),
+            ("ollama/", "", "each model must be like"),
+            ("= 360", "= 1000", "task_timeout_min must be a number of minutes, at most 600"),
+        ):
+            with self.subTest(says):
+                found = self.problems(self.NEW + good.replace(old, new, 1))
+                self.assertTrue(any(says in p for p in found), found)
+
     def test_a_repo(self):
         entry = '[repo."o/x"]\ncli = ["claude"]\nreview = { cli = "claude", model = "opus" }\n'
         self.assertEqual(self.problems(self.NEW, entry), [])

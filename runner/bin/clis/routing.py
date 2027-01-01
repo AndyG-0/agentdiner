@@ -15,6 +15,9 @@ config.toml:
   model = "opus"
   models = { docs-drift = "sonnet" }    # optional: by task kind or maintenance item
   window = { reset = "Tue 23:00 UTC", hours = 48, reserve_pct = 0 }
+  task_timeout_min = 120                # optional: instead of the one in [limits] or of the runner
+
+With `auth = "none"`, a CLI works with the owner's own model server, in `server`: see server.py.
 
 An older config has [claude] and [window] instead, which mean the same for Claude alone.
 """
@@ -28,14 +31,25 @@ from collections.abc import Callable, Iterable, Mapping
 from pathlib import Path
 from typing import Any
 
+from . import server
 from .base import Cli
 
 log = logging.getLogger("queue")
 
 LABEL = "cli:"  # `cli:<name>` on an issue: the owner chose the CLI for its runs
 SAME, DIFFERENT = "same", "different"  # [review] cli: the author's CLI, or another one if it is free
-SUBSCRIPTION, API_KEY = "subscription", "api_key"
-SECTION_KEYS = {"enabled", "auth", "version", "model", "models", "window", "daily_usd_cap"}
+SUBSCRIPTION, API_KEY, NO_LOGIN = "subscription", "api_key", "none"
+SECTION_KEYS = {
+    "enabled",
+    "auth",
+    "version",
+    "model",
+    "models",
+    "window",
+    "daily_usd_cap",
+    "server",
+    "task_timeout_min",
+}
 WINDOW_KEYS = {"reset", "hours", "reserve_pct", "session_limit_cooldown_min"}
 SWITCHES = (
     "cli-switches.json"  # in state/, {name: on}: what the dashboard turned on or off, before config.toml's `enabled`
@@ -43,7 +57,10 @@ SWITCHES = (
 IN_CONFIG = "enabled_in_config"  # what `enabled` was in a section that has a switch
 SETTINGS = {"order", "kinds"}  # the keys of [cli] that aren't a CLI
 CLAUDE = "claude"
+TIMEOUT_MAX_MIN = 600  # systemd ends a whole run of the queue after 12 hours
 LOGIN_ENDED = "its login has ended"  # the reason of a cooldown that isn't about a limit
+SERVER_DOWN = "its model server doesn't answer"  # the other one
+ONLY_HERE = (LOGIN_ENDED, SERVER_DOWN)  # they are about one machine, and a limit about the account
 IMAGE = "localhost/agentdiner-agent:latest"  # built on this machine (build-image.sh)
 EXTRAS = ("browser", "blender")  # the parts of the image that can be left out: see EXTRAS in the Containerfile
 
@@ -62,6 +79,8 @@ class Setup:
     models: Mapping[str, str] = dataclasses.field(default_factory=dict)
     window: Mapping[str, Any] = dataclasses.field(default_factory=dict)  # without `reset`: always open
     cap: float = 0  # US dollars a day, with an API key
+    server: Mapping[str, Any] = dataclasses.field(default_factory=dict)  # the owner's own, without a login: server.py
+    timeout_min: float = 0  # for a task, 0: as for the others
 
 
 def _table(value: object) -> dict:
@@ -98,6 +117,8 @@ def setups(cfg: dict) -> dict[str, Setup]:
             models=_table(s.get("models")),
             window={} if auth == API_KEY else window,
             cap=float(s.get("daily_usd_cap") or 0),
+            server=_table(s.get("server")) if auth == NO_LOGIN else {},
+            timeout_min=float(s.get("task_timeout_min") or 0),
         )
     return out
 
@@ -295,8 +316,17 @@ def _check_section(at: str, s: dict, cli: Cli) -> list[str]:
         out += [f"{at} window: unknown key {k}" for k in window if k not in WINDOW_KEYS]
         out += [f"{at} window: {k} is missing" for k in ("reset", "hours") if k not in window]
     auth, cap = s.get("auth", SUBSCRIPTION), s.get("daily_usd_cap")
-    if auth not in (SUBSCRIPTION, API_KEY):
-        out.append(f"{at} auth must be {SUBSCRIPTION} or {API_KEY}")
+    if auth not in (SUBSCRIPTION, API_KEY, NO_LOGIN):
+        out.append(f"{at} auth must be {SUBSCRIPTION}, {API_KEY} or {NO_LOGIN}")
+    if auth == NO_LOGIN and "server" not in cli.can:
+        out.append(f"{at}: {cli.label} can't use a model server of your own, so it needs a login")
+    elif auth == NO_LOGIN:
+        out += server.check(at, s.get("server"), [s.get("model"), *_table(s.get("models")).values()])
+    elif "server" in s:
+        out.append(f'{at} server is only for auth = "{NO_LOGIN}"')
+    minutes = s.get("task_timeout_min", 1)
+    if isinstance(minutes, bool) or not isinstance(minutes, (int, float)) or not 0 < minutes <= TIMEOUT_MAX_MIN:
+        out.append(f"{at} task_timeout_min must be a number of minutes, at most {TIMEOUT_MAX_MIN}")
     if auth == API_KEY:
         if isinstance(cap, bool) or not isinstance(cap, (int, float)) or cap <= 0:
             out.append(f"{at} auth = {API_KEY} needs daily_usd_cap, in US dollars")

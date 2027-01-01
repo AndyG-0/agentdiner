@@ -1,5 +1,6 @@
-"""OpenCode (`opencode run --format json`), with a plan it can sign in to. Written for version 1.19. Experimental: tried
-against a model server that only pretends, not yet with a real plan.
+"""OpenCode (`opencode run --format json`), with a plan it can sign in to or the owner's own model server (server.py). Written
+for version 1.19. Experimental: tried with a small model on Ollama and a model server that only pretends, not yet with a
+real plan.
 
 Not here: going on in a session, chat (a run can't be kept from using tools) and API keys that are paid by use (their cost
 is only OpenCode's estimate). A repo's own OpenCode settings are off, as they could start any program as an MCP server.
@@ -12,6 +13,7 @@ import re
 from pathlib import Path
 from typing import TYPE_CHECKING
 
+from . import server as own_server
 from .base import Launch
 from .home import HomeCli, count, denied, ended, got, parsed, says, servers, table, tokens, tools_of, uses
 
@@ -22,6 +24,12 @@ MCP_START_MS = 60_000  # npx and uvx download a local server when it first start
 PLAN = re.compile(
     r"-go$|coding|code-plan"
 )  # providers whose key belongs to a plan with a fixed price, by OpenCode's name for them
+
+# What it says when it can't reach the model's server, after trying for a minute and a half. "Bad Gateway" comes from the
+# gate (cq-gate.py).
+NO_SERVER = re.compile(
+    r"Cannot connect to API|Unable to connect|ECONNREFUSED|ECONNRESET|EHOSTUNREACH|ETIMEDOUT|Bad Gateway", re.I
+)
 
 # Where each provider is, by the name before the / of a model. From OpenCode's own list. Another provider needs its host in
 # `[egress] allow`.
@@ -49,7 +57,7 @@ class OpenCode(HomeCli):
     name = "opencode"
     label = "OpenCode"
     secret_env = ("OPENCODE_API_KEY", "OPENCODE_AUTH_CONTENT")
-    can = frozenset({"mcp"})
+    can = frozenset({"mcp", "server"})
     at = "/opencode"
     login_at = "opencode/auth.json"
     login_command = ("opencode", "auth", "login")
@@ -57,7 +65,10 @@ class OpenCode(HomeCli):
     watched = True
 
     def reaches(self, setup: Setup) -> tuple[str, ...]:
-        """It has no service of its own: each model's provider is somewhere else."""
+        """It has no service of its own: each model's provider is somewhere else. The owner's own server isn't on this list,
+        as it may be in the home network: see Runner.egress()."""
+        if setup.server:
+            return ()
         names = [model.partition("/")[0] for model in (setup.model, *setup.models.values())]
         return tuple(dict.fromkeys(host for name in names for host in PROVIDERS.get(name, ())))
 
@@ -99,6 +110,7 @@ class OpenCode(HomeCli):
             if only := tools_of(cfgdir, name):
                 tools |= {f"{name}_*": "deny", **{f"{name}_{re.sub(r'[^a-zA-Z0-9_-]', '_', t)}": "allow" for t in only}}
         settings = {
+            **self.own_provider(cfgdir),
             # Without the project's settings, its AGENTS.md isn't read by itself either. A missing file is no error.
             "instructions": ["/cfg/system.md", "/work/AGENTS.md", "/work/CLAUDE.md"],
             "share": "disabled",
@@ -116,6 +128,34 @@ class OpenCode(HomeCli):
         }
         (cfgdir / "opencode.json").write_text(json.dumps(settings, indent=2))
 
+    @staticmethod
+    def own_provider(cfgdir: Path) -> dict:
+        """The settings for the owner's own model server. All else that OpenCode asks a model goes there too, such as a
+        session's title. A slow model may take as long for an answer as the task may."""
+        own = own_server.read(cfgdir)
+        if not own:
+            return {}
+        name, _, model = own["model"].partition("/")
+        limits = dict.fromkeys(("timeout", "headerTimeout", "chunkTimeout"), own["timeout_ms"])
+        return {
+            "enabled_providers": [name],
+            "small_model": own["model"],
+            "provider": {
+                name: {
+                    "npm": "@ai-sdk/openai-compatible",
+                    "name": name,
+                    "options": {"baseURL": own["url"], **limits},
+                    "models": {
+                        model: {
+                            "name": model,
+                            "tool_call": True,
+                            "limit": {"context": own["context"], "output": own["output"]},
+                        }
+                    },
+                }
+            },
+        }
+
     def command(self, run: Launch) -> list[str]:
         """The logs are how a run that waits for a usage limit shows: see stuck()."""
         return [
@@ -131,6 +171,13 @@ class OpenCode(HomeCli):
             and "small=true" not in line
             and bool(re.search(r"usage limit|usage exceeded", line, re.I))
         )
+
+    def no_server(self, code: int | None, out: str, err: str) -> bool:
+        if code == 0:
+            return False
+        final = parsed(out)
+        logged = [line for line in err.splitlines() if "level=ERROR" in line]
+        return bool(NO_SERVER.search(str(final.get("result") or "") if final else "".join(logged[-1:])))
 
     def messages(self, line: str | bytes, words: tuple[str, ...] = ()) -> list[dict]:
         msg = parsed(line)

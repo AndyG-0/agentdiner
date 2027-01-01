@@ -352,6 +352,87 @@ class OtherRunners(Lanes):
             r.home, r.secrets = self.home, secrets
             r.cfg = {**r.cfg, "cli": {"order": ["codex", "claude"], **on}}
 
+    def own_server(self, answers=True, **more):
+        """OpenCode with the owner's own model server, next to Claude."""
+        self.two_clis()
+        own = {"url": "http://192.0.2.10:11434/v1", "context": 65536}
+        section = {"enabled": True, "auth": "none", "version": "1.2.3", "model": "ollama/m", "server": own, **more}
+        for r in (self.local, self.big):
+            r.cfg["cli"] = {"order": ["opencode", "claude"], "claude": r.cfg["cli"]["claude"], "opencode": section}
+        server = R.load_clis().server
+        server._known.clear()
+        self.addCleanup(server._known.clear)
+        patch = mock.patch.object(
+            server.socket, "create_connection", side_effect=None if answers else OSError("no route")
+        )
+        patch.start()
+        self.addCleanup(patch.stop)
+
+    def test_one_task_at_a_time_on_a_model_server(self):
+        self.own_server()
+        task = self.task("o/app", 1)
+        task.cli = "opencode"
+        self.big.claim(task)
+        self.assertEqual(self.local.may_use(["opencode", "claude"], 3, NOW), "opencode")  # not seen yet
+        self.local.see_claims()
+        self.assertEqual(self.local.may_use(["opencode", "claude"], 3, NOW), "claude")
+        self.assertEqual(self.local.may_use(["opencode"], 3, NOW), "")
+        for r in (self.local, self.big):
+            r.cfg["cli"].pop("claude")
+        self.assertEqual(self.local.may_use(["opencode"], 3, NOW), "")  # also if it is the only one
+        self.big.release()
+        self.local.see_claims()
+        self.assertEqual(self.local.may_use(["opencode"], 3, NOW), "opencode")
+
+    def test_a_model_server_that_is_away(self):
+        self.own_server(answers=False)
+        self.assertEqual(self.local.usable(NOW), ["claude"])
+        self.assertIn("model server", self.local.blocked("opencode", R.utcnow()))
+        self.assertEqual(self.big.usable(NOW), ["opencode", "claude"])  # it may reach it
+        down = {"id": "server", "cli": "opencode", "text": "away", "hint": "", "command": ""}
+        self.join(self.big.hub, "big-pc", health={"problems": [down], "logins": {}})
+        self.assertEqual(self.big.usable(NOW), ["claude"])
+        self.assertEqual([p["id"] for p in self.local.problems("big-pc")], ["server"])
+        self.join(self.big.hub, "big-pc", health={"problems": [], "logins": {}})
+        self.assertEqual(self.big.usable(NOW), ["opencode", "claude"])
+        self.big.unfit(self.task(), "opencode", "OpenCode's model server doesn't answer there")
+        self.assertEqual(self.big.usable(NOW), ["claude"])
+        with mock.patch.object(R, "utcnow", return_value=R.utcnow() + R.SERVER_AGAIN):
+            self.assertEqual(self.big.usable(NOW), ["opencode", "claude"])
+
+    def test_a_model_server_that_went_away_is_no_failure_of_the_task(self):
+        self.own_server()
+        X, cli = R.load_executor(), R.load_clis().get("opencode")
+        done = X.AgentRun(1, 'level=ERROR error="Cannot connect to API: ECONNREFUSED"', False, None)
+        self.assertEqual(self.local.ended(cli, done, "", None), ("usage_limit", "server"))
+        self.local.set_cooldown("server", R.utcnow(), "opencode")
+        self.assertEqual(self.local.cooldown("opencode", R.utcnow())["reason"], R.load_clis().routing.SERVER_DOWN)
+        self.assertEqual([p["id"] for p in self.local.problems("local")], ["server"])
+        self.local.ntfy.assert_called_once_with({"kind": "needs_you"})
+        self.local.cfg["cli"]["opencode"].update(auth="subscription")
+        self.assertIsNone(self.local.cooldown("opencode", R.utcnow()))  # that was about the server
+
+    def test_trying_a_cli_with_a_model_server(self):
+        self.own_server()
+        X = R.load_executor()
+
+        def answers(job, folders, stream):
+            self.assertTrue(job.server)
+            self.assertEqual(job.timeout_s, R.SERVER_TEST_TIMEOUT_S)
+            self.assertIn("192.0.2.10:11434", job.egress.lan)
+            self.assertEqual(R.load_clis().server.read(folders.cfg)["model"], "ollama/m")
+            return X.AgentRun(1, "level=ERROR Cannot connect to API", False, None)
+
+        for r in (self.local, self.big):
+            r.cfg["egress"] = {"mode": "block"}
+            got = self.try_out(r, answers, "opencode")
+            self.assertEqual((got["state"], got["text"]), ("failed", "OpenCode's model server doesn't answer."))
+            self.assertIn("Is that computer on", got["hint"])
+
+    def test_the_longest_time_a_task_may_take(self):
+        self.own_server(task_timeout_min=360)
+        self.assertEqual(self.local.longest_min(), 360)
+
     def test_each_runner_has_its_own_logins(self):
         self.two_clis()
         self.assertEqual(self.local.usable(NOW), ["claude"])

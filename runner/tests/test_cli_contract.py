@@ -92,6 +92,47 @@ class Contract(unittest.TestCase):
                 self.assertEqual(local.agent_command(there, folders), local.agent_command(job, folders))
 
 
+class OwnModelServer(unittest.TestCase):
+    """Every CLI that can use one gets it on every runner, without anything to set up there."""
+
+    OWN = {"url": "http://192.0.2.10:11434/v1", "context": 65536}
+
+    def each(self) -> Any:
+        for name, cli in clis.CLIS.items():
+            if "server" in cli.can:
+                with self.subTest(name):
+                    yield cli, setup(name, auth="none", model="ollama/m", server=self.OWN)
+
+    def test_a_worker_is_told_where_it_is(self) -> None:
+        import tomllib
+
+        import hub
+
+        for cli, own in self.each():
+            section = {"enabled": True, "auth": "none", "version": "1.2.3", "model": "ollama/m", "server": self.OWN}
+            there = tomllib.loads(hub.image_settings({"cli": {cli.name: section}}))
+            self.assertEqual(routing.setups(there)[cli.name].server, own.server)
+
+    def test_no_login_is_asked_for(self) -> None:
+        for cli, own in self.each():
+            with (
+                tempfile.TemporaryDirectory() as tmp,
+                mock.patch.object(clis.server.socket, "create_connection"),
+                mock.patch.dict(clis.server._known, clear=True),
+            ):
+                self.assertIsNone(cli.problem(Path(tmp), own))
+
+    def test_login_says_it_needs_none(self) -> None:
+        import admin
+
+        s = mock.Mock()
+        for cli, _ in self.each():
+            section = {"auth": "none", "version": "1.2.3", "model": "ollama/m", "server": self.OWN}
+            s.config.return_value = {"cli": {cli.name: section}}
+            with self.assertRaisesRegex(admin.Stop, "needs no login"):
+                admin.login(s, cli.name)
+
+
 class OpenCodeHosts(unittest.TestCase):
     def test_they_follow_the_models(self) -> None:
         cli = clis.get("opencode")

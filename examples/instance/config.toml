@@ -70,6 +70,11 @@ memory = "sonnet"                # condensing a memory file that got too long
 # enabled = false
 # version = "1.19.6"
 # model = ""                     # "<provider>/<model>", as `opencode models` lists them
+# # With a model server of your own, such as Ollama, instead of a login (manual, "Your own model server"):
+# auth = "none"
+# model = "ollama/<model>"       # as `ollama list` shows it
+# server = { url = "http://192.0.2.10:11434/v1", context = 65536, output = 8192 }
+# task_timeout_min = 360         # any CLI can have this: instead of the one in [limits]
 #
 # [cli.agy]
 # enabled = false

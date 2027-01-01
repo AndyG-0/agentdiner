@@ -3997,13 +3997,16 @@ LOST_MAX = 2  # then that runner doesn't get the task again, unless the owner ch
 UNFIT_FILE = "unfit-runners.json"  # {runner: {cli: what it has to get from the owner first}}: see Runner.unfit()
 LOGIN_MARGIN_S = 5  # a login renewed this soon after a failure is from before it: the report takes a moment
 UNFIT_FOR = dt.timedelta(hours=1)  # then it is tried again
+SERVER_AGAIN = dt.timedelta(minutes=10)  # the same for the owner's own model server, which needs no help to come back
+SERVICE_MAX = dt.timedelta(hours=12)  # TimeoutStartSec of agentdiner.service and agentdiner-lane@.service
 ORDER_FILE = "runner-order.json"  # {"order": [names]}: who picks first, as set in the dashboard, before config.toml's
 WAITS_FILE = "waits-for-runner.json"  # {issue: {"since", "told"}}: queued for a runner that is away, see note_waits()
 WAITS_LONG = dt.timedelta(days=1)  # then the owner gets a notification
 WAITS_FOR = "waits for runner "
 TOLD_FILE = "told-problems.json"  # {"problems": [what is wrong on the runners]}, as the last notification knew it
 CLI_TESTS_FILE = "cli-tests.json"  # {cli: {runner: its last "Test on all runners"}}: see cli_test()
-CLI_TEST_TIMEOUT_S = 10 * 60  # a model on a machine of your own may have to load first
+CLI_TEST_TIMEOUT_S = 10 * 60
+SERVER_TEST_TIMEOUT_S = 30 * 60  # a model on a machine of the owner's own may be slow, and has to load first
 CLI_TEST_WAITS = dt.timedelta(hours=6)  # then a runner that hasn't come to it won't
 RUNNER_PAUSE = "pause-runner-"  # state/pause-runner-<name> exists: that runner gets no new work
 BETTER_FIRST_S = 120  # a lane lets a better free runner pick first, for at most this long
@@ -4683,6 +4686,7 @@ class Runner:
                 "repo": task.repo,
                 "at": utcnow().isoformat(),
                 "pr": (task.pr or {}).get("number"),
+                "cli": task.cli,
                 "numbers": sorted(self.task_numbers(task)),
                 **({"lost_key": self.lost_key(task)} if self.lane != LOCAL_LANE else {}),
             }
@@ -4709,6 +4713,12 @@ class Runner:
             if repo and repo.lower() == (c.get("repo") or "").lower():
                 return f"runner {lane} works on {repo}"
         return ""
+
+    def server_taken(self, cli: str) -> bool:
+        """Whether another lane's task uses the owner's own model server, as of see_claims(). Two at once would only make
+        each other slower."""
+        others = self.__dict__.get("_others", {}).values()
+        return bool(self.setup(cli).server) and any(c.get("task") and c.get("cli") == cli for c in others)
 
     def take_back(self, own: bool = False) -> None:
         """Under the pick lock: what another runner's lane worked on when it stopped goes back in the queue. Any lane does
@@ -4793,16 +4803,20 @@ class Runner:
             return {}
         recs = self.read_json(UNFIT_FILE, {}).get(name)
         recs = {c: r for c, r in recs.items() if isinstance(r, dict)} if isinstance(recs, dict) else {}
-        if not recs:
+        own = [c for c in self.enabled() if self.setup(c).server]
+        if not recs and not own:
             return {}
         seen, now = self.hub.seen(name), utcnow()
-        logins = (seen.get("health") or {}).get("logins") or {}
-        return {
+        health = seen.get("health") or {}
+        logins = health.get("logins") or {}
+        # It looks at a model server every few minutes, so nothing has to run into that first.
+        down = {p["cli"] for p in health.get("problems") or [] if p["id"] == "server"}
+        return {c: f"{self.cant_work(c)} there" for c in own if c in down} | {
             c: r["why"]
             for c, r in recs.items()
             if r.get("boot") == seen.get("boot")
             and (at := parse_time(r.get("at")))
-            and now - at < UNFIT_FOR
+            and now - at < (SERVER_AGAIN if self.setup(c).server else UNFIT_FOR)
             and (logins.get(c) or {}).get("changed", 0) - LOGIN_MARGIN_S < at.timestamp()  # no new login since
         }
 
@@ -4824,27 +4838,39 @@ class Runner:
             return [{**found, "command": commands}]
         found, logins = list(report.get("problems") or []), report.get("logins") or {}
         if name == LOCAL_LANE:
-            ended = {c: f"{load_clis().get(c).label} needs a new login" for c in self.enabled() if self.login_over(c)}
+            ended = {c: self.cant_work(c) for c in self.enabled() if self.login_over(c)}
         else:
             ended = self.unfit_clis(name)
         for cli, why in ended.items():
             if not any(p["cli"] == cli for p in found):
-                found.append({**H.problem("login", why, cli=cli), **self.login_help(cli, logins)})
+                found.append({**H.problem(self.needs(cli), why, cli=cli), **self.login_help(cli, logins)})
         return found
 
+    def needs(self, cli: str) -> str:
+        """What a CLI has to have on a machine: a login, or the owner's own model server. Also the detail of a run that ended
+        without it (Cli.classify()), and the id of the problem."""
+        return "server" if self.setup(cli).server else "login"
+
+    def cant_work(self, cli: str) -> str:
+        label = load_clis().get(cli).label
+        return f"{label}'s model server doesn't answer" if self.needs(cli) == "server" else f"{label} needs a new login"
+
     def login_help(self, cli: str, logins: dict) -> dict:
-        """{"hint", "command"} for a new login, as the runner said it, or else as for this machine."""
+        """{"hint", "command"} for a new login, as the runner said it, or else as for this machine; or for the owner's own
+        model server."""
+        if self.setup(cli).server:
+            return {"hint": load_clis().server.HELP, "command": ""}
         if known := logins.get(cli):
             return {"hint": known["hint"], "command": known["command"]}
         hint, command = load_health().split(load_clis().get(cli).login_help(self.home / "secrets"))
         return {"hint": hint, "command": command}
 
     def login_over(self, cli: str) -> bool:
-        """Whether this machine's login has ended, and there is no new one yet."""
+        """Whether this machine's login has ended and there is no new one yet, or its model server was away a moment ago."""
         found = self.read_json(self.state_file(COOLDOWN_FILE, cli), {})
         until = parse_time(found.get("until"))
         return bool(
-            found.get("reason") == load_clis().routing.LOGIN_ENDED
+            found.get("reason") in load_clis().routing.ONLY_HERE
             and until
             and until > utcnow()
             and not self.new_login(cli, parse_time(found.get("at")))
@@ -5090,10 +5116,16 @@ class Runner:
 
     def cooldown(self, cli: str, now: dt.datetime) -> dict | None:
         """A CLI's cooldown after a usage limit, or None if it has none now: {until, reason}. A limit belongs to the account,
-        so it counts on every runner. That a login has ended is only about this machine: see unfit() for the others."""
+        so it counts on every runner. What is only about this machine, such as a login that ended: see unfit() for the
+        others. The owner's own model server is asked each time, so a task doesn't start only to find it away."""
+        routing, own = load_clis().routing, self.setup(cli).server
+        if own and self.lane == LOCAL_LANE and not self.logged_in(cli):
+            return {"until": (now + SERVER_AGAIN).isoformat(), "reason": routing.SERVER_DOWN}
         found = self.read_json(self.state_file(COOLDOWN_FILE, cli), {})
-        if found.get("reason") == load_clis().routing.LOGIN_ENDED and (
-            self.lane != LOCAL_LANE or self.new_login(cli, parse_time(found.get("at")))
+        if found.get("reason") in routing.ONLY_HERE and (
+            self.lane != LOCAL_LANE
+            or self.new_login(cli, parse_time(found.get("at")))
+            or (found["reason"] == routing.SERVER_DOWN) != bool(own)  # the settings have changed since
         ):
             return None
         return found if found.get("until") and dt.datetime.fromisoformat(found["until"]) > now else None
@@ -5182,12 +5214,15 @@ class Runner:
     def may_use(self, choices: Iterable[str], need: int, now: dt.datetime) -> str:
         """The first of these CLIs that is free for work that needs this cli_level(), or ""."""
         usable = self.usable(now)
-        return next((c for c in choices if c in usable and (len(usable) == 1 or self.cli_level(c, now) >= need)), "")
+        usable = [
+            c for c in usable if (len(usable) == 1 or self.cli_level(c, now) >= need) and not self.server_taken(c)
+        ]
+        return next((c for c in choices if c in usable), "")
 
     def works_here(self, cli: str, now: dt.datetime) -> bool:
         """Whether a CLI can work on this machine, asked by the lane of another one."""
         held = self.read_json(self.state_file(COOLDOWN_FILE, cli), {})
-        ended = held.get("reason") == load_clis().routing.LOGIN_ENDED and (parse_time(held.get("until")) or now) > now
+        ended = held.get("reason") in load_clis().routing.ONLY_HERE and (parse_time(held.get("until")) or now) > now
         return self.logged_in(cli) and not ended
 
     def routed(self, task: Task, now: dt.datetime) -> bool:
@@ -5316,20 +5351,25 @@ class Runner:
         return None
 
     def set_cooldown(self, kind: str, now: dt.datetime, cli: str = "") -> None:
-        """No run on this CLI until its limit resets. kind: session, weekly, cap (the daily spend cap), or login: that has
-        ended, and is tried again every hour (`agentdiner login` ends the wait)."""
+        """No run on this CLI until its limit resets. kind: session, weekly, cap (the daily spend cap), login: that has
+        ended, and is tried again every hour (`agentdiner login` ends the wait), or server: the owner's own doesn't answer."""
+        routing = load_clis().routing
         if kind == "weekly":
             until = self.reset_at(now, cli)[0]
         elif kind == "cap":
             until = dt.datetime.combine(now.date() + dt.timedelta(days=1), dt.time(), dt.UTC)
         elif kind == "login":
             until = now + dt.timedelta(hours=1)
-            self.login_ended(cli)
+            self.login_ended(cli, routing.LOGIN_ENDED)
+        elif kind == "server":
+            until = now + SERVER_AGAIN
+            self.login_ended(cli, routing.SERVER_DOWN)
         else:
             until = self.session_reset(now, used_up=True, cli=cli) or now + dt.timedelta(
                 minutes=self.setup(cli).window.get("session_limit_cooldown_min", 60)
             )
-        reason = {"cap": "daily spend cap", "login": load_clis().routing.LOGIN_ENDED}.get(kind, f"{kind} usage limit")
+        known = {"cap": "daily spend cap", "login": routing.LOGIN_ENDED, "server": routing.SERVER_DOWN}
+        reason = known.get(kind, f"{kind} usage limit")
         log.warning("%susage limit (%s): cooling down until %s", f"{cli}: " if cli else "", kind, until.isoformat())
         with self.update_json(self.state_file(COOLDOWN_FILE, cli)) as rec:
             if (before := parse_time(rec.get("until"))) and before > until:
@@ -5337,11 +5377,10 @@ class Runner:
             rec.clear()
             rec.update(until=until.isoformat(), reason=reason, at=utcnow().isoformat())
 
-    def login_ended(self, cli: str) -> None:
-        """Tell the owner, once: `agentdiner login` deletes the file that says it was so already."""
-        adapter = load_clis().get(cli)
-        log.warning("%s needs a new login. %s", adapter.label, adapter.login_help(self.secrets))
-        if self.read_json(self.state_file(COOLDOWN_FILE, cli), {}).get("reason") == load_clis().routing.LOGIN_ENDED:
+    def login_ended(self, cli: str, reason: str) -> None:
+        """Tell the owner, once: `agentdiner login` deletes the file that says it was so already. Also for SERVER_DOWN."""
+        log.warning("%s. %s", self.cant_work(cli), self.login_help(cli, {})["hint"])
+        if self.read_json(self.state_file(COOLDOWN_FILE, cli), {}).get("reason") == reason:
             return
         try:
             self.ntfy({"kind": "needs_you"})
@@ -7346,6 +7385,11 @@ class Runner:
         found = load_clis().CLIS.get(cli)
         return bool(found and found.tested)
 
+    def longest_min(self) -> float:
+        """How long an agent may take on this lane's runner, with the CLI that gets the most time."""
+        own = [self.setup(c).timeout_min for c in self.enabled()]
+        return max([load_runners().timeout_min(self.cfg, self.lane), *own])
+
     def adapter(self, cli: str) -> tuple:
         """What a launch of this CLI needs: its adapter (clis/), podman's options for its login and environment, and with
         an API key what it may spend."""
@@ -7421,12 +7465,13 @@ class Runner:
             return None
         import egress
 
-        hosts = cli.reaches(self.setup(cli.name))
+        setup = self.setup(cli.name)
+        hosts = cli.reaches(setup)
         rules = egress.rules(cfg, self.repo_cfg(repo) or {} if repo else {}, hosts, repo or "")
         return load_executor().Egress(
             rules,
             (*hosts, "github.com")[0],
-            lan=egress.lan_rules(cfg, servers),
+            lan=egress.lan_rules(cfg, {**servers, **({"": dict(setup.server)} if setup.server else {})}),
             block=cfg.get("mode") == "block",
             web=web,
             pages=pages,
@@ -7695,7 +7740,9 @@ class Runner:
         where = self.local if task.kind == "memory" else self.executor  # that one is about a file, not commits
         here = where is self.local
         runner = LOCAL_LANE if here else self.lane
-        minutes = load_runners().timeout_min(self.cfg, runner)
+        setup = self.setup(cli.name)
+        minutes = setup.timeout_min or load_runners().timeout_min(self.cfg, runner)
+        load_clis().server.write(cfgdir, setup.server, task.model, minutes * 60)
         if task.resume or (here and task.burn and task.kind in BURN_RESUMABLE):  # another runner keeps no session
             session = task.resume["session"] if task.resume else str(uuid.uuid4())
             shutil.rmtree(home, ignore_errors=True)
@@ -7724,6 +7771,7 @@ class Runner:
             prompt=prompt,
             mcp=mcp,
             egress=self.egress(task.repo, cli, mcp.servers, pages=task.kind in READER_KINDS),
+            server=bool(setup.server),
         )
         folders = X.Folders(work=workdir, cfg=cfgdir, out=outdir, home=home)
         cmd = self.local.agent_command(job, folders)
@@ -7760,12 +7808,12 @@ class Runner:
         except load_clis().LoginError as e:
             log.warning("%s can't work: %s", cli.label, e)
             if not here:
-                self.unfit(task, cli.name, f"{cli.label} needs a new login there")
-            return "usage_limit", "login", {}
+                self.unfit(task, cli.name, f"{self.cant_work(cli.name)} there")
+            return "usage_limit", self.needs(cli.name), {}
         finally:
             if flag:
                 flag.unlink(missing_ok=True)
-        code, err, timed_out = done.code, done.err, done.timed_out
+        err = done.err
         self.note_egress(done.egress, logdir, task.repo)
         self.note_mcp(mcp, logdir / STREAM_FILE, read_at)
         out, limits = cli.last_result(logdir / STREAM_FILE, task.model)
@@ -7780,10 +7828,10 @@ class Runner:
         result = self.read_result(outdir, logdir)
         if cli.name == load_clis().DEFAULT:
             self.capture_usage(outdir)
-        outcome, detail = cli.classify(code, timed_out, out, err, result)
+        outcome, detail = self.ended(cli, done, out, result)
         if not here:  # its login is another one than the one here
-            if (outcome, detail) == ("usage_limit", "login"):
-                self.unfit(task, cli.name, f"{cli.label} needs a new login there")
+            if outcome == "usage_limit" and detail in ("login", "server"):
+                self.unfit(task, cli.name, f"{self.cant_work(cli.name)} there")
             else:
                 self.fit(cli.name)
         self.note_call(
@@ -7811,6 +7859,14 @@ class Runner:
             shutil.rmtree(home, ignore_errors=True)
         log.info("agent end %s: %s (%s) in %.0f min", task.id, outcome, detail or "-", (time.monotonic() - t0) / 60)
         return outcome, detail, result or {}
+
+    def ended(self, cli, done, out: str, result: dict | None) -> tuple[str, str | None]:
+        """Cli.classify() for an executor.AgentRun. That the owner's own model server went away is not the task's fault."""
+        outcome, detail = cli.classify(done.code, done.timed_out, out, done.err, result)
+        if outcome in ("failed", "timeout") and result is None and self.setup(cli.name).server:
+            if cli.no_server(done.code, out, done.err):
+                return "usage_limit", "server"
+        return outcome, detail
 
     @staticmethod
     def read_result(outdir: Path, logdir: Path) -> dict | None:
@@ -8157,6 +8213,8 @@ class Runner:
                 why = f"{task.lost} "
             elif held.get("reason") == load_clis().routing.LOGIN_ENDED:
                 why = f"Interrupted: {label} needs a new login. "
+            elif held.get("reason") == load_clis().routing.SERVER_DOWN:
+                why = f"Interrupted: {label}'s model server doesn't answer. "
             else:
                 why = f"Interrupted by a {label} usage limit. "
             self.comment(
@@ -10463,7 +10521,7 @@ class Runner:
             return {"state": "failed", "text": f"{cli.label} is not in the agent's image.", "hint": hint}
         login = self.login_help(name, self.health(self.lane).get("logins") or {})
         if here and (problem := cli.problem(self.secrets, setup)):
-            return {"state": "failed", "text": problem[0], **login}
+            return {"state": "failed", "text": f"{cli.label}: {problem[0]}" if setup.server else problem[0], **login}
         started = utcnow()
         run_id = f"test-{name}-{self.lane}-{started:%Y%m%d%H%M%S}"
         logdir, root = self.logs / f"{started:%Y-%m-%d}" / run_id, self.work / run_id
@@ -10474,18 +10532,21 @@ class Runner:
         system = prompt = "Reply with OK. Use no tools."
         (folders.cfg / "system.md").write_text(system)
         model = USAGE_CHECK_MODEL if name == clis.DEFAULT else clis.routing.model(setup, "code")
+        timeout_s = SERVER_TEST_TIMEOUT_S if setup.server else CLI_TEST_TIMEOUT_S
+        clis.server.write(folders.cfg, setup.server, model, timeout_s)
         job = X.AgentJob(
             id=run_id,
             cli=name,
             api_key=bool(budget),
             image=self.cfg["claude"]["image"],
             limits=self.limits(runner=self.lane),
-            timeout_s=CLI_TEST_TIMEOUT_S,
+            timeout_s=timeout_s,
             launch=clis.Launch(model=model, max_turns=3, budget=budget),
             read_only=True,
             system=system,
             prompt=prompt,
             egress=self.egress(None, cli, {}),
+            server=bool(setup.server),
         )
         if name != clis.DEFAULT:
             (logdir / clis.RUN_FILE).write_text(name)
@@ -10499,26 +10560,26 @@ class Runner:
         out, _ = cli.last_result(stream, model)
         (logdir / "claude.stderr").write_text(done.err)
         works = done.code == 0 and not done.timed_out and cli.worked(stream)
-        outcome, detail = cli.classify(done.code, done.timed_out, out, done.err, None)
+        outcome, detail = self.ended(cli, done, out, None)
         self.note_call(
             logdir, "cli-test", None, model, started, "done" if works else "failed", out, stream=stream, cli=name
         )
         if works:
             if (
                 here
-                and self.read_json(self.state_file(COOLDOWN_FILE, name), {}).get("reason") == clis.routing.LOGIN_ENDED
+                and self.read_json(self.state_file(COOLDOWN_FILE, name), {}).get("reason") in clis.routing.ONLY_HERE
             ):
                 (self.state / self.state_file(COOLDOWN_FILE, name)).unlink(missing_ok=True)
             self.fit(name)
             return {"state": "works"}
-        if (outcome, detail) == ("usage_limit", "login"):
+        if outcome == "usage_limit" and detail in ("login", "server"):
             if not here:
-                self.note_unfit(name, f"{cli.label} needs a new login there")
-            return {"state": "failed", "text": f"{cli.label} needs a new login.", **login}
+                self.note_unfit(name, f"{self.cant_work(name)} there")
+            return {"state": "failed", "text": f"{self.cant_work(name)}.", **login}
         if outcome == "usage_limit":
             return {"state": "failed", "text": f"The login works, but a usage limit is reached ({detail})."}
         if done.timed_out:
-            text = f"No answer within {CLI_TEST_TIMEOUT_S // 60} minutes."
+            text = f"No answer within {timeout_s // 60} minutes."
         else:
             text = (done.err or out).strip()[-300:] or f"It ended with exit code {done.code} and no answer."
         more = {"hint": "On the server, this shows all of it:", "command": f"tail -n 40 {logdir}/*"}
@@ -11218,7 +11279,7 @@ class Runner:
             # `up -d` runs in its own transient scope, so the stack (and podman's port forwarders) outlive the
             # previewer's oneshot unit, whose leftover processes systemd kills when it exits.
             "detach_cmd": ["systemd-run", "--user", "--scope", "--quiet", "--collect"],
-            "agent_flag_max_age_h": load_runners().timeout_min(self.cfg, LOCAL_LANE) / 60 + 0.5,
+            "agent_flag_max_age_h": self.longest_min() / 60 + 0.5,
             "gate_image": pc.get("gate_image", ""),
             # edge copies (fixed ports from repos.toml `edge_ports`, images from the owner's ghcr.io)
             "edge_ports": self.edge_cfg().get("ports", "18000-18049"),
@@ -13055,6 +13116,9 @@ class Runner:
                     break
                 if done > synced and self.sync_due(self.now()) and self.sync_all():
                     synced = done
+            if done and utcnow() - self.started > SERVICE_MAX - dt.timedelta(minutes=self.longest_min() + 60):
+                log.info("stop: systemd could end the next task in the middle; the next run does it")
+                break
             try:
                 task = self.next_task(ran)
             except RunnerGone as e:

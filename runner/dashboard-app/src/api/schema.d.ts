@@ -838,10 +838,10 @@ export interface components {
             /** @description False: its support is experimental. */
             tested: boolean;
             /**
-             * @description window: outside its burn window. reserve: its usage reserve is reached. cap: its daily spend cap is. login: it has no login on the server. off: turned off, see `switched`.
+             * @description window: outside its burn window. reserve: its usage reserve is reached. cap: its daily spend cap is. login: it has no login on the server. server: its model server doesn't answer. off: turned off, see `switched`.
              * @enum {string}
              */
-            state: "ready" | "window" | "reserve" | "cap" | "cooldown" | "paused" | "login" | "off";
+            state: "ready" | "window" | "reserve" | "cap" | "cooldown" | "paused" | "login" | "server" | "off";
             /** @description ISO 8601 time when a cooldown or cap ends, or empty. */
             until: string;
             reason: string;
@@ -849,8 +849,11 @@ export interface components {
             switched: boolean;
             /** @description What follows from it being on or off, or empty. */
             note: string;
-            /** @enum {string} */
-            auth: "subscription" | "api_key";
+            /**
+             * @description none: it uses the owner's own model server.
+             * @enum {string}
+             */
+            auth: "subscription" | "api_key" | "none";
             model: string;
             version: string;
             /** @description US dollars a day, with an API key. */

@@ -468,7 +468,9 @@ def login_checks(s: Server, cfg: dict) -> list[Check]:
             continue
         cli = clis.CLIS[name]
         problem = cli.problem(s.secrets, setup)
-        out.append(fail(*problem, "login", name) if problem else ok(f"{cli.label} is ready"))
+        out.append(
+            fail(*problem, "server" if setup.server else "login", name) if problem else ok(f"{cli.label} is ready")
+        )
     return out
 
 
@@ -498,7 +500,7 @@ def health_report(s: Server, more: Sequence[dict[str, str]] = ()) -> dict[str, A
             found.append(health.problem(c.id, f"{label}{c.text}", c.hint, c.cli))
     now, logins = dt.datetime.now().timestamp(), {}
     for name, setup in clis.routing.setups(cfg).items():
-        if name in clis.CLIS:
+        if name in clis.CLIS and not setup.server:
             cli, key = clis.CLIS[name], setup.auth == clis.routing.API_KEY
             hint, command = health.split(cli.login_help(s.secrets, key))
             changed = cli.login_changed(s.secrets, key)
@@ -1060,6 +1062,10 @@ class Setup:
         for name, setup in clis.routing.setups(self.s.config()).items():
             if setup.enabled and name in clis.CLIS:
                 cli, key = clis.CLIS[name], setup.auth == clis.routing.API_KEY
+                if setup.server:  # nothing here has to wait for it
+                    problem = cli.problem(self.s.secrets, setup)
+                    show([fail(*problem, "server", name)] if problem else [ok(f"{cli.label} is ready")])
+                    continue
                 if isinstance(cli, clis.HomeCli) and not key and cli.problem(self.s.secrets, setup):
                     login(self.s, name)
                 if problem := cli.problem(self.s.secrets, setup):
@@ -1114,6 +1120,8 @@ def login(s: Server, name: str) -> int:
         raise Stop(f"{name!r} isn't supported: use one of {', '.join(clis.CLIS)}")
     if not isinstance(cli, clis.HomeCli):
         raise Stop(f"{cli.label} has no login here. {cli.login_help(s.secrets)}")
+    if (setup := clis.routing.setups(cfg).get(name)) and setup.server:
+        raise Stop(f'{cli.label} needs no login: config.toml has auth = "none", with a model server of your own')
     if name not in clis.routing.installs(cfg, clis.CLIS):
         raise Stop(f"{cli.label} needs its section in config.toml first: [cli.{name}] with a version and a model")
     step(f"{cli.label}'s login")

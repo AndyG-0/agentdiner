@@ -264,6 +264,9 @@ def image_settings(cfg: dict) -> str:
     for name, setup in sorted(routing.setups(cfg).items()):
         lines += [f"[cli.{_toml(name)}]", f"enabled = {_toml(setup.enabled)}", f"auth = {_toml(setup.auth)}",
                   f"version = {_toml(setup.version)}"]  # fmt: skip
+        if setup.server:  # each runner has to reach it, and says so if it can't
+            inline = ", ".join(f"{k} = {_toml(v)}" for k, v in sorted(setup.server.items()))
+            lines += [f"model = {_toml(setup.model)}", f"server = {{ {inline} }}"]
     lines += ["[container]", f"image = {_toml(cfg['claude']['image'])}", f"extras = {_toml(routing.extras(cfg))}"]
     return "\n".join(lines) + "\n"
 

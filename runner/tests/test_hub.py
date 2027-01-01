@@ -271,7 +271,11 @@ class Jobs(HubTest):
 
     def test_what_the_worker_cant_do(self) -> None:
         self.start(self.worker())
-        for error, kind in ((clis.LoginError("expired"), clis.LoginError), (ValueError("bad"), X.ExecutorError)):
+        for error, kind in (
+            (clis.LoginError("expired"), clis.LoginError),
+            (clis.ServerDown("off"), clis.ServerDown),
+            (ValueError("bad"), X.ExecutorError),
+        ):
             with (
                 self.subTest(kind),
                 mock.patch.object(X.LocalExecutor, "run_agent", side_effect=error),

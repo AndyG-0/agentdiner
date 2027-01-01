@@ -290,6 +290,81 @@ class Login(Others):
             self.assertEqual(self.login(cli), RENEWED[cli.name])
 
 
+class OwnServer(Others):
+    """OpenCode with the owner's own model server: no login, and its settings in /cfg."""
+
+    OWN = {"url": "http://192.0.2.10:11434/v1", "context": 65536, "output": 4096}
+    AWAY = 'ERROR level=ERROR message="stream error" small=false error.error="AI_APICallError: Cannot connect to API"'
+
+    def setUp(self) -> None:
+        super().setUp()
+        self.cli = clis.get("opencode")
+        shutil.rmtree(self.secrets)
+        self.connect = mock.Mock()
+        patch = mock.patch.object(clis.server.socket, "create_connection", self.connect)
+        patch.start()
+        self.addCleanup(patch.stop)
+        clis.server._known.clear()
+        self.addCleanup(clis.server._known.clear)
+        self.settings(self.cli)
+        clis.server.write(self.cfg, self.OWN, "ollama/some/model:latest", 21600)
+
+    def test_all_requests_go_there(self) -> None:
+        with self.cli.ready(self.secrets, self.cfg):
+            self.assertFalse((self.home(self.cli) / self.cli.login_at).exists())
+            (self.home(self.cli) / self.cli.login_at).parent.mkdir(parents=True, exist_ok=True)
+            (self.home(self.cli) / self.cli.login_at).write_text(json.dumps(LOGINS["opencode"]))
+            got = json.loads((self.cfg / "opencode.json").read_text())
+        self.assertFalse(self.file("opencode").exists())  # what the agent writes there is no login
+        self.assertFalse(self.home(self.cli).exists())
+        self.assertEqual((got["enabled_providers"], got["small_model"]), (["ollama"], "ollama/some/model:latest"))
+        provider = got["provider"]["ollama"]
+        self.assertEqual(provider["models"]["some/model:latest"]["limit"], {"context": 65536, "output": 4096})
+        options = provider["options"]
+        self.assertEqual((options["baseURL"], options["timeout"]), (self.OWN["url"], 21_600_000))
+        self.assertEqual(options["timeout"], options["chunkTimeout"])
+
+    def test_a_login_from_before_stays(self) -> None:
+        self.file("opencode").parent.mkdir(parents=True)
+        self.file("opencode").write_text(json.dumps(LOGINS["opencode"]))
+        clis.server.write(self.cfg, {}, "", 0)
+        with self.cli.ready(self.secrets, self.cfg):
+            pass
+        clis.server.write(self.cfg, self.OWN, "ollama/m", 60)
+        with self.cli.ready(self.secrets, self.cfg):
+            at = self.home(self.cli) / self.cli.login_at
+            at.parent.mkdir(parents=True, exist_ok=True)
+            at.write_text(json.dumps(RENEWED["opencode"]))
+        self.assertEqual(self.login(self.cli), LOGINS["opencode"])
+
+    def test_it_is_away(self) -> None:
+        setup = clis.routing.Setup("opencode", server=self.OWN)
+        self.assertIsNone(self.cli.problem(self.secrets, setup))
+        self.connect.side_effect = OSError(61, "Connection refused")
+        self.assertIsNone(self.cli.problem(self.secrets, setup))  # asked a moment ago
+        with self.assertRaisesRegex(clis.ServerDown, "192.0.2.10:11434/v1 doesn't answer: Connection refused"):
+            with self.cli.ready(self.secrets, self.cfg):
+                self.fail("it ran")
+        problem = self.cli.problem(self.secrets, setup)
+        self.assertIn("Local Network", problem[1] if problem else "")
+        self.connect.assert_called_with(("192.0.2.10", 11434), clis.server.ANSWERS_S)
+
+    def test_it_goes_away_during_a_run(self) -> None:
+        said = {
+            "type": "error",
+            "sessionID": "s",
+            "error": {"data": {"message": "Cannot connect to API: ECONNREFUSED"}},
+        }
+        for message, away in (("Cannot connect to API: ECONNREFUSED", True), ('model "x" not found', False)):
+            said["error"] = {"name": "APIError", "data": {"message": message}}
+            (self.cfg / "stream").write_text(json.dumps(said) + "\n")
+            out, _ = self.cli.last_result(self.cfg / "stream", "m")
+            self.assertEqual(self.cli.no_server(1, out, ""), away, message)
+        self.assertTrue(self.cli.no_server(137, "", self.AWAY))
+        self.assertFalse(self.cli.no_server(0, "", self.AWAY))
+        self.assertFalse(self.cli.no_server(1, "", f"{self.AWAY}\nERROR level=ERROR something else"))
+
+
 class Watching(unittest.TestCase):
     """LocalExecutor.watch_container, with a program in the place of podman."""
 
