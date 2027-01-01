@@ -35,7 +35,7 @@ jobs:
       - name: Install PyYAML (issue form checks only; the runner itself has no dependencies)
         run: python -m pip install --quiet pyyaml==6.0.2
       - name: Compile
-        run: python -m py_compile runner/bin/runner.py runner/bin/executor.py runner/bin/tasks.py runner/bin/metrics.py runner/bin/tool_problems.py runner/bin/dashboard.py runner/bin/dashboard_tasks.py runner/bin/dashboard_metrics.py runner/bin/api.py runner/bin/mcp_servers.py runner/bin/mcp_oauth.py runner/bin/vault.py runner/bin/clis/*.py scripts/validate.py scripts/preview-lint.py
+        run: python -m py_compile runner/bin/runner.py runner/bin/executor.py runner/bin/wire.py runner/bin/hub.py runner/bin/remote.py runner/bin/worker.py runner/bin/tasks.py runner/bin/metrics.py runner/bin/tool_problems.py runner/bin/dashboard.py runner/bin/dashboard_tasks.py runner/bin/dashboard_metrics.py runner/bin/api.py runner/bin/mcp_servers.py runner/bin/mcp_oauth.py runner/bin/vault.py runner/bin/clis/*.py scripts/validate.py scripts/preview-lint.py
       - name: Unit tests
         run: python -m unittest discover -s runner/tests -v
       - name: Validate config, repos, container settings, prompts, issue forms, tracked files
