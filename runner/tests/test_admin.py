@@ -358,6 +358,8 @@ class SetupTests(test_instance.Folders):
         who = git(self.origin, "log", "-1", "--format=%an <%ae>", "main")
         self.assertEqual(who, "my-bot <7+my-bot@users.noreply.github.com>")
         self.assertEqual(self.s.config()["preview"]["host"], "192.168.1.10")
+        self.assertEqual(self.s.config()["self"]["channel"], "main")
+        self.assertIn("follows agentdiner's channel main", text)
         self.assertEqual((self.s.secrets.stat().st_mode & 0o777, self.s.token()), (0o700, TOKEN))
         self.assertIsNone(tasks.store_problem(cfg, self.s.state))
         self.assertTrue(A.R.pause_reason((self.home / "PAUSE").read_text(), A.dt.date(2099, 1, 1)))
@@ -408,6 +410,39 @@ class SetupTests(test_instance.Folders):
         text = self.setup_(*self.ANSWERS, "")[1]
         self.assertIn("migrate-to-local.sh", text)
         self.assertFalse((self.s.state / tasks.DB_FILE).exists())
+
+
+class ChannelTests(test_instance.Folders):
+    """Setup follows the channel that app/ was cloned from, so that the first run doesn't change the code under it."""
+
+    def setUp(self) -> None:
+        super().setUp()
+        self.app.rmdir()
+        self.origin = self.home / "origin"
+        git(self.home, "init", "--quiet", "-b", "main", str(self.origin))
+        git(self.origin, "commit", "--quiet", "--allow-empty", "-m", "one")
+
+    def channel(self, *args: str) -> str:
+        git(self.home, "clone", "--quiet", *args, str(self.origin), str(self.app))
+        return A.Server(self.home).cloned_channel()
+
+    def test_before_the_first_release(self) -> None:
+        self.assertEqual(self.channel(), "main")
+
+    def test_a_clone_of_main(self) -> None:
+        git(self.origin, "tag", "stable")  # the same commit: main still moves on from here
+        self.assertEqual(self.channel(), "main")
+
+    def test_a_clone_of_stable(self) -> None:
+        git(self.origin, "tag", "stable")
+        git(self.origin, "commit", "--quiet", "--allow-empty", "-m", "two")
+        self.assertEqual(self.channel("--branch", "stable"), "stable")
+
+    def test_a_clone_of_another_tag(self) -> None:
+        git(self.origin, "tag", "stable")
+        git(self.origin, "commit", "--quiet", "--allow-empty", "-m", "two")
+        git(self.origin, "tag", "edge")
+        self.assertEqual(self.channel("--branch", "edge"), "main")
 
 
 class DoctorTests(test_instance.Folders):

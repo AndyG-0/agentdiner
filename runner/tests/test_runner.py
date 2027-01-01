@@ -2721,6 +2721,7 @@ class StandardsTests(unittest.TestCase):
         script = (self.TEMPLATES / "release.sh").read_text()
         f["scripts/release.sh"] = script
         self.assertEqual(self.check(f)["release-promote"][0], "met")
+        self.assertEqual((self.TEMPLATES.parents[1] / "scripts/release.sh").read_text(), script)  # this repo's own copy
         f["scripts/release.sh"] = script.replace('"$img:$tag"', '"$img:${tag#v}"')
         self.assertNotEqual(f["scripts/release.sh"], script)
         self.assertEqual(self.check(f)["release-promote"],

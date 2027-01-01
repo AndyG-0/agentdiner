@@ -1,5 +1,7 @@
 # agentdiner
 
+[![Ko-fi](https://img.shields.io/badge/Ko--fi-donate-FF5E5B?logo=ko-fi&logoColor=white)](https://ko-fi.com/andyg0)
+
 A self-hosted queue that lets a coding agent work through your GitHub tasks while you do something else. It runs the
 agent in a throwaway container, checks the result, and opens a pull request for you to review.
 
