@@ -92,9 +92,8 @@ dashboard.py ─► state/*.json, state/*.db, logs/ (read) ; request files, syst
 
 ## Known issues
 
-- `runner/bin/runner.py` is over 8,000 lines; most new behaviour still lands in it.
-- `ruff.toml` and `mypy.ini` keep baselines: some files aren't format-checked, and type errors in `runner`,
-  `previewer` and `validate` are ignored.
+- `runner/bin/runner.py` is over 12,000 lines; most new behaviour still lands in it.
+- `mypy.ini` keeps a baseline: type errors in `runner` are ignored.
 - CI doesn't build the agent image, so a broken `Containerfile` shows only when the server rebuilds it (the old image
   stays in use when the build fails).
 - `runner/systemd/` changes don't deploy by themselves: `agentdiner update` has to be run on the server.

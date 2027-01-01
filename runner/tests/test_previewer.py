@@ -1,6 +1,7 @@
 """Unit tests for the previewer and the runner's preview plumbing. No container engine needed: the compose command
 is a fake that records its arguments, and health checks hit a local HTTP server.
 Run: python3 -m unittest discover -s runner/tests"""
+
 import ast
 import datetime as dt
 import http.server
@@ -29,6 +30,7 @@ pspec.loader.exec_module(previewer)
 
 try:
     import yaml  # noqa: F401
+
     HAVE_YAML = True
 except ImportError:
     HAVE_YAML = False
@@ -44,6 +46,7 @@ def short_health_wait(contract_s: int = 10):
         assert timeout_s == contract_s, timeout_s
         with mock.patch.object(previewer, "HEALTH_POLL_S", 0.05):
             return real(self, contract, ports, 0.3)
+
     return mock.patch.object(previewer.Previewer, "wait_healthy", wait)
 
 
@@ -54,13 +57,29 @@ class PureTests(unittest.TestCase):
         self.assertTrue(previewer.ID_RE.fullmatch(runner.preview_id("octo-owner/x", 9)))
 
     def test_check_request(self):
-        good = {"v": 1, "id": "pv-o-a-1", "action": "up", "repo": "o/a", "sha": SHA, "bundle": "pv-o-a-1.bundle",
-                "requested_at": "2026-12-17T00:00:00+00:00"}
+        good = {
+            "v": 1,
+            "id": "pv-o-a-1",
+            "action": "up",
+            "repo": "o/a",
+            "sha": SHA,
+            "bundle": "pv-o-a-1.bundle",
+            "requested_at": "2026-12-17T00:00:00+00:00",
+        }
         self.assertIsNone(previewer.check_request(good))
         self.assertIsNone(previewer.check_request({"v": 1, "id": "pv-o-a-1", "action": "down", "requested_at": "x"}))
-        for bad in [dict(good, v=2), dict(good, id="../etc"), dict(good, id="Up"), dict(good, action="rm"),
-                    dict(good, sha="abc"), dict(good, repo="no-slash"), dict(good, bundle="../../x.bundle"),
-                    dict(good, bundle="other.bundle"), {k: v for k, v in good.items() if k != "requested_at"}, []]:
+        for bad in [
+            dict(good, v=2),
+            dict(good, id="../etc"),
+            dict(good, id="Up"),
+            dict(good, action="rm"),
+            dict(good, sha="abc"),
+            dict(good, repo="no-slash"),
+            dict(good, bundle="../../x.bundle"),
+            dict(good, bundle="other.bundle"),
+            {k: v for k, v in good.items() if k != "requested_at"},
+            [],
+        ]:
             self.assertIsNotNone(previewer.check_request(bad), bad)
 
     def test_port_range(self):
@@ -80,24 +99,32 @@ class PureTests(unittest.TestCase):
         self.assertIsNone(previewer.allocate_ports("c", ["web", "api"], prev, rng))
 
     def test_evictions(self):
-        prev = {"a": {"status": "up", "deployed_at": "2026-12-02"}, "b": {"status": "up", "deployed_at": "2026-12-01"},
-                "c": {"status": "down", "deployed_at": "2026-11-01"}}
+        prev = {
+            "a": {"status": "up", "deployed_at": "2026-12-02"},
+            "b": {"status": "up", "deployed_at": "2026-12-01"},
+            "c": {"status": "down", "deployed_at": "2026-11-01"},
+        }
         self.assertEqual(previewer.pick_evictions("new", prev, 2), ["b"])
-        self.assertEqual(previewer.pick_evictions("a", prev, 2), [])   # a redeploy doesn't count twice
+        self.assertEqual(previewer.pick_evictions("a", prev, 2), [])  # a redeploy doesn't count twice
         self.assertEqual(previewer.pick_evictions("new", prev, 1), ["b", "a"])
 
     def test_pinned_previews_are_evicted_last(self):
-        prev = {"a": {"status": "up", "deployed_at": "2026-12-01", "pinned": True},
-                "b": {"status": "up", "deployed_at": "2026-12-03"}, "c": {"status": "up", "deployed_at": "2026-12-02"}}
-        self.assertEqual(previewer.pick_evictions("new", prev, 3), ["c"])        # older, but `a` is pinned
+        prev = {
+            "a": {"status": "up", "deployed_at": "2026-12-01", "pinned": True},
+            "b": {"status": "up", "deployed_at": "2026-12-03"},
+            "c": {"status": "up", "deployed_at": "2026-12-02"},
+        }
+        self.assertEqual(previewer.pick_evictions("new", prev, 3), ["c"])  # older, but `a` is pinned
         self.assertEqual(previewer.pick_evictions("new", prev, 2), ["c", "b"])
         self.assertEqual(previewer.pick_evictions("new", prev, 1), ["c", "b", "a"])  # pins can't block e2e forever
 
     def test_request_order(self):
-        reqs = [{"id": "u1", "action": "up", "requested_at": "t1"},
-                {"id": "u2", "action": "up", "requested_at": "t2", "pin": True},
-                {"id": "d", "action": "down", "requested_at": "t3"},
-                {"id": "p", "action": "pin", "pinned": True, "requested_at": "t4"}]
+        reqs = [
+            {"id": "u1", "action": "up", "requested_at": "t1"},
+            {"id": "u2", "action": "up", "requested_at": "t2", "pin": True},
+            {"id": "d", "action": "down", "requested_at": "t3"},
+            {"id": "p", "action": "pin", "pinned": True, "requested_at": "t4"},
+        ]
         self.assertEqual([r["id"] for r in previewer.order_requests(reqs)], ["d", "p", "u2", "u1"])
 
     def test_stored_e2e(self):
@@ -110,8 +137,15 @@ class PureTests(unittest.TestCase):
         self.assertIsNone(previewer.check_request(pin))
         for bad in (dict(pin, pinned="yes"), dict(pin, id="edge-o-a"), {k: v for k, v in pin.items() if k != "pinned"}):
             self.assertIsNotNone(previewer.check_request(bad), bad)
-        up = {"v": 1, "id": "pv-o-a-1", "action": "up", "repo": "o/a", "sha": SHA, "bundle": "pv-o-a-1.bundle",
-              "requested_at": "x"}
+        up = {
+            "v": 1,
+            "id": "pv-o-a-1",
+            "action": "up",
+            "repo": "o/a",
+            "sha": SHA,
+            "bundle": "pv-o-a-1.bundle",
+            "requested_at": "x",
+        }
         self.assertIsNone(previewer.check_request(dict(up, pin=True)))
         self.assertIsNotNone(previewer.check_request(dict(up, pin=1)))
 
@@ -126,11 +160,23 @@ class PureTests(unittest.TestCase):
             self.assertEqual(svc["security_opt"], ["no-new-privileges:true"])
             self.assertEqual((svc["mem_limit"], svc["cpus"], svc["pids_limit"]), ("1g", 1.0, 256))
         self.assertNotIn("secrets", o)
-        self.assertEqual(previewer.preview_env("pv-x-1", {"web": 18100, "my-api": 18101}, "10.0.0.2"),
-                         {"PREVIEW_ID": "pv-x-1", "PREVIEW_PROFILE": "demo", "PREVIEW_URL_WEB": "http://10.0.0.2:18100",
-                          "PREVIEW_URL_MY_API": "http://10.0.0.2:18101"})
-        o = previewer.build_override("pv-x-1", compose, contract, {"web": 18100}, cfg,
-                                     {"worker": {"B_KEY": "/w/secrets/B_KEY", "A_KEY": "/w/secrets/A_KEY"}})
+        self.assertEqual(
+            previewer.preview_env("pv-x-1", {"web": 18100, "my-api": 18101}, "10.0.0.2"),
+            {
+                "PREVIEW_ID": "pv-x-1",
+                "PREVIEW_PROFILE": "demo",
+                "PREVIEW_URL_WEB": "http://10.0.0.2:18100",
+                "PREVIEW_URL_MY_API": "http://10.0.0.2:18101",
+            },
+        )
+        o = previewer.build_override(
+            "pv-x-1",
+            compose,
+            contract,
+            {"web": 18100},
+            cfg,
+            {"worker": {"B_KEY": "/w/secrets/B_KEY", "A_KEY": "/w/secrets/A_KEY"}},
+        )
         self.assertEqual(o["services"]["worker"]["secrets"], ["A_KEY", "B_KEY"])
         self.assertNotIn("secrets", o["services"]["web"])
         self.assertEqual(o["secrets"], {"A_KEY": {"file": "/w/secrets/A_KEY"}, "B_KEY": {"file": "/w/secrets/B_KEY"}})
@@ -138,15 +184,41 @@ class PureTests(unittest.TestCase):
 
     def test_secrets_env_and_redact(self):
         text = "# c\n\nTMDB_API_KEY=abc123\nexport AI_API_KEY='sk-x y'\nlower=1\nBAD\nQQ=\"q\"\n"
-        self.assertEqual(previewer.parse_secrets_env(text), {"TMDB_API_KEY": "abc123", "AI_API_KEY": "sk-x y", "QQ": "q"})
-        self.assertEqual(previewer.redact("key abc123 and sk-x y, q", ["abc123", "sk-x y", "q"]),
-                         "key *** and ***, q")  # values under 4 characters aren't worth hiding (and match anything)
-        self.assertIsNone(previewer.check_request({"v": 1, "id": "pv-a", "action": "up", "requested_at": "t",
-                                                   "repo": "o/a", "sha": "a" * 40, "bundle": "pv-a.bundle",
-                                                   "profile": "live"}))
-        self.assertEqual(previewer.check_request({"v": 1, "id": "pv-a", "action": "up", "requested_at": "t",
-                                                  "repo": "o/a", "sha": "a" * 40, "bundle": "pv-a.bundle",
-                                                  "profile": "prod"}), "bad profile")
+        self.assertEqual(
+            previewer.parse_secrets_env(text), {"TMDB_API_KEY": "abc123", "AI_API_KEY": "sk-x y", "QQ": "q"}
+        )
+        self.assertEqual(
+            previewer.redact("key abc123 and sk-x y, q", ["abc123", "sk-x y", "q"]), "key *** and ***, q"
+        )  # values under 4 characters aren't worth hiding (and match anything)
+        self.assertIsNone(
+            previewer.check_request(
+                {
+                    "v": 1,
+                    "id": "pv-a",
+                    "action": "up",
+                    "requested_at": "t",
+                    "repo": "o/a",
+                    "sha": "a" * 40,
+                    "bundle": "pv-a.bundle",
+                    "profile": "live",
+                }
+            )
+        )
+        self.assertEqual(
+            previewer.check_request(
+                {
+                    "v": 1,
+                    "id": "pv-a",
+                    "action": "up",
+                    "requested_at": "t",
+                    "repo": "o/a",
+                    "sha": "a" * 40,
+                    "bundle": "pv-a.bundle",
+                    "profile": "prod",
+                }
+            ),
+            "bad profile",
+        )
 
     def test_expired(self):
         now = dt.datetime(2026, 12, 17, tzinfo=dt.UTC)
@@ -155,9 +227,17 @@ class PureTests(unittest.TestCase):
         self.assertFalse(previewer.expired({"status": "down", "deployed_at": "2026-01-01T00:00:00+00:00"}, now, 5))
 
     def test_comment(self):
-        up = runner.preview_comment({"sha": SHA}, {"status": "up", "sha": SHA, "entry": "web",
-                                                   "entry_url": "http://h:18100/", "urls": {"web": "http://h:18100/",
-                                                                                           "api": "http://h:18101/"}}, 5)
+        up = runner.preview_comment(
+            {"sha": SHA},
+            {
+                "status": "up",
+                "sha": SHA,
+                "entry": "web",
+                "entry_url": "http://h:18100/",
+                "urls": {"web": "http://h:18100/", "api": "http://h:18101/"},
+            },
+            5,
+        )
         self.assertTrue(up.startswith(runner.PREVIEW_MARKER))
         self.assertIn("**Open: http://h:18100/**", up)
         self.assertIn("api http://h:18101/", up)
@@ -179,6 +259,7 @@ class HealthServer:
 
             def log_message(self, *a):
                 pass
+
         self.srv = http.server.ThreadingHTTPServer(("127.0.0.1", 0), H)
         threading.Thread(target=self.srv.serve_forever, args=(0.01,), daemon=True).start()  # shutdown() waits a poll
         return self.srv.server_address[1]
@@ -199,16 +280,18 @@ class PreviewerFlowTests(unittest.TestCase):
             (self.spool / d).mkdir(parents=True)
         self.calls = t / "calls.log"
         fake = t / "fake-compose"
-        fake.write_text(f"#!/bin/sh\necho \"$@\" >> {self.calls}\nexit 0\n")
+        fake.write_text(f'#!/bin/sh\necho "$@" >> {self.calls}\nexit 0\n')
         fake.chmod(0o755)
         self.fake = str(fake)
         repo = t / "repo"
         (repo / ".preview").mkdir(parents=True)
         (repo / ".preview" / "compose.yaml").write_text(
-            "services:\n  web:\n    build: ..\n    environment: [\"API=${PREVIEW_URL_WEB}\"]\n")
+            'services:\n  web:\n    build: ..\n    environment: ["API=${PREVIEW_URL_WEB}"]\n'
+        )
         self.repo = repo
-        self.git = lambda *a: subprocess.run(["git", "-C", str(repo), *a], check=True, capture_output=True,
-                                             text=True).stdout.strip()
+        self.git = lambda *a: subprocess.run(
+            ["git", "-C", str(repo), *a], check=True, capture_output=True, text=True
+        ).stdout.strip()
         subprocess.run(["git", "init", "-q", "-b", "main", str(repo)], check=True)
 
     def tearDown(self):
@@ -216,7 +299,8 @@ class PreviewerFlowTests(unittest.TestCase):
 
     def commit(self, port: int, extra: str = "") -> str:
         (self.repo / ".preview" / "preview.toml").write_text(
-            f"entry = 'web'\nstartup_timeout_s = 10\n{extra}\n[expose.web]\nport = 3000\n")
+            f"entry = 'web'\nstartup_timeout_s = 10\n{extra}\n[expose.web]\nport = 3000\n"
+        )
         self.git("add", "-A")
         self.git("-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qm", "c", "--allow-empty")
         self.git("branch", "-f", "agent/1-x")
@@ -225,17 +309,34 @@ class PreviewerFlowTests(unittest.TestCase):
 
     def request(self, pid: str, sha: str, at: str, action: str = "up", profile: str | None = None) -> None:
         if action == "up":
-            self.git("bundle", "create", "--quiet", str(self.spool / "requests" / f"{pid}.bundle"),
-                     "refs/heads/agent/1-x")
-        req = {"v": 1, "id": pid, "action": action, "repo": "o/app", "pr": 1, "sha": sha,
-               "bundle": f"{pid}.bundle", "requested_at": at}
+            self.git(
+                "bundle", "create", "--quiet", str(self.spool / "requests" / f"{pid}.bundle"), "refs/heads/agent/1-x"
+            )
+        req = {
+            "v": 1,
+            "id": pid,
+            "action": action,
+            "repo": "o/app",
+            "pr": 1,
+            "sha": sha,
+            "bundle": f"{pid}.bundle",
+            "requested_at": at,
+        }
         if profile:
             req["profile"] = profile
         (self.spool / "requests" / f"{pid}.json").write_text(json.dumps(req))
 
     def previewer(self, port: int):
-        cfg = {"host": "127.0.0.1", "ports": f"{port}-{port}", "max_previews": 2, "service_cpus": "1",
-               "service_memory": "1g", "pids_limit": 64, "ttl_days": 5, "compose_cmd": [self.fake]}
+        cfg = {
+            "host": "127.0.0.1",
+            "ports": f"{port}-{port}",
+            "max_previews": 2,
+            "service_cpus": "1",
+            "service_memory": "1g",
+            "pids_limit": 64,
+            "ttl_days": 5,
+            "compose_cmd": [self.fake],
+        }
         return previewer.Previewer(self.home, self.spool, cfg)
 
     def result(self, pid):
@@ -274,7 +375,9 @@ class PreviewerFlowTests(unittest.TestCase):
         the oneshot unit's exit; the build stays in the unit's cgroup, under its CPU and memory caps."""
         scope_log = Path(self.tmp.name) / "scope.log"
         wrapper = Path(self.tmp.name) / "fake-systemd-run"
-        wrapper.write_text(f'#!/bin/sh\necho "$@" >> {scope_log}\nwhile [ "${{1#--}}" != "$1" ]; do shift; done\nexec "$@"\n')
+        wrapper.write_text(
+            f'#!/bin/sh\necho "$@" >> {scope_log}\nwhile [ "${{1#--}}" != "$1" ]; do shift; done\nexec "$@"\n'
+        )
         wrapper.chmod(0o755)
         with HealthServer() as port:
             sha = self.commit(port)
@@ -317,17 +420,21 @@ class PreviewerFlowTests(unittest.TestCase):
             self.previewer(port).run()
             res = self.result("pv-o-app-1")
             self.assertEqual((res["status"], res["profile"]), ("up", "demo"), res)
-            self.assertIn("--profile demo --profile live --profile e2e down --remove-orphans -v", self.calls.read_text())
+            self.assertIn(
+                "--profile demo --profile live --profile e2e down --remove-orphans -v", self.calls.read_text()
+            )
             self.assertFalse((wd / "secrets").exists())
             self.assertNotIn("secrets", json.loads((wd / "override.json").read_text()))
             self.assertIn("--profile demo up -d --no-build", self.calls.read_text())
 
     def test_generated_secrets_are_shared_kept_and_reset_with_the_data(self):
         (self.repo / ".preview" / "compose.yaml").write_text(
-            "services:\n  web:\n    build: ..\n  db:\n    image: postgres@sha256:" + "a" * 64 + "\n")
+            "services:\n  web:\n    build: ..\n  db:\n    image: postgres@sha256:" + "a" * 64 + "\n"
+        )
         with HealthServer() as port:
-            sha = self.commit(port, "seed = 'web: ./seed'\n[generated]\nweb = ['SECRET_KEY', 'DB_PASSWORD']\n"
-                                    "db = ['DB_PASSWORD']")
+            sha = self.commit(
+                port, "seed = 'web: ./seed'\n[generated]\nweb = ['SECRET_KEY', 'DB_PASSWORD']\ndb = ['DB_PASSWORD']"
+            )
             self.request("pv-o-app-1", sha, "t1")
             self.previewer(port).run()
             res = self.result("pv-o-app-1")
@@ -343,8 +450,10 @@ class PreviewerFlowTests(unittest.TestCase):
             self.assertNotIn(pw, self.calls.read_text())
             seeds = self.calls.read_text().count("exec -T web")
             # a new commit on the same PR keeps the data, so it keeps the values (and doesn't re-seed)
-            sha2 = self.commit(port, "seed = 'web: ./seed'\n[generated]\nweb = ['SECRET_KEY', 'DB_PASSWORD']\n"
-                                     "db = ['DB_PASSWORD']\n# v2")
+            sha2 = self.commit(
+                port,
+                "seed = 'web: ./seed'\n[generated]\nweb = ['SECRET_KEY', 'DB_PASSWORD']\ndb = ['DB_PASSWORD']\n# v2",
+            )
             self.request("pv-o-app-1", sha2, "t2")
             self.previewer(port).run()
             self.assertEqual(self.result("pv-o-app-1")["status"], "up")
@@ -361,9 +470,11 @@ class PreviewerFlowTests(unittest.TestCase):
             self.assertFalse(wd.exists())
 
     def test_generated_values_are_redacted_from_logs(self):
-        Path(self.fake).write_text(f'#!/bin/sh\necho "$@" >> {self.calls}\n'
-                                   f'case " $* " in *" build"*) cat {self.home}/work/pv-o-app-1/generated/SECRET_KEY; '
-                                   'exit 1 ;; esac\nexit 0\n')
+        Path(self.fake).write_text(
+            f'#!/bin/sh\necho "$@" >> {self.calls}\n'
+            f'case " $* " in *" build"*) cat {self.home}/work/pv-o-app-1/generated/SECRET_KEY; '
+            "exit 1 ;; esac\nexit 0\n"
+        )
         with HealthServer() as port:
             sha = self.commit(port, "[generated]\nweb = ['SECRET_KEY']")
             self.request("pv-o-app-1", sha, "t1")
@@ -376,7 +487,8 @@ class PreviewerFlowTests(unittest.TestCase):
 
     def test_egress_gate_in_the_override(self):
         (self.repo / ".preview" / "compose.yaml").write_text(
-            "services:\n  web:\n    build: ..\n  e2e:\n    build: ../e2e\n    profiles: [e2e]\n")
+            "services:\n  web:\n    build: ..\n  e2e:\n    build: ../e2e\n    profiles: [e2e]\n"
+        )
         with HealthServer() as port:
             sha = self.commit(port, "e2e = 'e2e: true'")
             self.request("pv-o-app-1", sha, "t1")
@@ -417,9 +529,11 @@ class PreviewerFlowTests(unittest.TestCase):
         """compose.yaml with an e2e service, and a fake compose whose `run` does `run_script`."""
         (self.repo / ".preview" / "compose.yaml").write_text(
             "services:\n  web:\n    build: ..\n  e2e:\n    build: ../e2e\n    profiles: [e2e]\n"
-            "    environment: [\"BASE_URL=${PREVIEW_URL_WEB}\"]\n")
-        Path(self.fake).write_text(f'#!/bin/sh\necho "$@" >> {self.calls}\n'
-                                   f'case " $* " in *" run "*) {run_script} ;; esac\nexit 0\n')
+            '    environment: ["BASE_URL=${PREVIEW_URL_WEB}"]\n'
+        )
+        Path(self.fake).write_text(
+            f'#!/bin/sh\necho "$@" >> {self.calls}\ncase " $* " in *" run "*) {run_script} ;; esac\nexit 0\n'
+        )
 
     def test_e2e_runs_after_seed_on_demo(self):
         self.e2e_compose("echo '3 passed'; exit 0")
@@ -432,14 +546,17 @@ class PreviewerFlowTests(unittest.TestCase):
             self.assertIn("3 passed", res["e2e"]["log_tail"])
             calls = self.calls.read_text().splitlines()
             build = next(c for c in calls if c.endswith(" build"))
-            self.assertIn("--profile demo --profile e2e build", build)       # built with everything else
+            self.assertIn("--profile demo --profile e2e build", build)  # built with everything else
             up = next(c for c in calls if " up -d" in c)
-            self.assertNotIn("e2e", up)                                     # never started by `up`
+            self.assertNotIn("e2e", up)  # never started by `up`
             run = next(i for i, c in enumerate(calls) if " run " in c)
             seed = next(i for i, c in enumerate(calls) if "exec -T web" in c)
             self.assertGreater(run, seed)
-            self.assertIn("--profile demo --profile e2e run --rm --no-deps -T --name pv-o-app-1-e2e e2e sh -c "
-                          "npx playwright test", calls[run])
+            self.assertIn(
+                "--profile demo --profile e2e run --rm --no-deps -T --name pv-o-app-1-e2e e2e sh -c "
+                "npx playwright test",
+                calls[run],
+            )
 
     def test_e2e_failure_is_reported_and_preview_stays_up(self):
         self.e2e_compose("echo '1 failed: login.spec.ts'; exit 1")
@@ -464,6 +581,7 @@ class PreviewerFlowTests(unittest.TestCase):
                 if " run " in " ".join(map(str, cmd)) and k.get("timeout") == 30:
                     k["timeout"] = 1
                 return real(cmd, *a, **k)
+
             with mock.patch.object(previewer.subprocess, "run", side_effect=short):
                 p.run()
             res = self.result("pv-o-app-1")
@@ -484,7 +602,9 @@ class PreviewerFlowTests(unittest.TestCase):
             self.assertNotIn("--profile e2e build", calls)  # not even built
 
     def test_build_failure_is_the_repos(self):
-        Path(self.fake).write_text(f'#!/bin/sh\necho "$@" >> {self.calls}\ncase " $* " in *" build "*) exit 1 ;; esac\n')
+        Path(self.fake).write_text(
+            f'#!/bin/sh\necho "$@" >> {self.calls}\ncase " $* " in *" build "*) exit 1 ;; esac\n'
+        )
         with HealthServer() as port:
             sha = self.commit(port)
             self.request("pv-o-app-1", sha, "t1")
@@ -500,11 +620,13 @@ class PreviewerFlowTests(unittest.TestCase):
             sha = self.commit(port, "seed = 'web: ./seed'\n[secrets]\nweb = ['TMDB_API_KEY']")
             seeds = lambda: self.calls.read_text().count("exec -T web sh -c ./seed")  # noqa: E731
             n = 0
-            for at, content, reseed in (("t1", None, True),            # no file yet: first seed
-                                        ("t2", None, False),           # new commit, nothing changed
-                                        ("t3", "TMDB_API_KEY=k1\n", True),   # key added
-                                        ("t4", "TMDB_API_KEY=k1\n", False),  # same key
-                                        ("t5", "TMDB_API_KEY=k2\n", True)):  # key rotated
+            for at, content, reseed in (
+                ("t1", None, True),  # no file yet: first seed
+                ("t2", None, False),  # new commit, nothing changed
+                ("t3", "TMDB_API_KEY=k1\n", True),  # key added
+                ("t4", "TMDB_API_KEY=k1\n", False),  # same key
+                ("t5", "TMDB_API_KEY=k2\n", True),
+            ):  # key rotated
                 if content is not None:
                     env.write_text(content)
                     os.chmod(env, 0o600)
@@ -549,7 +671,6 @@ class PreviewerFlowTests(unittest.TestCase):
         self.assertTrue(any("`privileged`" in p for p in res["problems"]), res["problems"])
         self.assertNotIn("build", self.calls.read_text() if self.calls.exists() else "")
 
-
     def test_e2e_result_survives_eviction(self):
         """The runner reads results every 15 minutes: a teardown result must still carry the finished e2e run."""
         self.e2e_compose("echo '3 passed'; exit 0")
@@ -570,16 +691,22 @@ class PreviewerFlowTests(unittest.TestCase):
             (self.spool / "requests/pv-o-app-1.json").write_text(json.dumps(dict(req, pin=True)))
             self.previewer(port).run()
             self.assertTrue(self.previewer(port).state["previews"]["pv-o-app-1"]["pinned"])
-            (self.spool / "requests/pv-o-app-1.json").write_text(json.dumps(
-                {"v": 1, "id": "pv-o-app-1", "action": "pin", "pinned": False, "requested_at": "t2"}))
+            (self.spool / "requests/pv-o-app-1.json").write_text(
+                json.dumps({"v": 1, "id": "pv-o-app-1", "action": "pin", "pinned": False, "requested_at": "t2"})
+            )
             self.previewer(port).run()
             entry = self.previewer(port).state["previews"]["pv-o-app-1"]
             self.assertEqual((entry["pinned"], entry["status"]), (False, "up"))  # nothing rebuilt or stopped
 
     def test_interrupted_build_is_recovered(self):
         pv = self.previewer(18100)
-        pv.state["previews"]["pv-o-app-1"] = {"status": "building", "repo": "o/app", "pr": 1, "sha": SHA,
-                                              "ports": {"web": 18100}}
+        pv.state["previews"]["pv-o-app-1"] = {
+            "status": "building",
+            "repo": "o/app",
+            "pr": 1,
+            "sha": SHA,
+            "ports": {"web": 18100},
+        }
         pv.save()
         self.previewer(18100).run()
         self.assertEqual(self.previewer(18100).state["previews"]["pv-o-app-1"]["status"], "failed")
@@ -590,8 +717,12 @@ class PreviewerFlowTests(unittest.TestCase):
         sha = self.commit(18100)
         self.request("pv-o-app-1", sha, "t1")
         pv = self.previewer(18100)
-        pv.report_queue([{"id": "pv-o-app-1", "action": "up", "repo": "o/app", "pr": 1, "sha": sha},
-                         {"id": "pv-o-app-2", "action": "up", "repo": "o/app", "pr": 2, "sha": sha}])
+        pv.report_queue(
+            [
+                {"id": "pv-o-app-1", "action": "up", "repo": "o/app", "pr": 1, "sha": sha},
+                {"id": "pv-o-app-2", "action": "up", "repo": "o/app", "pr": 2, "sha": sha},
+            ]
+        )
         self.assertEqual((self.result("pv-o-app-2")["status"], self.result("pv-o-app-2")["ahead"]), ("queued", 2))
         pv.cfg["run_budget_min"] = -1  # already used up: nothing new starts, the request waits for the next run
         pv.run()
@@ -609,6 +740,7 @@ class PreviewerFlowTests(unittest.TestCase):
     def test_a_build_does_not_wait_for_the_agent_forever(self):
         def ago(minutes):
             return (dt.datetime.now(dt.UTC) - dt.timedelta(minutes=minutes)).isoformat()
+
         (self.spool / "requests" / ".agent-running").touch()
         with HealthServer() as port:
             sha = self.commit(port)
@@ -620,8 +752,9 @@ class PreviewerFlowTests(unittest.TestCase):
             self.assertEqual(self.result("pv-o-app-1")["status"], "up")
 
     def test_bad_requests_ignored(self):
-        (self.spool / "requests" / "pv-o-app-1.json").write_text(json.dumps({"v": 1, "id": "pv-o-app-2",
-                                                                             "action": "down", "requested_at": "x"}))
+        (self.spool / "requests" / "pv-o-app-1.json").write_text(
+            json.dumps({"v": 1, "id": "pv-o-app-2", "action": "down", "requested_at": "x"})
+        )
         (self.spool / "requests" / "junk.json").write_text("{not json")
         self.previewer(18100).run()
         self.assertEqual(list((self.spool / "results").iterdir()), [])
@@ -643,6 +776,7 @@ class RunnerPreviewTests(unittest.TestCase):
 
     def setUp(self):
         import argparse
+
         self.tmp = tempfile.TemporaryDirectory()
         t = Path(self.tmp.name)
         self.spool = t / "spool"
@@ -652,8 +786,12 @@ class RunnerPreviewTests(unittest.TestCase):
         subprocess.run(["git", "init", "-q", "-b", "main", str(self.mirror)], check=True)
         (self.mirror / ".preview").mkdir()
         (self.mirror / ".preview" / "preview.toml").write_text("entry='web'\n")
-        g = lambda *a: subprocess.run(["git", "-C", str(self.mirror), *a], check=True, capture_output=True,  # noqa: E731
-                                      text=True).stdout.strip()
+        g = lambda *a: subprocess.run(
+            ["git", "-C", str(self.mirror), *a],
+            check=True,
+            capture_output=True,  # noqa: E731
+            text=True,
+        ).stdout.strip()
         g("add", "-A")
         g("-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qm", "c")
         g("update-ref", "refs/runner/i1", "HEAD")
@@ -666,8 +804,10 @@ class RunnerPreviewTests(unittest.TestCase):
         r.work, r.state = t / "work", t / "state"
         r.work.mkdir()
         r.state.mkdir()
-        r.cfg = {"preview": {"enabled": True, "host": "192.168.1.5", "spool": str(self.spool), "ttl_days": 5},
-                 "limits": {"task_timeout_min": 90}}
+        r.cfg = {
+            "preview": {"enabled": True, "host": "192.168.1.5", "spool": str(self.spool), "ttl_days": 5},
+            "limits": {"task_timeout_min": 90},
+        }
         r.repos = {"o/app": {"preview": True}, "o/other": {}}
         r.writes = []
         r.pr_state = "open"
@@ -675,6 +815,7 @@ class RunnerPreviewTests(unittest.TestCase):
         def gh_write(desc, *a, input=None, **k):
             r.writes.append((desc, a, input))
             return json.dumps({"id": 555}) if a[:3] == ("api", "-X", "POST") else ""
+
         r.gh_write = gh_write
         r.private = True
         r.gh_json = lambda *a, **k: ({"private": r.private} if a[1].count("/") == 2 else {"state": r.pr_state})
@@ -704,8 +845,15 @@ class RunnerPreviewTests(unittest.TestCase):
         self.assertIsNone(previewer.check_request(req))
         self.assertTrue((self.spool / "requests/pv-o-app-7.bundle").stat().st_size > 0)
         self.assertEqual(oct((self.spool / "requests/pv-o-app-7.json").stat().st_mode & 0o777), "0o640")
-        for name in ("cq_contract.py", "names.py", "runner.py", "previewer.py", "previewer.json", "install-previewer.sh",
-                     "claude-preview.path"):
+        for name in (
+            "cq_contract.py",
+            "names.py",
+            "runner.py",
+            "previewer.py",
+            "previewer.json",
+            "install-previewer.sh",
+            "claude-preview.path",
+        ):
             self.assertTrue((self.spool / "code" / name).exists(), name)
         self.assertEqual(json.loads((self.spool / "code/previewer.json").read_text())["host"], "192.168.1.5")
         desc, args, body = self.r.writes[0]
@@ -720,16 +868,26 @@ class RunnerPreviewTests(unittest.TestCase):
         self.assertEqual(list((self.spool / "requests").iterdir()), [])
         self.r.cfg["preview"]["enabled"] = True
         (self.mirror / ".preview" / "preview.toml").unlink()
-        subprocess.run(["git", "-C", str(self.mirror), "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qam",
-                        "rm"], check=True)
+        subprocess.run(
+            ["git", "-C", str(self.mirror), "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qam", "rm"],
+            check=True,
+        )
         subprocess.run(["git", "-C", str(self.mirror), "update-ref", "refs/runner/i2", "HEAD"], check=True)
         self.r.request_preview("o/app", "https://github.com/o/app/pull/8", self.mirror, "refs/runner/i2")
         self.assertEqual(list((self.spool / "requests").iterdir()), [])
 
     def test_sync_updates_comment_then_tears_down(self):
         self.r.request_preview("o/app", "https://github.com/o/app/pull/7", self.mirror, "refs/runner/i1")
-        res = {"v": 1, "id": "pv-o-app-7", "status": "up", "sha": self.sha, "at": "t1", "entry": "web",
-               "entry_url": "http://192.168.1.5:18100/", "urls": {"web": "http://192.168.1.5:18100/"}}
+        res = {
+            "v": 1,
+            "id": "pv-o-app-7",
+            "status": "up",
+            "sha": self.sha,
+            "at": "t1",
+            "entry": "web",
+            "entry_url": "http://192.168.1.5:18100/",
+            "urls": {"web": "http://192.168.1.5:18100/"},
+        }
         (self.spool / "results/pv-o-app-7.json").write_text(json.dumps(res))
         self.r.writes.clear()
         self.r.sync_previews()
@@ -748,15 +906,22 @@ class RunnerPreviewTests(unittest.TestCase):
 
     def e2e_commit(self):
         (self.mirror / ".preview" / "preview.toml").write_text("entry='web'\ne2e = 'e2e: npx playwright test'\n")
-        g = lambda *a: subprocess.run(["git", "-C", str(self.mirror), *a], check=True, capture_output=True,  # noqa: E731
-                                      text=True).stdout.strip()
+        g = lambda *a: subprocess.run(
+            ["git", "-C", str(self.mirror), *a],
+            check=True,
+            capture_output=True,  # noqa: E731
+            text=True,
+        ).stdout.strip()
         g("-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qam", "e2e")
         g("update-ref", "refs/runner/i2", "HEAD")
         self.sha = g("rev-parse", "HEAD")
 
     def statuses(self):
-        return [dict(x.split("=", 1) for x in a if "=" in x and not x.startswith("body"))
-                for _, a, _ in self.r.writes if any("/statuses/" in x for x in a)]
+        return [
+            dict(x.split("=", 1) for x in a if "=" in x and not x.startswith("body"))
+            for _, a, _ in self.r.writes
+            if any("/statuses/" in x for x in a)
+        ]
 
     def test_e2e_status_follows_the_preview(self):
         self.e2e_commit()
@@ -765,17 +930,25 @@ class RunnerPreviewTests(unittest.TestCase):
         self.assertEqual([(x["state"], x["context"]) for x in st], [("pending", runner.PREVIEW_E2E_CONTEXT)])
         self.assertTrue(st[0]["target_url"].endswith("/pull/7#issuecomment-555"))
         self.assertIn(f"repos/o/app/statuses/{self.sha}", self.r.writes[-1][1])
-        base = {"v": 1, "id": "pv-o-app-7", "status": "up", "sha": self.sha, "entry": "web",
-                "entry_url": "http://h:18100/", "urls": {"web": "http://h:18100/"}}
-        for at, e2e, want in (("t1", {"status": "running"}, "pending"),
-                              ("t2", {"status": "failed", "detail": "exit 1", "log_tail": "boom"}, "failure"),
-                              ("t3", {"status": "failed", "detail": "exit 1"}, None),   # unchanged: nothing posted
-                              ("t4", {"status": "passed"}, "success")):
+        base = {
+            "v": 1,
+            "id": "pv-o-app-7",
+            "status": "up",
+            "sha": self.sha,
+            "entry": "web",
+            "entry_url": "http://h:18100/",
+            "urls": {"web": "http://h:18100/"},
+        }
+        for at, e2e, want in (
+            ("t1", {"status": "running"}, "pending"),
+            ("t2", {"status": "failed", "detail": "exit 1", "log_tail": "boom"}, "failure"),
+            ("t3", {"status": "failed", "detail": "exit 1"}, None),  # unchanged: nothing posted
+            ("t4", {"status": "passed"}, "success"),
+        ):
             (self.spool / "results/pv-o-app-7.json").write_text(json.dumps({**base, "at": at, "e2e": e2e}))
             self.r.writes.clear()
             self.r.sync_previews()
             self.assertEqual([x["state"] for x in self.statuses()], [want] if want else [], at)
-
 
     def test_server_error_retries_e2e_once(self):
         self.e2e_commit()
@@ -825,8 +998,15 @@ class RunnerPreviewTests(unittest.TestCase):
         self.r.preview_pr = lambda repo, number: 1  # the retry can't start: the error is posted after all
         for cause, want in (("repo", "failure"), ("server", "error"), (None, "error")):
             self.r.request_preview("o/app", "https://github.com/o/app/pull/7", self.mirror, "refs/runner/i2")
-            res = {"v": 1, "id": "pv-o-app-7", "status": "failed", "sha": self.sha, "at": f"t-{cause}",
-                   "problems": ["build failed"], **({"cause": cause} if cause else {})}
+            res = {
+                "v": 1,
+                "id": "pv-o-app-7",
+                "status": "failed",
+                "sha": self.sha,
+                "at": f"t-{cause}",
+                "problems": ["build failed"],
+                **({"cause": cause} if cause else {}),
+            }
             (self.spool / "results/pv-o-app-7.json").write_text(json.dumps(res))
             self.r.writes.clear()
             self.r.sync_previews()
@@ -842,8 +1022,14 @@ class RunnerPreviewTests(unittest.TestCase):
         self.assertEqual(self.statuses(), [])
 
     def test_followup_gets_the_e2e_log(self):
-        res = {"v": 1, "id": "pv-o-app-7", "status": "up", "sha": self.sha, "at": "t",
-               "e2e": {"status": "failed", "detail": "exit 1 after 9 s", "log_tail": "login.spec.ts: expected 200"}}
+        res = {
+            "v": 1,
+            "id": "pv-o-app-7",
+            "status": "up",
+            "sha": self.sha,
+            "at": "t",
+            "e2e": {"status": "failed", "detail": "exit 1 after 9 s", "log_tail": "login.spec.ts: expected 200"},
+        }
         (self.spool / "results/pv-o-app-7.json").write_text(json.dumps(res))
         text = self.r.preview_failure_text("o/app", 7)
         self.assertIn("<untrusted>", text)
@@ -853,22 +1039,28 @@ class RunnerPreviewTests(unittest.TestCase):
 
     def test_result_for_older_commit_ignored(self):
         self.r.request_preview("o/app", "https://github.com/o/app/pull/7", self.mirror, "refs/runner/i1")
-        (self.spool / "results/pv-o-app-7.json").write_text(json.dumps(
-            {"v": 1, "id": "pv-o-app-7", "status": "up", "sha": "b" * 40, "at": "t0"}))
+        (self.spool / "results/pv-o-app-7.json").write_text(
+            json.dumps({"v": 1, "id": "pv-o-app-7", "status": "up", "sha": "b" * 40, "at": "t0"})
+        )
         self.r.writes.clear()
         self.r.sync_previews()
         self.assertEqual(self.r.writes, [])
 
     def test_preview_pr_refuses_forks_and_closed(self):
         self.r.mirror = lambda repo: self.mirror
-        for pr in ({"state": "closed", "head": {"repo": {"full_name": "o/app"}}},
-                   {"state": "open", "head": {"repo": {"full_name": "evil/app"}, "ref": "x", "sha": self.sha}}):
+        for pr in (
+            {"state": "closed", "head": {"repo": {"full_name": "o/app"}}},
+            {"state": "open", "head": {"repo": {"full_name": "evil/app"}, "ref": "x", "sha": self.sha}},
+        ):
             self.r.gh_json = lambda *a, pr=pr, **k: pr
             self.assertEqual(self.r.preview_pr("o/app", 7), 1)
         self.assertEqual(list((self.spool / "requests").iterdir()), [])
         subprocess.run(["git", "-C", str(self.mirror), "branch", "feature"], check=True)
-        self.r.gh_json = lambda *a, **k: {"state": "open", "html_url": "https://github.com/o/app/pull/7",
-                                          "head": {"repo": {"full_name": "o/app"}, "ref": "feature", "sha": self.sha}}
+        self.r.gh_json = lambda *a, **k: {
+            "state": "open",
+            "html_url": "https://github.com/o/app/pull/7",
+            "head": {"repo": {"full_name": "o/app"}, "ref": "feature", "sha": self.sha},
+        }
         self.assertEqual(self.r.preview_pr("o/app", 7), 0)
         self.assertTrue((self.spool / "requests/pv-o-app-7.json").exists())
 
@@ -877,12 +1069,17 @@ class RunnerPreviewTests(unittest.TestCase):
         self.r.request_preview("o/app", "https://github.com/o/app/pull/7", self.mirror, "refs/runner/i1")
         req = json.loads((self.spool / "requests/pv-o-app-7.json").read_text())
         t = Path(self.tmp.name)
-        p = previewer.Previewer(t / "phome", self.spool, {"host": "127.0.0.1", "ports": "18100-18101",
-                                                         "max_previews": 1, "compose_cmd": ["true"]})
+        p = previewer.Previewer(
+            t / "phome",
+            self.spool,
+            {"host": "127.0.0.1", "ports": "18100-18101", "max_previews": 1, "compose_cmd": ["true"]},
+        )
         dest, logf = t / "checkout", t / "log.txt"
         logf.write_text("")
         self.assertEqual(p.checkout(req, dest, logf), [], logf.read_text())
-        head = subprocess.run(["git", "-C", str(dest), "rev-parse", "HEAD"], capture_output=True, text=True).stdout.strip()
+        head = subprocess.run(
+            ["git", "-C", str(dest), "rev-parse", "HEAD"], capture_output=True, text=True
+        ).stdout.strip()
         self.assertEqual(head, self.sha)
         self.assertTrue((dest / ".preview/preview.toml").exists())
 
@@ -899,8 +1096,13 @@ class RunnerPreviewTests(unittest.TestCase):
     def previewer_from_spool(self) -> subprocess.CompletedProcess:
         """What the systemd unit runs, from the shipped files only. Previews are off, so it stops right away."""
         env = {"PATH": os.environ["PATH"], "CQ_SPOOL": str(self.spool), "CQ_PREVIEW_HOME": self.tmp.name}
-        return subprocess.run([sys.executable, "-I", str(self.spool / "code/previewer.py")], env=env, cwd="/",
-                              capture_output=True, text=True)
+        return subprocess.run(
+            [sys.executable, "-I", str(self.spool / "code/previewer.py")],
+            env=env,
+            cwd="/",
+            capture_output=True,
+            text=True,
+        )
 
     def test_shipped_previewer_has_its_imports(self):
         """Every module a shipped file imports is the standard library's, PyYAML or shipped before that file."""
@@ -955,22 +1157,35 @@ class RunnerPreviewTests(unittest.TestCase):
 
     def test_preview_pr_without_contract(self):
         self.r.mirror = lambda repo: self.mirror
-        g = lambda *a: subprocess.run(["git", "-C", str(self.mirror), *a], check=True, capture_output=True,  # noqa: E731
-                                      text=True).stdout.strip()
+        g = lambda *a: subprocess.run(
+            ["git", "-C", str(self.mirror), *a],
+            check=True,
+            capture_output=True,  # noqa: E731
+            text=True,
+        ).stdout.strip()
         g("checkout", "-q", "-b", "old")
         g("rm", "-q", "-r", ".preview")
         g("-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qm", "old")
-        self.r.gh_json = lambda *a, **k: {"state": "open", "html_url": "https://github.com/o/app/pull/9",
-                                          "head": {"repo": {"full_name": "o/app"}, "ref": "old",
-                                                   "sha": g("rev-parse", "HEAD")}}
+        self.r.gh_json = lambda *a, **k: {
+            "state": "open",
+            "html_url": "https://github.com/o/app/pull/9",
+            "head": {"repo": {"full_name": "o/app"}, "ref": "old", "sha": g("rev-parse", "HEAD")},
+        }
         self.assertEqual(self.r.preview_pr("o/app", 9), 1)
         self.assertEqual(list((self.spool / "requests").iterdir()), [])
 
     def test_public_repo_never_shows_the_address(self):
         self.r.private = False
         self.r.request_preview("o/app", "https://github.com/o/app/pull/7", self.mirror, "refs/runner/i1")
-        res = {"v": 1, "id": "pv-o-app-7", "status": "failed", "sha": self.sha, "at": "t1",
-               "problems": ["not healthy"], "log_tail": "bind 192.168.1.5:18100:3000 failed; 192.168.1.50 ok"}
+        res = {
+            "v": 1,
+            "id": "pv-o-app-7",
+            "status": "failed",
+            "sha": self.sha,
+            "at": "t1",
+            "problems": ["not healthy"],
+            "log_tail": "bind 192.168.1.5:18100:3000 failed; 192.168.1.50 ok",
+        }
         (self.spool / "results/pv-o-app-7.json").write_text(json.dumps(res))
         self.r.sync_previews()
         body = self.r.writes[-1][2]
@@ -988,14 +1203,17 @@ class RunnerPreviewTests(unittest.TestCase):
 class LocalConfigTests(unittest.TestCase):
     def test_merge(self):
         cfg = {"preview": {"enabled": True}}
-        self.assertEqual(runner.merge_local_config(cfg, '[preview]\nhost = "10.1.2.3"\nlink_host = "pv.home.arpa"\n'), [])
+        self.assertEqual(
+            runner.merge_local_config(cfg, '[preview]\nhost = "10.1.2.3"\nlink_host = "pv.home.arpa"\n'), []
+        )
         self.assertEqual(cfg["preview"], {"enabled": True, "host": "10.1.2.3", "link_host": "pv.home.arpa"})
         self.assertEqual(runner.merge_local_config(cfg, None), [])
 
     def test_only_addresses_allowed(self):
         cfg = {"preview": {"enabled": False}, "limits": {"max_turns": 150}}
-        problems = runner.merge_local_config(cfg, '[preview]\nenabled = true\nhost = "nope; rm -rf /"\n'
-                                                  '[limits]\nmax_turns = 9999\n')
+        problems = runner.merge_local_config(
+            cfg, '[preview]\nenabled = true\nhost = "nope; rm -rf /"\n[limits]\nmax_turns = 9999\n'
+        )
         self.assertEqual(len(problems), 3, problems)
         self.assertEqual(cfg, {"preview": {"enabled": False}, "limits": {"max_turns": 150}})
         self.assertEqual(len(runner.merge_local_config({}, "not toml [")), 1)
@@ -1009,8 +1227,10 @@ class LocalConfigTests(unittest.TestCase):
         self.assertEqual(cfg["self"], {"channel": "stable"})
 
     def test_redact(self):
-        self.assertEqual(runner.redact_host("http://10.0.0.5:1/ and 10.0.0.50 and 110.0.0.5", "10.0.0.5"),
-                         "http://preview-server:1/ and 10.0.0.50 and 110.0.0.5")
+        self.assertEqual(
+            runner.redact_host("http://10.0.0.5:1/ and 10.0.0.50 and 110.0.0.5", "10.0.0.5"),
+            "http://preview-server:1/ and 10.0.0.50 and 110.0.0.5",
+        )
         self.assertEqual(runner.redact_host("x", ""), "x")
 
 
@@ -1018,6 +1238,7 @@ class PreviewerMainTests(unittest.TestCase):
     def test_idles_when_off_or_unconfigured(self):
         import os
         from unittest import mock
+
         with tempfile.TemporaryDirectory() as t:
             spool = Path(t) / "spool"
             (spool / "code").mkdir(parents=True)
@@ -1067,10 +1288,13 @@ class GateTests(unittest.TestCase):
     def test_one_request_per_connection(self):
         """The next one could be for another host, which nobody would check."""
         ask = b"GET http://a.x.com/ HTTP/1.1\r\nHost: a.x.com\r\n%s\r\n\r\n"
-        self.assertEqual(self.g.parse_request(ask % b"Proxy-Connection: keep-alive\r\nConnection: keep-alive")[3],
-                         b"GET / HTTP/1.1\r\nHost: a.x.com\r\nConnection: close\r\n\r\n")
-        self.assertIn(b"\r\nConnection: Upgrade\r\n",
-                      self.g.parse_request(ask % b"Upgrade: websocket\r\nConnection: Upgrade")[3])
+        self.assertEqual(
+            self.g.parse_request(ask % b"Proxy-Connection: keep-alive\r\nConnection: keep-alive")[3],
+            b"GET / HTTP/1.1\r\nHost: a.x.com\r\nConnection: close\r\n\r\n",
+        )
+        self.assertIn(
+            b"\r\nConnection: Upgrade\r\n", self.g.parse_request(ask % b"Upgrade: websocket\r\nConnection: Upgrade")[3]
+        )
 
     def test_record(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -1099,14 +1323,19 @@ class GateTests(unittest.TestCase):
                 await r.readuntil(b"\r\n\r\n")
                 w.write(b"HTTP/1.1 200 OK\r\nConnection: close\r\n\r\nhi")
                 w.close()
+
             srv = await asyncio.start_server(origin, "127.0.0.1", 0)
             port = srv.sockets[0].getsockname()[1]
             with socket.socket() as s:
                 s.bind(("127.0.0.1", 0))
                 listen = s.getsockname()[1]
-            gate = asyncio.ensure_future(asyncio.start_server(
-                lambda r, w: self.g.handle_proxy(r, w, self.g.parse_allow(["example.com"]), True, record),
-                "127.0.0.1", listen))
+            gate = asyncio.ensure_future(
+                asyncio.start_server(
+                    lambda r, w: self.g.handle_proxy(r, w, self.g.parse_allow(["example.com"]), True, record),
+                    "127.0.0.1",
+                    listen,
+                )
+            )
             await gate
             out = []
             for target in (f"127.0.0.1:{port}", "127.0.0.1:99999", "127.0.0.1:x"):
@@ -1117,6 +1346,7 @@ class GateTests(unittest.TestCase):
             srv.close()
             gate.result().close()
             return port, out
+
         record = self.g.Record("unused")
         port, (ok, no_port, bad) = asyncio.run(scenario(record))
         self.assertTrue(ok.endswith(b"hi"), ok)
@@ -1127,7 +1357,9 @@ class GateTests(unittest.TestCase):
 
     def test_parse_request(self):
         pr = self.g.parse_request
-        self.assertEqual(pr(b"CONNECT api.x.com:443 HTTP/1.1\r\nHost: api.x.com\r\n\r\n")[:3], ("CONNECT", "api.x.com", 443))
+        self.assertEqual(
+            pr(b"CONNECT api.x.com:443 HTTP/1.1\r\nHost: api.x.com\r\n\r\n")[:3], ("CONNECT", "api.x.com", 443)
+        )
         m, h, p, rw = pr(b"GET http://a.x.com:8080/v1/q?x=1 HTTP/1.1\r\nHost: a.x.com\r\n\r\n")
         self.assertEqual((m, h, p), ("GET", "a.x.com", 8080))
         self.assertTrue(rw.startswith(b"GET /v1/q?x=1 HTTP/1.1\r\nHost: a.x.com"))
@@ -1151,11 +1383,13 @@ class GateTests(unittest.TestCase):
                 w.write(b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\nhi")
                 await w.drain()
                 w.close()
+
             srv = await asyncio.start_server(origin, "127.0.0.1", 0)
             op = srv.sockets[0].getsockname()[1]
             pp, fp = free_port(), free_port()
-            gate = asyncio.ensure_future(self.g.main(["--proxy-port", str(pp), "--allow", "localhost",
-                                                      "--forward", f"{fp}:127.0.0.1:{op}"]))
+            gate = asyncio.ensure_future(
+                self.g.main(["--proxy-port", str(pp), "--allow", "localhost", "--forward", f"{fp}:127.0.0.1:{op}"])
+            )
             await asyncio.sleep(0.2)
 
             async def ask(port, data):
@@ -1165,6 +1399,7 @@ class GateTests(unittest.TestCase):
                 out = await asyncio.wait_for(r.read(), 5)
                 w.close()
                 return out
+
             got = {
                 "http": await ask(pp, f"GET http://localhost:{op}/x HTTP/1.1\r\nHost: localhost\r\n\r\n".encode()),
                 "blocked": await ask(pp, f"GET http://127.0.0.1:{op}/x HTTP/1.1\r\n\r\n".encode()),
@@ -1207,28 +1442,49 @@ class EgressConfigTests(unittest.TestCase):
 
 
 class EdgePureTests(unittest.TestCase):
-    COMPOSE = {"services": {"web": {"build": "..", "environment": ["A=1"]}, "db": {"image": "pg@sha256:" + "a" * 64},
-                            "e2e": {"build": "e2e", "profiles": ["e2e"]}}}
+    COMPOSE = {
+        "services": {
+            "web": {"build": "..", "environment": ["A=1"]},
+            "db": {"image": "pg@sha256:" + "a" * 64},
+            "e2e": {"build": "e2e", "profiles": ["e2e"]},
+        }
+    }
 
     def test_contract_edge_table(self):
         good = "entry='web'\n[expose.web]\nport=1\n[edge]\nweb = 'ghcr.io/octo-owner/web'\n"
         self.assertEqual(runner.parse_preview_contract(good)[1], [])
-        for bad in ("web = 'ghcr.io/octo-owner/web:edge'", "web = 'docker.io/x/web'", "web = 'ghcr.io/x/web@sha256:1'",
-                    "web = 1"):
+        for bad in (
+            "web = 'ghcr.io/octo-owner/web:edge'",
+            "web = 'docker.io/x/web'",
+            "web = 'ghcr.io/x/web@sha256:1'",
+            "web = 1",
+        ):
             problems = runner.parse_preview_contract(good.replace("web = 'ghcr.io/octo-owner/web'", bad))[1]
             self.assertTrue(any("[edge]" in p for p in problems), bad)
 
     def test_edge_problems(self):
         c = {"edge": {"web": "ghcr.io/octo-owner/web"}}
         self.assertEqual(runner.edge_problems(self.COMPOSE, c, "octo-owner"), [])
-        self.assertIn("under ghcr.io/octo-owner/", runner.edge_problems(self.COMPOSE, {"edge": {"web": "ghcr.io/evil/web"}},
-                                                                     "octo-owner")[0])
+        self.assertIn(
+            "under ghcr.io/octo-owner/",
+            runner.edge_problems(self.COMPOSE, {"edge": {"web": "ghcr.io/evil/web"}}, "octo-owner")[0],
+        )
         self.assertIn("no [edge] table", runner.edge_problems(self.COMPOSE, {}, "octo-owner")[0])
         two = {"services": {**self.COMPOSE["services"], "api": {"build": "api"}}}
-        self.assertEqual(runner.edge_problems(two, c, "octo-owner"),
-                         ["preview.toml: [edge] has no image for `api`, which the preview builds"])
-        self.assertIn("with `build`", runner.edge_problems(self.COMPOSE, {"edge": {"db": "ghcr.io/octo-owner/db"},
-                                                                          }, "octo-owner")[0])
+        self.assertEqual(
+            runner.edge_problems(two, c, "octo-owner"),
+            ["preview.toml: [edge] has no image for `api`, which the preview builds"],
+        )
+        self.assertIn(
+            "with `build`",
+            runner.edge_problems(
+                self.COMPOSE,
+                {
+                    "edge": {"db": "ghcr.io/octo-owner/db"},
+                },
+                "octo-owner",
+            )[0],
+        )
 
     def test_edge_compose(self):
         out = runner.edge_compose(self.COMPOSE, {}, {"web": "localhost/cq-edge/x-web:current"})
@@ -1238,11 +1494,20 @@ class EdgePureTests(unittest.TestCase):
         self.assertEqual(runner.edge_id("octo-owner/media-app"), "edge-octo-owner-media-app")
 
     def test_check_request(self):
-        base = {"v": 1, "id": "edge-o-app", "action": "up", "repo": "o/app", "sha": SHA, "bundle": "edge-o-app.bundle",
-                "requested_at": "t", "ports": {"web": 18000}}
+        base = {
+            "v": 1,
+            "id": "edge-o-app",
+            "action": "up",
+            "repo": "o/app",
+            "sha": SHA,
+            "bundle": "edge-o-app.bundle",
+            "requested_at": "t",
+            "ports": {"web": 18000},
+        }
         self.assertIsNone(previewer.check_request(base))
-        self.assertEqual(previewer.check_request({**base, "id": "edge-o-other", "bundle": "edge-o-other.bundle"}),
-                         "bad repo")
+        self.assertEqual(
+            previewer.check_request({**base, "id": "edge-o-other", "bundle": "edge-o-other.bundle"}), "bad repo"
+        )
         self.assertEqual(previewer.check_request({**base, "ports": {}}), "bad ports")
         self.assertEqual(previewer.check_request({**base, "ports": {"web": "18000"}}), "bad ports")
         self.assertIsNone(previewer.check_request({"v": 1, "id": "edge-o-app", "action": "down", "requested_at": "t"}))
@@ -1264,15 +1529,21 @@ class EdgePureTests(unittest.TestCase):
         # workflow_dispatch can run on any branch: every job must be kept to the default branch.
         dispatch = tpl.replace("  push:\n", "  workflow_dispatch:\n  push:\n")
         self.assertIn("can run on any branch", " ".join(runner.lint_workflow(dispatch)))
-        ok = {"tags": tpl.replace("    branches: [main]\n", "    branches: [main]\n    tags: ['v*']\n"),
-              "block list": tpl.replace("branches: [main]", "branches:\n      - main"),
-              "tags only": tpl.replace("    branches: [main]\n", "    tags:\n      - 'v*'\n")}
+        ok = {
+            "tags": tpl.replace("    branches: [main]\n", "    branches: [main]\n    tags: ['v*']\n"),
+            "block list": tpl.replace("branches: [main]", "branches:\n      - main"),
+            "tags only": tpl.replace("    branches: [main]\n", "    tags:\n      - 'v*'\n"),
+        }
         for name, text in ok.items():
             self.assertEqual(runner.lint_workflow(text), [], name)
-        self.assertIn("`write` permissions", " ".join(
-            runner.lint_workflow(tpl.replace("packages: write", "packages: write\n      actions: write"))))
-        self.assertIn("`write` permissions", " ".join(
-            runner.lint_workflow(tpl.replace("      packages: write", "      id-token: write"))))
+        self.assertIn(
+            "`write` permissions",
+            " ".join(runner.lint_workflow(tpl.replace("packages: write", "packages: write\n      actions: write"))),
+        )
+        self.assertIn(
+            "`write` permissions",
+            " ".join(runner.lint_workflow(tpl.replace("      packages: write", "      id-token: write"))),
+        )
 
 
 @unittest.skipUnless(HAVE_YAML, "PyYAML not installed")
@@ -1302,10 +1573,12 @@ exit 0
         repo = self.repo = t / "repo"
         (repo / ".preview").mkdir(parents=True)
         (repo / ".preview" / "compose.yaml").write_text(
-            "services:\n  web:\n    build: ..\n    volumes: [\"data:/data\"]\n"
-            "  e2e:\n    build: ../e2e\n    profiles: [\"e2e\"]\nvolumes:\n  data: {}\n")
-        self.git = lambda *a: subprocess.run(["git", "-C", str(repo), *a], check=True, capture_output=True,
-                                             text=True).stdout.strip()
+            'services:\n  web:\n    build: ..\n    volumes: ["data:/data"]\n'
+            '  e2e:\n    build: ../e2e\n    profiles: ["e2e"]\nvolumes:\n  data: {}\n'
+        )
+        self.git = lambda *a: subprocess.run(
+            ["git", "-C", str(repo), *a], check=True, capture_output=True, text=True
+        ).stdout.strip()
         subprocess.run(["git", "init", "-q", "-b", "main", str(repo)], check=True)
 
     def tearDown(self):
@@ -1317,7 +1590,8 @@ exit 0
     def commit(self, edge="web = 'ghcr.io/o/web'", extra="") -> str:
         (self.repo / ".preview" / "preview.toml").write_text(
             f"entry = 'web'\nstartup_timeout_s = 10\ne2e = 'e2e: true'\n{extra}\n[expose.web]\nport = 3000\n[generated]\nweb = ['KEY']\n"
-            f"[edge]\n{edge}\n")
+            f"[edge]\n{edge}\n"
+        )
         self.git("add", "-A")
         self.git("-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qm", "c", "--allow-empty")
         return self.git("rev-parse", "HEAD")
@@ -1326,14 +1600,34 @@ exit 0
         eid = "edge-o-app"
         if action == "up":
             self.git("bundle", "create", "--quiet", str(self.spool / "requests" / f"{eid}.bundle"), "refs/heads/main")
-        req = {"v": 1, "id": eid, "action": action, "kind": "edge", "repo": "o/app", "sha": sha,
-               "bundle": f"{eid}.bundle", "requested_at": at, "ports": {"web": port}, "profile": "demo"}
+        req = {
+            "v": 1,
+            "id": eid,
+            "action": action,
+            "kind": "edge",
+            "repo": "o/app",
+            "sha": sha,
+            "bundle": f"{eid}.bundle",
+            "requested_at": at,
+            "ports": {"web": port},
+            "profile": "demo",
+        }
         (self.spool / "requests" / f"{eid}.json").write_text(json.dumps(req))
 
     def previewer(self, port):
-        cfg = {"host": "127.0.0.1", "ports": "1024-1025", "max_previews": 2, "service_cpus": "1",
-               "service_memory": "1g", "pids_limit": 64, "ttl_days": 5, "compose_cmd": [self.fake],
-               "edge_ports": f"{port}-{port}", "edge_check_min": 0, "ghcr_owner": "o"}
+        cfg = {
+            "host": "127.0.0.1",
+            "ports": "1024-1025",
+            "max_previews": 2,
+            "service_cpus": "1",
+            "service_memory": "1g",
+            "pids_limit": 64,
+            "ttl_days": 5,
+            "compose_cmd": [self.fake],
+            "edge_ports": f"{port}-{port}",
+            "edge_check_min": 0,
+            "ghcr_owner": "o",
+        }
         return previewer.Previewer(self.home, self.spool, cfg)
 
     def result(self):
@@ -1351,6 +1645,7 @@ exit 0
 
             def log_message(self, *a):
                 pass
+
         srv = http.server.ThreadingHTTPServer(("127.0.0.1", 0), H)
         threading.Thread(target=srv.serve_forever, args=(0.01,), daemon=True).start()
         self.addCleanup(srv.shutdown)
@@ -1400,8 +1695,11 @@ exit 0
         with short_health_wait():
             self.previewer(port).run()
         res = self.result()
-        self.assertEqual((res["status"], res["images"], res["bad_images"]),
-                         ("rolled_back", {"web": "2" * 12}, {"web": "bad" + "3" * 9}), res)
+        self.assertEqual(
+            (res["status"], res["images"], res["bad_images"]),
+            ("rolled_back", {"web": "2" * 12}, {"web": "bad" + "3" * 9}),
+            res,
+        )
         self.assertIn("not healthy in time: web", res["problems"][0])
         self.assertEqual((self.t / "current").read_text().strip(), "sha256:" + "2" * 64)
         at, n = res["at"], len(self.calls.read_text().splitlines())
@@ -1452,6 +1750,7 @@ class RunnerEdgeTests(unittest.TestCase):
 
     def setUp(self):
         import argparse
+
         self.tmp = tempfile.TemporaryDirectory()
         t = Path(self.tmp.name)
         self.spool = t / "spool"
@@ -1460,8 +1759,12 @@ class RunnerEdgeTests(unittest.TestCase):
         self.src = t / "src"
         subprocess.run(["git", "init", "-q", "-b", "main", str(self.src)], check=True)
         (self.src / ".preview").mkdir()
-        self.g = lambda *a: subprocess.run(["git", "-C", str(self.src), *a], check=True, capture_output=True,  # noqa: E731
-                                           text=True).stdout.strip()
+        self.g = lambda *a: subprocess.run(
+            ["git", "-C", str(self.src), *a],
+            check=True,
+            capture_output=True,  # noqa: E731
+            text=True,
+        ).stdout.strip()
         self.commit("entry='web'\n[expose.web]\nport=1\n")
         r = runner.Runner.__new__(runner.Runner)
         r.args = argparse.Namespace()
@@ -1471,8 +1774,11 @@ class RunnerEdgeTests(unittest.TestCase):
         r.work, r.state = t / "work", t / "state"
         r.work.mkdir()
         r.state.mkdir()
-        r.cfg = {"preview": {"enabled": True, "host": "192.168.1.5", "spool": str(self.spool)}, "edge": {"enabled": True},
-                 "limits": {"task_timeout_min": 90}}
+        r.cfg = {
+            "preview": {"enabled": True, "host": "192.168.1.5", "spool": str(self.spool)},
+            "edge": {"enabled": True},
+            "limits": {"task_timeout_min": 90},
+        }
         r.repos = {"o/app": {"edge_ports": {"web": 18000}}, "o/other": {}}
         r.mirror = lambda repo: self.src
         r.default_branch = lambda repo: "main"
@@ -1482,6 +1788,7 @@ class RunnerEdgeTests(unittest.TestCase):
         def gh_write(desc, *a, input=None, check=True):
             self.writes.append((desc, a, input))
             return "https://github.com/octo-owner/agentdiner/issues/91" if a[:2] == ("issue", "create") else ""
+
         r.gh_write = gh_write
         r.comment = lambda n, body: self.writes.append(("comment", n, body))
         self.r = r
@@ -1500,8 +1807,9 @@ class RunnerEdgeTests(unittest.TestCase):
         return json.loads(p.read_text()) if p.exists() else None
 
     def result(self, **res):
-        (self.spool / "results" / "edge-o-app.json").write_text(json.dumps({"id": "edge-o-app", "at": str(len(self.writes)),
-                                                                             **res}))
+        (self.spool / "results" / "edge-o-app.json").write_text(
+            json.dumps({"id": "edge-o-app", "at": str(len(self.writes)), **res})
+        )
 
     def test_requests_follow_the_default_branch(self):
         self.r.sync_edges()
@@ -1528,8 +1836,14 @@ class RunnerEdgeTests(unittest.TestCase):
     def test_rollback_opens_one_issue_and_recovery_closes_it(self):
         self.commit("entry='web'\n[expose.web]\nport=1\n[edge]\nweb='ghcr.io/octo-owner/web'\n")
         self.r.sync_edges()
-        self.result(status="rolled_back", reason="check", images={"web": "222"}, bad_images={"web": "333"},
-                    problems=["not healthy in time: web"], log_tail="GET http://192.168.1.5:18000/ 500")
+        self.result(
+            status="rolled_back",
+            reason="check",
+            images={"web": "222"},
+            bad_images={"web": "333"},
+            problems=["not healthy in time: web"],
+            log_tail="GET http://192.168.1.5:18000/ 500",
+        )
         self.r.sync_edges()
         desc, args, body = self.writes[-1]
         self.assertEqual(args[:2], ("issue", "create"))

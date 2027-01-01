@@ -7,6 +7,7 @@ the agent's sandbox, a weakened deny list in the container settings, a prompt pl
 a broken issue form, or a secrets file committed by accident. Standard library only; issue forms are YAML-checked
 when PyYAML is installed (CI installs it). Exit code 1 if anything fails.
 """
+
 from __future__ import annotations
 
 import argparse
@@ -52,14 +53,25 @@ from clis import CLIS, routing  # noqa: E402
 # exfiltrate data, or run anything at all. The container settings deny these too; this stops them being allowed
 # by accident, which is the first thing to look at when reading a diff to repos.toml.
 FORBIDDEN_ALLOW = re.compile(
-    r"^Bash(\(\s*\*.*\)|\((sudo|su|git push|git remote|git config|git filter-branch|gh|curl|wget|ssh|scp|nc|rm -rf /)\b.*\)|)$")
+    r"^Bash(\(\s*\*.*\)|\((sudo|su|git push|git remote|git config|git filter-branch|gh|curl|wget|ssh|scp|nc|rm -rf /)\b.*\)|)$"
+)
 TOOL_RULE = re.compile(r"^(Read|Edit|Write|Glob|Grep|WebSearch|WebFetch|Bash\(.+\)|Read\(.+\)|Edit\(.+\)|Write\(.+\))$")
 
 # Deny rules that must stay in runner/container/settings.json.
 REQUIRED_DENY = {
-    "Bash(git push *)", "Bash(git remote *)", "Bash(git config *)", "Bash(gh *)", "Bash(curl *)", "Bash(wget *)",
-    "Bash(ssh *)", "Read(**/.env)", "Read(**/.env.local)", "Read(**/.env.*.local)", "Read(**/.env.production)",
-    "Read(**/*.pem)", "Read(**/*.key)",
+    "Bash(git push *)",
+    "Bash(git remote *)",
+    "Bash(git config *)",
+    "Bash(gh *)",
+    "Bash(curl *)",
+    "Bash(wget *)",
+    "Bash(ssh *)",
+    "Read(**/.env)",
+    "Read(**/.env.local)",
+    "Read(**/.env.*.local)",
+    "Read(**/.env.production)",
+    "Read(**/*.pem)",
+    "Read(**/*.key)",
 }
 
 
@@ -136,8 +148,11 @@ def check_config() -> dict:
         elif hours is not None and not isinstance(hours, (int, float)) and not old:
             err("config.toml", f"{window} hours must be a number")
         if not re.fullmatch(r"\d+\.\d+\.\d+", setup.version):
-            err("config.toml", ("[claude] claude_code_version" if old else f"[cli.{name}] version")
-                + " must be pinned to an exact x.y.z version")
+            err(
+                "config.toml",
+                ("[claude] claude_code_version" if old else f"[cli.{name}] version")
+                + " must be pinned to an exact x.y.z version",
+            )
     nr = cfg.get("new_repos", {})
     if nr.get("visibility", "private") != "private":
         err("config.toml", "[new_repos] visibility must be private")
@@ -236,8 +251,20 @@ def check_egress(where: str, key: str, rules, problem_of=egress.rule_problem) ->
         err(where, f"{key}: {problem}")
 
 
-PREVIEW_KEYS = {"enabled", "ports", "max_previews", "service_cpus", "service_memory", "pids_limit",
-                "ttl_days", "compose_cmd", "spool", "gate_image", "run_budget_min", "max_defer_min"}
+PREVIEW_KEYS = {
+    "enabled",
+    "ports",
+    "max_previews",
+    "service_cpus",
+    "service_memory",
+    "pids_limit",
+    "ttl_days",
+    "compose_cmd",
+    "spool",
+    "gate_image",
+    "run_budget_min",
+    "max_defer_min",
+}
 
 
 def check_preview_config(pc) -> None:
@@ -273,12 +300,33 @@ def check_preview_config(pc) -> None:
 
 # ---- repos.toml ----------------------------------------------------------------------------------------------
 REPO_KEYS: dict[str, Kinds] = {
-    "setup_cmd": str, "test_cmd": str, "test_network": bool, "allowed_tools": list,
-    "maintenance": list, "enabled": bool, "allow_workflows": bool, "workflow_secrets": list, "preview": bool,
-    "preview_profile": str, "e2e_ci": str, "coverage_cmd": str, "coverage_floor": (int, float, dict),
-    "coverage_max_drop": (int, float), "preview_egress": list, "egress": list, "standards_na": list, "standards": bool,
-    "edge_ports": dict, "edge_profile": str, "auto_merge": (str, dict), "priority": int,
-    "cli": (str, list), "cli_kinds": dict, "review": dict, "runner": (str, list)}
+    "setup_cmd": str,
+    "test_cmd": str,
+    "test_network": bool,
+    "allowed_tools": list,
+    "maintenance": list,
+    "enabled": bool,
+    "allow_workflows": bool,
+    "workflow_secrets": list,
+    "preview": bool,
+    "preview_profile": str,
+    "e2e_ci": str,
+    "coverage_cmd": str,
+    "coverage_floor": (int, float, dict),
+    "coverage_max_drop": (int, float),
+    "preview_egress": list,
+    "egress": list,
+    "standards_na": list,
+    "standards": bool,
+    "edge_ports": dict,
+    "edge_profile": str,
+    "auto_merge": (str, dict),
+    "priority": int,
+    "cli": (str, list),
+    "cli_kinds": dict,
+    "review": dict,
+    "runner": (str, list),
+}
 
 
 def is_level(value) -> bool:
@@ -314,7 +362,7 @@ def check_models(models, items: list, at: str = "[claude.models]") -> None:
         if key not in known:
             err("config.toml", f"{at}: unknown key {key!r} (known: {', '.join(known)})")
         if not isinstance(val, str) or not re.fullmatch(r"[a-z0-9][\w.\[\]-]*", val):
-            err("config.toml", f"{at}: {key} must be a model name or alias, like \"sonnet\"")
+            err("config.toml", f'{at}: {key} must be a model name or alias, like "sonnet"')
 
 
 def check_repos(cfg: dict) -> None:
@@ -325,7 +373,7 @@ def check_repos(cfg: dict) -> None:
         return
     extra = set(repos) - {"repo"}
     if extra:
-        err("repos.toml", f"unexpected top-level keys {sorted(extra)} (entries go under [repo.\"owner/name\"])")
+        err("repos.toml", f'unexpected top-level keys {sorted(extra)} (entries go under [repo."owner/name"])')
     items = runner.parse_maintenance(own_or_default("MAINTENANCE.md").read_text())
     item_ids = {i.id for i in items}
     for name in sorted(item_ids & set(runner.AUTO_MERGE_CATEGORIES)):
@@ -355,7 +403,7 @@ def check_repos(cfg: dict) -> None:
         err("config.toml", "[dashboard] port must be outside the [preview] and [edge] ports")
     edge_used: dict[int, str] = {}
     for name, entry in repos.get("repo", {}).items():
-        where = f"repos.toml [repo.\"{name}\"]"
+        where = f'repos.toml [repo."{name}"]'
         if not re.fullmatch(runner.REPO_PATTERN, name):
             err(where, "the key must be owner/name")
         if not isinstance(entry, dict):
@@ -385,8 +433,11 @@ def check_repos(cfg: dict) -> None:
             err(where, "coverage_floor and coverage_max_drop need a coverage_cmd")
         for host in entry.get("preview_egress") or [] if isinstance(entry.get("preview_egress"), list) else []:
             if not isinstance(host, str) or not runner.EGRESS_HOST.fullmatch(host):
-                err(where, f"preview_egress: {host!r} must be a lowercase host name or .domain (optionally :port), "
-                           "not an IP address")
+                err(
+                    where,
+                    f"preview_egress: {host!r} must be a lowercase host name or .domain (optionally :port), "
+                    "not an IP address",
+                )
         if "preview_egress" in entry and not entry.get("preview"):
             err(where, "preview_egress needs preview = true")
         if isinstance(entry.get("egress"), list):
@@ -406,9 +457,12 @@ def check_repos(cfg: dict) -> None:
             if item not in item_ids:
                 err(where, f"maintenance item {item!r} is not in MAINTENANCE.md")
         ports = entry.get("edge_ports")
-        for svc, port in (ports.items() if isinstance(ports, dict) else []):
+        for svc, port in ports.items() if isinstance(ports, dict) else []:
             if isinstance(port, bool) or not isinstance(port, int) or (edge_range and port not in edge_range):
-                err(where, f"edge_ports.{svc} must be a port in [edge] ports ({cfg.get('edge', {}).get('ports', '18000-18049')})")
+                err(
+                    where,
+                    f"edge_ports.{svc} must be a port in [edge] ports ({cfg.get('edge', {}).get('ports', '18000-18049')})",
+                )
             elif port in edge_used:
                 err(where, f"edge_ports.{svc}: port {port} is already used by {edge_used[port]}")
             else:
@@ -430,22 +484,51 @@ def port_range(spec) -> range | None:
 
 
 EDGE_KEYS: dict[str, Kinds] = {
-    "enabled": bool, "ports": str, "check_min": (int, float), "service_cpus": str, "service_memory": str}
+    "enabled": bool,
+    "ports": str,
+    "check_min": (int, float),
+    "service_cpus": str,
+    "service_memory": str,
+}
 
 
 AUTOMERGE_KEYS: dict[str, Kinds] = {
-    "quiet_hours": (int, float), "quiet_hours_medium": (int, float), "quiet_hours_high": (int, float),
-    "quiet_hours_memory": (int, float), "method": str, "levels": dict}
+    "quiet_hours": (int, float),
+    "quiet_hours_medium": (int, float),
+    "quiet_hours_high": (int, float),
+    "quiet_hours_memory": (int, float),
+    "method": str,
+    "levels": dict,
+}
 DIGEST_KEYS: dict[str, Kinds] = {"enabled": bool, "hour": int}
 BUNDLE_KEYS: dict[str, Kinds] = {"max_issues": int}
 ISSUES_KEYS: dict[str, Kinds] = {
-    "close_on_merge": bool, "close_fixed": bool, "close_already_done": bool, "auto_close_days": int,
-    "status_comment": bool, "auto_ready": bool, "proposal_expire_days": int, "sync_minutes": int}
+    "close_on_merge": bool,
+    "close_fixed": bool,
+    "close_already_done": bool,
+    "auto_close_days": int,
+    "status_comment": bool,
+    "auto_ready": bool,
+    "proposal_expire_days": int,
+    "sync_minutes": int,
+}
 CHAT_KEYS: dict[str, type] = {
-    "enabled": bool, "model": str, "max_turns": int, "timeout_min": int, "off_window_per_day": int}
+    "enabled": bool,
+    "model": str,
+    "max_turns": int,
+    "timeout_min": int,
+    "off_window_per_day": int,
+}
 STANDARDS_KEYS: dict[str, Kinds] = {
-    "enabled": bool, "audit_hours": (int, float), "proposals": bool, "decline_days": int,
-    "max_attempts": int, "gate": bool, "hold_labels_exempt": list, "retry_hours": (int, float)}
+    "enabled": bool,
+    "audit_hours": (int, float),
+    "proposals": bool,
+    "decline_days": int,
+    "max_attempts": int,
+    "gate": bool,
+    "hold_labels_exempt": list,
+    "retry_hours": (int, float),
+}
 
 
 def check_standards() -> list:
@@ -559,8 +642,9 @@ SECRET_TEXT = runner.SECRET_TEXT
 
 def check_tracked_files() -> None:
     try:
-        files = subprocess.run(["git", "-C", str(ROOT), "ls-files"], capture_output=True, text=True,
-                               check=True).stdout.split()
+        files = subprocess.run(
+            ["git", "-C", str(ROOT), "ls-files"], capture_output=True, text=True, check=True
+        ).stdout.split()
     except (OSError, subprocess.CalledProcessError):
         print("note: not a git checkout, tracked files not checked")
         return
