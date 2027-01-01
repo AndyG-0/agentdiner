@@ -10,6 +10,7 @@ import sys
 import tempfile
 import threading
 import time
+import tomllib
 import unittest
 from pathlib import Path
 from typing import Any
@@ -113,6 +114,13 @@ class HubTest(unittest.TestCase):
             self.lane / "work", self.lane / "secrets", "lane", R.run, R.clean_env, self.ended.append
         )
         self.remote = remote.RemoteExecutor(self.hub, "big-pc", local, R.run)
+
+    def test_workers_get_the_dashboards_switches(self) -> None:
+        self.hub.config.parent.mkdir(exist_ok=True)
+        self.hub.config.write_text('[cli.claude]\nversion = "1"\n[cli.agy]\nversion = "2"\nenabled = false\n')
+        (self.hub.state / "cli-switches.json").write_text('{"claude": false, "agy": true}')
+        found = H.clis.routing.setups(tomllib.loads(self.hub.settings()))
+        self.assertEqual({n: s.enabled for n, s in found.items()}, {"claude": False, "agy": True})
 
     def serve(self, port: int) -> H.Server:
         server = H.Server(self.hub, "127.0.0.1", port)

@@ -265,6 +265,9 @@ class Asked:
     tries: int = 0
 
 
+SWITCH_ACTIONS = {"turn_on": True, "turn_off": False, "use_config": None}  # a CLI's, see Dashboard.switch_cli()
+
+
 class Dashboard:
     def __init__(self, home: Path):
         self.home = home
@@ -272,15 +275,12 @@ class Dashboard:
         self.queue = home / "queue"
         self.state = home / "state"
         self.logs = home / "logs"
-        self.cfg: dict = clis.routing.fill_old(tomllib.loads((self.queue / "config.toml").read_text()))
-        local = home / "local.toml"
-        for problem in R.merge_local_config(self.cfg, local.read_text() if local.exists() else None):
-            log.warning("%s", problem)
         # The runner's own reading of PAUSE files, cooldowns and state files, without starting a Runner (it needs the
         # GitHub token).
         self.probe = R.Runner.__new__(R.Runner)
         self.probe.home, self.probe.queue, self.probe.state, self.probe.readonly = home, self.queue, self.state, True
-        self.probe.cfg, self.probe.args = self.cfg, argparse.Namespace(ignore_window=False, now=None)
+        self.probe.args = argparse.Namespace(ignore_window=False, now=None)
+        self.load_config()
         self.mcp = M.Store(self.state, home / "secrets")
         global _mcp_values
         _mcp_values = M.Hidden(home / "secrets")
@@ -294,6 +294,15 @@ class Dashboard:
         self._live_limits = R.load_metrics().LiveLimits()
         self._asked: dict[int, Asked] = {}  # tasks that should run now, until a run has started since
         self._started_for = 0  # the newest chat_starts row that a run was started for
+
+    def load_config(self) -> None:
+        cfg = tomllib.loads((self.queue / "config.toml").read_text())
+        local = self.home / "local.toml"
+        for problem in R.merge_local_config(cfg, local.read_text() if local.exists() else None):
+            log.warning("%s", problem)
+        routing = clis.routing
+        self.cfg: dict = routing.fill_old(routing.switch(cfg, routing.switches(self.state)))
+        self.probe.cfg = self.cfg
 
     def desk(self) -> T.Desk | None:
         """The task pages' side of the store, opened as the owner; None while tasks are GitHub issues."""
@@ -612,7 +621,7 @@ class Dashboard:
         if self.burn(now):
             return "A session burn is already on."
         if not self.probe.setup(clis.DEFAULT).enabled:
-            return "Claude is off in config.toml, and a burn is about its session limit."
+            return "Claude is off, and a burn is about its session limit."
         if self.probe.blocked(clis.DEFAULT, now):
             return "Claude is paused or at a usage limit, so there is nothing to burn."
         if reserve := self.probe.reserve_of(clis.DEFAULT, now):
@@ -742,7 +751,7 @@ class Dashboard:
         """Ask for a Claude call that reports the limits. The chat service makes it, as this process never starts Claude.
         It is no task, so a pause doesn't hold it back."""
         if not self.probe.setup(clis.DEFAULT).enabled:
-            raise T.Refused("Claude is off in config.toml.", 409)
+            raise T.Refused("Claude is off.", 409)
         check = self.usage_check(now)
         if check and not check["error"]:
             raise T.Refused("The usage is being checked already.", 409)
@@ -804,6 +813,8 @@ class Dashboard:
 
     def cli_held(self, name: str, now: dt.datetime) -> tuple[str, str, str] | None:
         """What Runner.blocked() says about a CLI, as (state, until when or "", why), or None."""
+        if not self.probe.setup(name).enabled:
+            return "off", "", "off"
         if (self.state / f"{R.CLI_PAUSE}{name}").exists():
             return "paused", "", "paused"
         if cooldown := self.probe.cooldown(name, now):
@@ -841,6 +852,8 @@ class Dashboard:
                     "state": state,
                     "until": until,
                     "reason": reason,
+                    "switched": setup.switched,
+                    "note": self.cli_note(name),
                     "auth": setup.auth,
                     "model": setup.model,
                     "version": setup.version,
@@ -851,6 +864,42 @@ class Dashboard:
                 }
             )
         return out
+
+    def cli_note(self, name: str) -> str:
+        """What follows from a CLI being on or off, or "" if that is nothing special."""
+        found, cli = clis.routing.setups(self.cfg), clis.CLIS[name]
+        if found[name].enabled:
+            return (
+                ""
+                if cli.tested
+                else f"It gets a private repo only if repos.toml or the label {clis.routing.LABEL}{name} names it. "
+                "Its reviews don't count for merging a PR automatically."
+            )
+        if name == clis.DEFAULT:
+            needs = set(R.CHAT_NEEDS)
+            chat = any(s.enabled and n in clis.CLIS and needs <= clis.CLIS[n].can for n, s in found.items())
+            waits = "session burns" if chat else "messages on tasks, session burns"
+            return f"While it is off, {waits} and work that only {cli.label} may do have to wait."
+        return "Work that only it may do waits." if found[name].in_config else ""
+
+    def switch_cli(self, name: str, on: bool | None) -> str:
+        """Turn a CLI on or off for all runners. None: as config.toml says. They see it before their next task."""
+        routing, label = clis.routing, clis.CLIS[name].label
+        with self.probe.state_lock(routing.SWITCHES):
+            self.load_config()
+            found = routing.setups(self.cfg)
+            goes = found[name].in_config if on is None else on
+            if not goes and not any(s.enabled for n, s in found.items() if n != name and n in clis.CLIS):
+                raise T.Refused(f"{label} is the only CLI that is on. Turn another one on first.", 409)
+            wanted = {n: v for n, v in routing.switches(self.state).items() if n != name}
+            W.write_json(self.state / routing.SWITCHES, wanted if on is None else {**wanted, name: on})
+            self.load_config()
+        if name == clis.DEFAULT and not goes:
+            R.change_burn(self.state, lambda old: None)  # it is about Claude's session
+        said = f"{label} is {'on' if goes else 'off'}{', as config.toml says' if on is None else ''}."
+        if not goes:
+            return f"{said} A task that it is working on finishes first."
+        return said if self.probe.logged_in(name) else f"{said} It has no login on this server yet."
 
     def cli_tests(self, cli: str, now: dt.datetime) -> list[dict]:
         """What came of "Test on all runners", for each runner there is."""
@@ -890,6 +939,8 @@ class Dashboard:
             return "Cooldown cleared. If the limit still applies, the next task sets it again."
         if action == "test":
             return self.test_cli(name, now)
+        if action in SWITCH_ACTIONS:
+            return self.switch_cli(name, SWITCH_ACTIONS[action])
         raise ValueError(action)
 
     def runners(self) -> list[dict]:

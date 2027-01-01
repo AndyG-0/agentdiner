@@ -330,7 +330,7 @@ class Server:
         cfg = load_toml(self.queue / "config.toml")
         local = self.home / "local.toml"
         R.merge_local_config(cfg, local.read_text() if local.exists() else None)
-        return cfg
+        return clis.routing.switch(cfg, clis.routing.switches(self.home / "state"))
 
     def repos(self) -> dict[str, dict]:
         return load_toml(self.queue / "repos.toml").get("repo", {})
@@ -1115,7 +1115,7 @@ def login(s: Server, name: str) -> int:
     if not isinstance(cli, clis.HomeCli):
         raise Stop(f"{cli.label} has no login here. {cli.login_help(s.secrets)}")
     if name not in clis.routing.installs(cfg, clis.CLIS):
-        raise Stop(f"turn {cli.label} on in config.toml first: [cli.{name}] with enabled = true and a version")
+        raise Stop(f"{cli.label} needs its section in config.toml first: [cli.{name}] with a version and a model")
     step(f"{cli.label}'s login")
     if macos.here() and s.is_worker():  # podman means agentdiner's own machine here, as for the worker
         macos.use_machine(s.home)

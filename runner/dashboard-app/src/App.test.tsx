@@ -590,6 +590,25 @@ describe("signed in", () => {
     expect(server.posts().map((p) => p.path)).toEqual(["/clis/codex/clear-cooldown", "/clis/claude/pause"]);
   });
 
+  test("Settings turns a CLI on and off, and says what follows", async () => {
+    const codex = cli({name: "codex", label: "Codex", state: "off"});
+    const claude = cli({state: "off", switched: true, note: "While it is off, messages wait."});
+    const said = {message: "Codex is on."};
+    const server = serve({"GET /status": status({clis: [cli({name: "agy", label: "agy"}), codex, claude]}), "POST /clis/codex/turn-on": said,
+      "POST /clis/agy/turn-off": said, "POST /clis/claude/use-config": said});
+    open("#/settings");
+    const row = async (name: string) => within(await screen.findByRole("listitem", {name}));
+    expect((await row("Codex")).getByText("Off in config.toml")).toBeTruthy();
+    expect((await row("Codex")).queryByText("Use config.toml")).toBeNull();
+    expect((await row("Claude")).getByText("Off")).toBeTruthy();
+    expect((await row("Claude")).getByText("While it is off, messages wait.")).toBeTruthy();
+    await userEvent.click(await button("Turn Codex on"));
+    expect(await screen.findByText("Codex is on.")).toBeTruthy();
+    await userEvent.click(await button("Turn agy off"));
+    await userEvent.click(await button("Use config.toml for Claude"));
+    expect(server.posts().map((p) => p.path)).toEqual(["/clis/codex/turn-on", "/clis/agy/turn-off", "/clis/claude/use-config"]);
+  });
+
   test("Settings tests a CLI on every runner, and says what to do where it failed", async () => {
     const none = {at: "", text: "", hint: "", command: ""}, at = "2026-01-05T10:00:00+00:00";
     const off = cli({name: "codex", label: "Codex", state: "off", tests: [{...none, runner: "local", state: "works", at},

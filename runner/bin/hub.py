@@ -195,7 +195,8 @@ class Hub:
     def settings(self) -> str:
         """The part of config.toml that a worker needs, for its image and its logins. Nothing else leaves this machine."""
         try:
-            return image_settings(tomllib.loads(self.config.read_text()))
+            cfg = tomllib.loads(self.config.read_text())
+            return image_settings(clis.routing.switch(cfg, clis.routing.switches(self.state)))
         except (OSError, ValueError) as e:
             raise HubError(f"config.toml can't be read: {e}") from None
 
