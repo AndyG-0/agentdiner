@@ -625,6 +625,23 @@ class SystemTests(unittest.TestCase):
             (Path(run) / "bus").touch()
             self.assertEqual(A._bus_check(Path(run), "me").level, "ok")
 
+    def test_windows_within_reach_is_named(self) -> None:
+        off = "[boot]\nsystemd=true\n[automount]\nenabled=false\n[interop]\nenabled=false # no .exe\n"
+        for text, level, reach in (
+            (off, "ok", ""),
+            (off.replace("enabled=false\n", "enabled = true\n"), "warn", "Windows' drives"),
+            ("[automount]\nenabled=False\n", "warn", "Windows' programs"),
+            ("no section", "warn", "Windows' drives and programs"),
+            (None, "warn", "Windows' drives and programs"),
+        ):
+            with self.subTest(text), tempfile.TemporaryDirectory() as d:
+                conf = Path(d) / "wsl.conf"
+                if text is not None:
+                    conf.write_text(text)
+                got = A._wsl_check(conf)
+                self.assertEqual(got.level, level)
+                self.assertTrue(got.text.endswith(reach), got.text)
+
     def test_the_bots_account(self) -> None:
         head = "HTTP/2.0 200 OK\r\nX-Oauth-Scopes: repo, workflow\r\n\r\n"
         answer = subprocess.CompletedProcess([], 0, head + '{"login": "b", "id": 1}', "")

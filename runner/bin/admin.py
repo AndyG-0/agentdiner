@@ -13,6 +13,7 @@ The runner updates itself before every run (run-queue.sh). While the file <home>
 from __future__ import annotations
 
 import argparse
+import configparser
 import contextlib
 import dataclasses
 import datetime as dt
@@ -137,7 +138,27 @@ def system_checks(need_gb: int, worker: bool = False) -> list[Check]:
     if sh("git", "--version").returncode:
         out.append(fail("git is not installed"))
     out += [*([] if worker else [_gh_check()]), *_podman_checks(need_gb)]
+    if "microsoft" in platform.release().lower():
+        out.append(_wsl_check(Path("/etc/wsl.conf")))
     return out
+
+
+def _wsl_check(conf: Path) -> Check:
+    """Whether Windows is out of reach. /proc doesn't tell: WSL registers Windows programs for all distributions at once."""
+    found = configparser.ConfigParser(strict=False, interpolation=None, inline_comment_prefixes=("#",))
+    with contextlib.suppress(OSError, configparser.Error, UnicodeDecodeError):
+        found.read_string(conf.read_text())
+    off = {
+        part: found.get(part, "enabled", fallback="true").strip().lower() == "false"
+        for part in ("automount", "interop")
+    }
+    if all(off.values()):
+        return ok("WSL, with Windows' drives and programs turned off")
+    reach = " and ".join(what for part, what in (("automount", "drives"), ("interop", "programs")) if not off[part])
+    return warn(
+        f"this WSL distribution can use Windows' {reach}",
+        f"Turn them off in {conf}, as the manual says under More runners, then: wsl --terminate <distribution>",
+    )
 
 
 def _bus_check(run: Path, user: str) -> Check:
