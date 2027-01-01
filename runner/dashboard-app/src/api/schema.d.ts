@@ -106,6 +106,41 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/runners": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Let another machine join this server. Its join code is shown only in this answer. */
+        post: operations["addRunner"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        /** Set which runner picks tasks first */
+        patch: operations["orderRunners"];
+        trace?: never;
+    };
+    "/runners/{name}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /** Take a machine's access away */
+        delete: operations["removeRunner"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/runners/{name}/{action}": {
         parameters: {
             query?: never;
@@ -687,6 +722,8 @@ export interface components {
             needs_you: boolean | null;
             /** @description The agent CLI that ran it. Empty: none, or not known. */
             cli: string | null;
+            /** @description The runner that works on it: `local` is this server. Empty: not known. */
+            runner: string;
         };
         ChatMessage: {
             id: string;
@@ -791,6 +828,8 @@ export interface components {
                 last_pull: string;
                 stop_requested: boolean;
             };
+            /** @description Whether the order of `runners` was set in the dashboard. */
+            runner_order_set: boolean;
         };
         Cli: {
             name: string;
@@ -830,6 +869,8 @@ export interface components {
             reason: string;
             /** @description ISO 8601 time when it was last heard of. Empty: never, or it is this server. */
             seen: string;
+            /** @description What it works on. Also while it is offline: the task goes on if it is back within 10 minutes. */
+            task: components["schemas"]["CurrentTask"] | null;
         };
         CurrentTask: {
             id: string;
@@ -844,6 +885,8 @@ export interface components {
             log: string;
             /** @description The agent CLI that ran it. Empty: none, or not known. */
             cli: string;
+            /** @description The runner that works on it: `local` is this server. Empty: not known. */
+            runner: string;
         };
         FinishedRun: {
             id: string;
@@ -865,6 +908,8 @@ export interface components {
             needs_you: boolean;
             /** @description The agent CLI that ran it. Empty: none, or not known. */
             cli: string;
+            /** @description The runner that works on it: `local` is this server. Empty: not known. */
+            runner: string;
         };
         StatusPr: {
             key: string;
@@ -1455,6 +1500,17 @@ export interface components {
             proposals: components["schemas"]["MetricsProposals"] | null;
             repos: components["schemas"]["MetricsRepo"][];
             burns: components["schemas"]["MetricsBurn"][];
+            runners: components["schemas"]["MetricsRunner"][];
+        };
+        MetricsRunner: {
+            /** @description `local` is this server. Tasks from before there were several count for it. */
+            runner: string;
+            /** @description Finished tasks. One that a usage limit stopped counts when it is finished. */
+            tasks: number;
+            /** @description Of these, the ones that stopped before they were done: they failed or wait for the owner */
+            stopped: number;
+            /** @description From the start to the end of its tasks, with the tests. */
+            minutes: number;
         };
     };
     responses: {
@@ -1600,6 +1656,90 @@ export interface operations {
             path: {
                 name: string;
                 action: "pause" | "resume" | "clear-cooldown";
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Message"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    addRunner: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    /** @description Lower-case letters, digits and -, at most 32. */
+                    name: string;
+                };
+            };
+        };
+        responses: {
+            /** @description OK */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        name: string;
+                        /** @description For `agentdiner worker join` on that machine. Works once, for 15 minutes. */
+                        code: string;
+                        message: string;
+                    };
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    orderRunners: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    /** @description All of them, the first at the front. null: as config.toml says, or the largest first. */
+                    order: string[] | null;
+                };
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Message"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    removeRunner: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                name: string;
             };
             cookie?: never;
         };

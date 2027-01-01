@@ -16,6 +16,7 @@ from zoneinfo import ZoneInfo
 import egress
 import metrics as M
 import names as N
+from runners import LOCAL
 
 DAYS = (7, 30, 90, 365)
 SESSION, WEEK = dt.timedelta(hours=5), dt.timedelta(days=7)
@@ -190,9 +191,15 @@ class Report:
             dict(r) for r in db.execute("SELECT * FROM tasks WHERE started_at >= ? ORDER BY started_at", (week,))
         ]
         causes = {(r["log"], r["started_at"]): r["cause"] for r in db.execute("SELECT * FROM causes")} if new else {}
+        on = (
+            {(r["log"], r["started_at"]): r["runner"] for r in db.execute("SELECT * FROM ran_on")}
+            if version >= 5
+            else {}
+        )
         for call in self.calls:
             self.of_log[call["log"]].append(call)
         for task in self.tasks:
+            task["runner"] = on.get((task["log"], task["started_at"]), LOCAL)
             task["cause"] = causes.get((task["log"], task["started_at"]), "")
             task["group"] = outcome_group(task["outcome"])
             task["ended_at"] = M.stamp(at(task["started_at"]) + dt.timedelta(minutes=task["minutes"]))
@@ -254,6 +261,7 @@ class Report:
             "prs": self.pr_results(),
             "proposals": self.proposal_path(),
             "repos": self.repos(),
+            "runners": self.runners(),
             "burns": [self.burn(b) for b in self.recent(self.burns)],
         }
 
@@ -579,6 +587,17 @@ class Report:
             for r in {*calls, *tasks}
         ]
         return sorted(out, key=lambda r: (-r["minutes"], r["repo"]))
+
+    def runners(self) -> list[dict]:
+        """What each runner did. The time is that of its tasks, with the tests."""
+        tasks = defaultdict(list)
+        for t in self.recent(self.tasks):
+            tasks[t["runner"]].append(t)
+        out = [
+            {"runner": name, **self.finished_with(done), "minutes": round(sum(t["minutes"] for t in done), 1)}
+            for name, done in tasks.items()
+        ]
+        return sorted(out, key=lambda r: (-r["minutes"], r["runner"]))
 
     def burn(self, b: dict) -> dict:
         end = b["ended_at"] or b["resets_at"]

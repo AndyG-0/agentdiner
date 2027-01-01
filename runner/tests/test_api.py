@@ -130,9 +130,45 @@ class Table(V1):
         for path in ("/clis/nope/pause", "/clis/claude/burn"):
             self.assertEqual(self.ask("POST", path)[0], 404)
 
+    def test_runners_are_added_ordered_and_removed(self) -> None:
+        import admin
+
+        state = self.home / "state"
+        (self.home / "local.toml").write_text('[hub]\nhost = "127.0.0.1"\nport = 18090\n')
+
+        def systemctl(_: object, *args: str) -> str:
+            if args[0] == "restart":
+                (state / "hub").mkdir(exist_ok=True)
+                admin.H.Hub(state).listening.touch()
+            return ""
+
+        with (
+            mock.patch.object(admin.Server, "systemctl", systemctl),
+            mock.patch.object(admin.Server, "install_units"),
+            mock.patch.object(admin.H.Hub, "fingerprint", return_value="ab" * 32),
+        ):
+            self.assertEqual(self.ask("POST", "/runners", {"name": "Big PC"})[0], 409)
+            self.assertEqual(self.ask("POST", "/runners", {"name": 5})[0], 400)
+            status, got = self.ask("POST", "/runners", {"name": "big-pc"})
+        self.assertEqual((status, got["name"]), (201, "big-pc"), got)
+        self.assertTrue(got["code"].startswith("cqj_"), "the code must not be masked")
+        (state / "hub/runners.json").write_text('{"big-pc": {"hash": "x"}}')  # it has joined
+        for order in (["local"], ["local", "local"], ["local", "nas"], "local", [["local"], "big-pc"]):
+            self.assertEqual(self.ask("PATCH", "/runners", {"order": order})[0], 409, order)
+        for order in (["local", "big-pc"], ["big-pc", "local"]):
+            self.assertEqual(self.ask("PATCH", "/runners", {"order": order})[0], 200)
+            got = self.ask("GET", "/status")[1]
+            self.assertEqual(([r["name"] for r in got["runners"]], got["runner_order_set"]), (order, True))
+        self.assertEqual(self.ask("PATCH", "/runners", {"order": None})[0], 200)
+        self.assertFalse(self.ask("GET", "/status")[1]["runner_order_set"])
+        self.assertEqual(self.ask("DELETE", "/runners/big-pc")[0], 200)
+        for name in ("big-pc", "local"):
+            self.assertEqual(self.ask("DELETE", f"/runners/{name}")[0], 404)
+
     def test_the_buttons_of_a_runner(self) -> None:
         self.assertEqual(
-            self.ask("GET", "/status")[1]["runners"], [{"name": "local", "state": "ready", "reason": "", "seen": ""}]
+            self.ask("GET", "/status")[1]["runners"],
+            [{"name": "local", "state": "ready", "reason": "", "seen": "", "task": None}],
         )
         hub = self.home / "state/hub"
         (hub / "seen").mkdir(parents=True)

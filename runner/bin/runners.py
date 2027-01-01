@@ -57,9 +57,10 @@ def for_kind(cfg: Mapping, kind: str, item: str = "") -> list[str]:
     return names(kinds.get(item) or kinds.get(kind))
 
 
-def by_rank(cfg: Mapping, known: Iterable[str]) -> list[str]:
-    """The runners, the one that picks first at the front. Between equals, the server comes last: it has other work too."""
-    first = names(_table(cfg.get("runners")).get("order"))
+def by_rank(cfg: Mapping, known: Iterable[str], order: list[str] | None = None) -> list[str]:
+    """The runners, the one that picks first at the front. Between equals, the server comes last: it has other work too.
+    `order`: one that counts instead of config.toml's."""
+    first = order or names(_table(cfg.get("runners")).get("order"))
 
     def rank(name: str) -> tuple:
         has = container(cfg, name)

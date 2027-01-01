@@ -1,7 +1,8 @@
-import {type FormEvent, useRef, useState} from "react";
+import {type FormEvent, type ReactNode, useRef, useState} from "react";
 import {type Schemas, request} from "../api/client";
 import {useStatus, useTokens} from "../api/queries";
 import {Field, Limits, Note, Pending, Tone, nothing} from "../components/bits";
+import {SafeLink} from "../components/SafeLink";
 import {useSend, useTitle} from "../lib/hooks";
 import {cliState, runnerName, runnerState} from "../lib/labels";
 import {signOut} from "../lib/session";
@@ -70,35 +71,77 @@ function Clis() {
   );
 }
 
-/** This server and the machines that joined it. Nothing while there is only the server. */
+/** This server and the machines that joined it. */
 function Runners() {
   const {data: status} = useStatus();
   const {busy, said, send} = useSend();
-  const act = (name: string, action: "pause" | "resume") =>
-    void send(() => request("post", "/runners/{name}/{action}", {params: {name, action}}));
-  if (!status || status.runners.length < 2) return null;
+  const [name, setName] = useState("");
+  const [made, setMade] = useState<{name: string; code: string} | null>(null);
+  const [removing, setRemoving] = useState("");
+  if (!status) return null;
+  const names = status.runners.map((r) => r.name), several = names.length > 1;
+
+  const act = (runner: string, action: "pause" | "resume") =>
+    void send(() => request("post", "/runners/{name}/{action}", {params: {name: runner, action}}));
+  const reorder = (order: string[] | null) => void send(() => request("patch", "/runners", {body: {order}}));
+  const up = (at: number) => reorder([...names.slice(0, at - 1), names[at]!, names[at - 1]!, ...names.slice(at + 1)]);
+  async function add(event: FormEvent) {
+    event.preventDefault();
+    const got = await send(() => request("post", "/runners", {body: {name}}));
+    if (!got) return;
+    setMade({name: got.name, code: got.code});
+    setName("");
+  }
+  async function remove(runner: string) {
+    await send(() => request("delete", "/runners/{name}", {params: {name: runner}}));
+    setRemoving("");
+  }
+
   return (
     <section className="card">
       <h2>Runners</h2>
       <p className="quiet">
-        If several are free, the first in this list gets the task. Change the order, and what each may use, under
-        {" "}<code>[runners]</code> in <code>config.toml</code>.
+        {several ? <>If several are free, the first in this list gets the task. What each may use is under
+          {" "}<code>[runners]</code> in <code>config.toml</code>.</>
+          : "Another computer can work on tasks too. It may be off at times."}
       </p>
-      <ul className="list">
-        {status.runners.map((r) => {
-          const [text, tone] = runnerState(r), name = runnerName(r.name);
+      {several && <ul className="list">
+        {status.runners.map((r, at) => {
+          const [text, tone] = runnerState(r), shown = runnerName(r.name);
           return (
-            <li key={r.name} aria-label={name}>
-              <div>{name}</div>
+            <li key={r.name} aria-label={shown}>
+              <div>{shown}</div>
               <div className="meta"><Tone tone={tone}>{text}</Tone></div>
               <div className="bar">
-                {r.state === "paused" ? <button type="button" disabled={busy} onClick={() => act(r.name, "resume")}>Resume {name}</button>
-                  : <button type="button" disabled={busy} onClick={() => act(r.name, "pause")}>Pause {name}</button>}
+                {removing === r.name ? <>
+                  <button type="button" className="danger" disabled={busy} onClick={() => void remove(r.name)}>Remove it</button>
+                  <button type="button" onClick={() => setRemoving("")}>Keep it</button>
+                </> : <>
+                  {r.state === "paused" ? <button type="button" disabled={busy} onClick={() => act(r.name, "resume")}>Resume {shown}</button>
+                    : <button type="button" disabled={busy} onClick={() => act(r.name, "pause")}>Pause {shown}</button>}
+                  {at > 0 && <button type="button" disabled={busy} onClick={() => up(at)}>Move {shown} up</button>}
+                  {r.name !== "local" && <button type="button" onClick={() => setRemoving(r.name)}>Remove {shown}</button>}
+                </>}
               </div>
             </li>
           );
         })}
-      </ul>
+      </ul>}
+      {several && status.runner_order_set && <div className="bar">
+        <button type="button" disabled={busy} onClick={() => reorder(null)}>Use the default order</button>
+      </div>}
+      {made && <ShownOnce title={`The join code for ${made.name}`} label="Join code" value={`app/agentdiner worker join ${made.code}`}
+        onDone={() => setMade(null)}>
+        Run this on {made.name} within 15 minutes, as its own user for this. <SafeLink
+          url={`${status.version.source}/blob/main/docs/manual.md#more-runners`}>The manual</SafeLink> says how to set that up first. It works once and isn't shown again. Whoever has it can take part in your tasks.
+      </ShownOnce>}
+      <form onSubmit={(e) => void add(e)}>
+        <h3>Add a runner</h3>
+        <Field label="Runner's name" help="Lower-case letters, digits and -. For example big-pc.">
+          <input required maxLength={32} autoComplete="off" autoCapitalize="none" value={name} onChange={(e) => setName(e.target.value)} />
+        </Field>
+        <div className="bar"><button className="primary" disabled={busy}>Get a join code</button></div>
+      </form>
       <Note said={said} />
     </section>
   );
@@ -148,7 +191,9 @@ function Tokens() {
         ))}
         {!query.data?.tokens.length && <li className="empty">No tokens yet.</li>}
       </ul>}
-      {made && <NewToken {...made} onDone={() => setMade(null)} />}
+      {made && <ShownOnce title={`The token for ${made.name}`} label="Token" value={made.token} onDone={() => setMade(null)}>
+        Copy it now: it isn't shown again.
+      </ShownOnce>}
       <form onSubmit={(e) => void create(e)}>
         <h3>New token</h3>
         <Field label="Name" help="What uses it.">
@@ -174,7 +219,8 @@ function Tokens() {
   );
 }
 
-function NewToken({name, token, onDone}: {name: string; token: string; onDone: () => void}) {
+/** A secret that the server tells only once. */
+function ShownOnce({title, label, value, children, onDone}: {title: string; label: string; value: string; children: ReactNode; onDone: () => void}) {
   const input = useRef<HTMLInputElement>(null);
   const [copied, setCopied] = useState(false);
   function copy() {
@@ -183,9 +229,9 @@ function NewToken({name, token, onDone}: {name: string; token: string; onDone: (
   }
   return (
     <div className="card held">
-      <h3>The token for {name}</h3>
-      <p>Copy it now: it isn't shown again.</p>
-      <input ref={input} className="token" readOnly value={token} aria-label="Token" onFocus={(e) => e.target.select()} />
+      <h3>{title}</h3>
+      <p>{children}</p>
+      <input ref={input} className="token" readOnly value={value} aria-label={label} onFocus={(e) => e.target.select()} />
       <div className="bar">
         <button type="button" className="primary" onClick={copy}>Copy</button>
         <button type="button" onClick={onDone}>Done</button>

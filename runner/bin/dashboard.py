@@ -49,6 +49,7 @@ import clis  # noqa: E402
 import dashboard_tasks as T  # noqa: E402
 import mcp_servers as M  # noqa: E402
 import runner as R  # noqa: E402
+import wire as W  # noqa: E402
 
 log = logging.getLogger("agent-dashboard")
 
@@ -267,6 +268,7 @@ class Asked:
 class Dashboard:
     def __init__(self, home: Path):
         self.home = home
+        self.adding = threading.Lock()
         self.queue = home / "queue"
         self.state = home / "state"
         self.logs = home / "logs"
@@ -342,6 +344,8 @@ class Dashboard:
                     "egress.py",
                     "executor.py",
                     "hub.py",
+                    "hub_service.py",
+                    "admin.py",
                     "wire.py",
                     "dashboard_tasks.py",
                     "dashboard_metrics.py",
@@ -377,6 +381,7 @@ class Dashboard:
             if isinstance(event, dict) and event.get("kind") == "task_finished" and wanted(event):
                 event.setdefault("effort", "")  # events from before there was one
                 event.setdefault("cli", "")
+                event.setdefault("runner", "")
                 event.pop("used", None)  # model and tokens: only for comparing models in the file
                 event["has_log"] = self.log_path(str(event.get("log"))) is not None
                 event["needs_you"] = str(event.get("outcome")).startswith(("blocked", "gave up", "runner-error"))
@@ -476,7 +481,7 @@ class Dashboard:
         shown["runs"] = [
             {
                 k: mask(e.get(k))
-                for k in ("at", "label", "outcome", "minutes", "has_log", "log", "link", "needs_you", "cli")
+                for k in ("at", "label", "outcome", "minutes", "has_log", "log", "link", "needs_you", "cli", "runner")
             }
             for e in runs
         ]
@@ -864,9 +869,10 @@ class Dashboard:
     def runners(self) -> list[dict]:
         """This server and the machines that joined it, the one that picks tasks first at the front."""
         claims, out = self.probe.read_json(R.CLAIMS_FILE, {}), []
+        runs = self.probe.read_json(R.UI_FILE, {}).get("runs") or {}
         for name in self.probe.runners():
             away = self.probe.away(name)
-            lane = self.state / f"lane-{name}.lock"
+            lane, task = self.state / f"lane-{name}.lock", (runs.get(name) or {}).get("task")
             working = (claims.get(name) or {}).get("task") and self.probe.is_locked(lane)
             known = away if away in ("paused", "offline", "updating") else "problem"
             seen = {} if name == R.LOCAL_LANE else self.probe.hub.seen(name)
@@ -877,9 +883,56 @@ class Dashboard:
                     "state": known if away else "working" if working else "ready",
                     "reason": away if known == "problem" else "",
                     "seen": dt.datetime.fromtimestamp(at, dt.UTC).isoformat() if at else "",
+                    # also while it is away: the task goes on if it is soon back
+                    "task": working and task and {"effort": "", "cli": "", "runner": name, **task} or None,
                 }
             )
         return out
+
+    def add_runner(self, name: object) -> dict:
+        """What a machine needs to join this server. The first one also starts the hub, which changes local.toml, so this
+        process starts anew afterwards: main() waits until the answer is out."""
+        import admin  # only for this: it brings the rest of the installer
+
+        if not isinstance(name, str):
+            raise T.Refused("Give the runner a name.", 400)
+        with self.adding:
+            try:
+                code = admin.invite(admin.Server(self.home), name.strip())
+            except admin.Stop as e:
+                raise T.Refused(f"{str(e)[:1].upper()}{str(e)[1:]}.", 409) from None
+        github = R.load_tasks().active_store(self.state) != "local"
+        label = (
+            f" To give it a certain task, make the label {R.RUNNER_LABEL}{name.strip()} on GitHub." if github else ""
+        )
+        return {
+            "name": name.strip(),
+            "code": code,
+            "message": f"The code works once, for 15 minutes.{label}",
+        }
+
+    def remove_runner(self, name: str) -> str:
+        import admin
+
+        try:
+            admin.forget(admin.Server(self.home), name)
+        except admin.Stop:
+            raise T.Refused("There is no such runner.", 404) from None
+        return (
+            f"{name} can't connect any more. If it was working on a task, that goes back to the queue. "
+            f"On that machine, run: systemctl --user disable --now {admin.WORKER_UNIT}"
+        )
+
+    def order_runners(self, order: object) -> str:
+        """Who picks tasks first. None: as config.toml says, or the largest first."""
+        path = self.state / R.ORDER_FILE
+        if order is None:
+            path.unlink(missing_ok=True)
+            return "The order is the default again."
+        if not isinstance(order, list) or sorted(map(str, order)) != sorted(self.probe.runners()):
+            raise T.Refused("The runners have changed meanwhile. Look at the list again.", 409)
+        W.write_json(path, {"order": order})
+        return f"{'This server' if order[0] == R.LOCAL_LANE else order[0]} picks first now."
 
     def runner_act(self, name: str, action: str, now: dt.datetime) -> str:
         """A button of one runner. ValueError: no such runner or button."""
@@ -932,7 +985,7 @@ class Dashboard:
                 "at": ui.get("at"),
                 "synced_at": ui.get("synced_at"),
                 "mode": mode,
-                "task": task and {"effort": "", "cli": "", **task},
+                "task": task and {"effort": "", "cli": "", "runner": "", **task},
                 "crashed": bool(run and not running),
                 "paused": paused,
                 "stopped": self.probe.stopped(now) is not None,
@@ -949,6 +1002,7 @@ class Dashboard:
                 "limits": limits,
                 "clis": self.clis(limits, now),
                 "runners": self.runners(),
+                "runner_order_set": bool(self.probe.own_order()),
                 "usage_check": check,
                 "version": {
                     **(version or head),
@@ -1171,6 +1225,8 @@ def main(argv: list[str] | None = None) -> int:
     while not dashboard.changed():
         dashboard.retry_helpers(R.utcnow())
         time.sleep(10)
+    with dashboard.adding:  # a runner is being added: its code is shown only once
+        time.sleep(1)
     log.info("the code or settings changed: restarting")  # systemd starts it again
     server.shutdown()
     return 0

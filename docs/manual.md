@@ -832,6 +832,7 @@ the password (this signs every device out and ends all [API tokens](#the-api)), 
 | Clear cooldown | Ends the cooldown of every CLI by deleting its file, such as `state/cooldown.json` for Claude. If a CLI is still at its limit, the next task sets it again. |
 | Pause / Resume / Clear cooldown (Settings, under Agent CLIs) | The same for [one CLI](#several-agent-clis). The others go on. |
 | Pause / Resume (Settings, under Runners) | The same for [one machine](#more-runners), if there are several. |
+| Get a join code / Move up / Remove (Settings, under Runners) | Adds [another machine](#more-runners), changes who picks tasks first, or takes a machine's access away. |
 | Update now | The run that starts pulls the newest version first. During a run, the runner stops after the current task, and the next run (within 15 minutes) is on the new version. |
 
 ### The task pages
@@ -841,7 +842,7 @@ the rules under [Labels](#labels) apply unchanged.
 
 | Page | What you can do |
 |---|---|
-| Home | See what needs you, new answers, and what is queued and why it waits. The number in the menu counts what needs you and new answers. |
+| Home | See what needs you, new answers, what is queued and why it waits, and what each runner works on. The number in the menu counts what needs you and new answers. |
 | Tasks | Search, and filter by status, repo and type. In sections: what needs you, what runs, the queue in the order it runs, results to review, and what isn't queued. Finished tasks are there when you filter for them. |
 | Proposals | Queue or close several at once. Medium and high risk are marked. |
 | New task | The same forms as on GitHub. **Queue** adds `ready`; **Run now** adds `run-now` too and starts a run, [even during a pause](#run-one-task-during-a-pause). For a code task you also choose the kind of work, which adds the label `bug`, `security` or `chore` (a feature needs none). **Model** adds `model:opus` or `model:sonnet`. |
@@ -980,6 +981,8 @@ nothing is sent until the server has a topic. It only ever sends one of these se
 | Something needs you | A task is blocked, gave up, or has a workflow commit waiting for your approval. |
 | A pull request is ready | A PR of the bot turned all green. |
 | A plan is ready | A plan task finished, and waits for your approval. |
+| A runner went away during a task | [Another machine](#more-runners) was gone for more than 10 minutes. The task is back in the queue. |
+| A task has waited a day for its runner | You chose a runner for it, and that one is off, paused or not set up. Sent once per task. |
 | An answer is ready | A research task finished, or a reply to your message is still unread after a minute. |
 
 The same message is sent at most once per 15 minutes. Setup (no restart needed):
@@ -1315,7 +1318,7 @@ The dashboard's **Metrics** page (the chart icon at the top) shows the last 7, 3
 | Why PRs needed more work | The reasons for the bot's follow-ups on its PRs, and how many merged PRs needed none |
 | Independent reviews | The reviews by their worst finding |
 | From proposal to merge | How many of the bot's proposals from the period were run, got a PR and were merged, with the median wait before each step |
-| How tasks ended, Repos, Session burns | Results per kind of work; time and cost per repo; what each burn got done |
+| How tasks ended, Repos, Runners, Session burns | Results per kind of work; time and cost per repo; tasks and their time per [runner](#more-runners), once there are several; what each burn got done |
 
 - Costs are Claude Code's estimates of what the tokens would cost at Anthropic's
   [API list prices](https://platform.claude.com/docs/en/about-claude/pricing). A subscription has a fixed price, so this
@@ -1508,13 +1511,13 @@ ip daddr HUB_IP tcp dport 18090 accept
 If the server has a firewall for incoming connections, it must let the worker in on TCP port 18090. If one of the two is
 missing, joining says that the hub doesn't answer.
 
-**2. On the server**, as the runner's user:
+**2. On the server:** in the dashboard, Settings → Runners → Add a runner. Or as the runner's user:
 ```
 agentdiner runner add big-pc
 ```
 The first time, this writes `[hub]` with `host` and `port` into `local.toml` and starts `agent-hub.service`. The address is
-the one of the dashboard, or what you give with `--host`. It has to stay the same: after a change, every worker has to
-be removed, added and joined again. The command prints a join code that works once, for 15 minutes.
+that of the dashboard, or what you give the command with `--host`. It has to stay the same: after a change, every worker has to
+be removed, added and joined again. You get a join code that works once, for 15 minutes.
 
 **3. On the worker**, as its user, in the folder that has `app`:
 ```
@@ -1539,8 +1542,8 @@ as it says: run `claude setup-token` again for this machine, with the same accou
 - **When it goes away during a task:** if it is back within 10 minutes, as after a short sleep, the task goes on.
   Otherwise the task goes back to `ready`, and starts from the beginning.
 - **Who gets a task:** each free runner takes the next one it may do. If several are free, the one that gives a task the
-  most CPUs and memory picks first, and the others wait for it, 2 minutes at most. Another order: `order` under
-  `[runners]` in `config.toml`.
+  most CPUs and memory picks first, and the others wait for it, 2 minutes at most. Another order: move
+  them in Settings → Runners, or set `order` under `[runners]` in `config.toml`. The one from Settings counts.
 - **CPUs, memory and time per task:** under `[runners.big-pc]` in `config.toml`. Without it, `[container]` and `[limits]`
   count for every runner. Tests on the worker get the same.
 - **A certain runner for a task:** choose it under New task, or later on the task's page under More. With tasks on GitHub,
@@ -1550,7 +1553,8 @@ as it says: run `claude setup-token` again for this machine, with the same accou
   another runner by itself.
 - **To stop one for a while:** Settings → Runners → Pause. A task it is working on finishes first. You can pause the
   server too: it still syncs, merges and answers in the chat.
-- **To remove one:** `agentdiner runner remove big-pc` on the server.
+- **To remove one:** Settings → Runners → Remove, or `agentdiner runner remove big-pc` on the server. Then turn its service off
+  there: `systemctl --user disable --now agentdiner-worker.service`.
 - **Logs:** `journalctl --user -u agent-hub` and `-u agentdiner-lane@big-pc` on the server, and `-u agentdiner-worker` on the
   worker.
 

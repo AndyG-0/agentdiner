@@ -5556,7 +5556,8 @@ class MainLoop(unittest.TestCase):
             for more in ({}, {"task_kind": "research", "outcome": "report"}, {"task_kind": "code", "outcome": "review"}):
                 self.r.emit(kind, **{**secret, **more})
         self.assertEqual(sorted(body for _, body, _ in got),
-                         ["A pull request is ready", "An answer is ready", "Something needs you"])  # each one once
+                         ["A pull request is ready", "A runner went away during a task",
+                          "A task has waited a day for its runner", "An answer is ready", "Something needs you"])  # each one once
         for path, _, headers in got:
             self.assertEqual((path, headers["Authorization"]), ("/my-topic", "Bearer tk_x"))
             self.assertNotIn("SENSITIVE", str(headers))

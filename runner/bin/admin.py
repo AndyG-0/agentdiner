@@ -1025,8 +1025,8 @@ def write_secret(path: Path, text: str) -> None:
 HUB_START_S = 15
 
 
-def runner_add(s: Server, name: str, host: str, port: int) -> int:
-    """On the server: what a machine needs to join it. The first time, this also starts the hub."""
+def invite(s: Server, name: str, host: str = "", port: int = 0) -> str:
+    """The code with which a machine joins this server. The first time, this also starts the hub."""
     if s.is_worker():
         raise Stop("this machine is a worker itself. Run this on the server that it belongs to")
     taken = (R.LOCAL_LANE, *runners.SETTINGS)
@@ -1065,10 +1065,14 @@ def runner_add(s: Server, name: str, host: str, port: int) -> int:
             if time.monotonic() >= until:
                 raise Stop("the hub doesn't start. See: journalctl --user -u agent-hub")
             time.sleep(0.2)
-        code = hub.invite(name, *where)
+        return hub.invite(name, *where)
     except H.HubError as e:
         raise Stop(str(e)) from None
-    label_for(s, cfg, name)
+
+
+def runner_add(s: Server, name: str, host: str, port: int) -> int:
+    code = invite(s, name, host, port)
+    label_for(s, s.config(), name)
     print(f"On {name}, as its own user for this (the manual says how), within 15 minutes:\n")
     print(f"  agentdiner worker join {code}\n")
     print("The code works once. Whoever has it can take part in your tasks, so don't post it anywhere.")
@@ -1103,10 +1107,15 @@ def runner_list(s: Server) -> int:
     return 0
 
 
-def runner_remove(s: Server, name: str) -> int:
+def forget(s: Server, name: str) -> None:
+    """Take a runner's access away, and what was set for it."""
     if not (s.state / "hub").is_dir() or not H.Hub(s.state).remove(name):
         raise Stop(f"there is no runner {name!r}: see `agentdiner runner list`")
     (s.state / f"{R.RUNNER_PAUSE}{name}").unlink(missing_ok=True)
+
+
+def runner_remove(s: Server, name: str) -> int:
+    forget(s, name)
     print(f"{name} can't connect any more. If it was working on a task, that goes back to the queue.")
     print(f"On {name}: systemctl --user disable --now {WORKER_UNIT}")
     return 0

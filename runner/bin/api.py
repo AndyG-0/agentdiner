@@ -7,7 +7,7 @@ two. Two kinds of caller:
     that isn't given a read scope needs the owner, so a new one is closed until somebody opens it.
 
 dashboard.py keeps the web server, the Host check and the sign-in. Everything a route returns goes through mask(),
-except the two answers that have to carry a token, and the MCP servers' settings and sign-in links: they never include a
+except the answers that have to carry a token or a join code, and the MCP servers' settings and sign-in links: they never include a
 secret value, a hidden part of a setting would be saved back, and a link would not work with one.
 """
 
@@ -361,6 +361,18 @@ def one_runner_action(call: Call) -> dict:
         raise T.Refused("No such runner or action.", 404) from None
 
 
+def add_runner(call: Call) -> dict:
+    return call.dash.add_runner(call.data.get("name"))
+
+
+def order_runners(call: Call) -> dict:
+    return {"message": call.dash.order_runners(call.data.get("order", ""))}
+
+
+def remove_runner(call: Call) -> dict:
+    return {"message": call.dash.remove_runner(call.params["name"])}
+
+
 def list_tasks(call: Call) -> dict:
     return call.dash.tasks(call.query.get("state", ""), call.query.get("q", "")[:200])
 
@@ -492,6 +504,9 @@ ROUTES = (
     Route("GET", "/metrics", "status:read", get_metrics),
     Route("POST", "/runner/{action}", OWNER, runner_action),
     Route("POST", "/clis/{name}/{action}", OWNER, cli_action),
+    Route("POST", "/runners", OWNER, add_runner, status=201, raw=True),
+    Route("PATCH", "/runners", OWNER, order_runners),
+    Route("DELETE", "/runners/{name}", OWNER, remove_runner),
     Route("POST", "/runners/{name}/{action}", OWNER, one_runner_action),
     Route("GET", "/tasks", "tasks:read", list_tasks),
     Route("POST", "/tasks", OWNER, create_task, status=201),

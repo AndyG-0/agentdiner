@@ -238,6 +238,144 @@
         }
       }
     },
+    "/runners": {
+      "post": {
+        "operationId": "addRunner",
+        "summary": "Let another machine join this server. Its join code is shown only in this answer.",
+        "x-scope": "owner",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "name": {
+                    "type": "string",
+                    "description": "Lower-case letters, digits and -, at most 32."
+                  }
+                },
+                "required": [
+                  "name"
+                ],
+                "additionalProperties": false
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "name": {
+                      "type": "string"
+                    },
+                    "code": {
+                      "type": "string",
+                      "description": "For `agentdiner worker join` on that machine. Works once, for 15 minutes."
+                    },
+                    "message": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "name",
+                    "code",
+                    "message"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        }
+      },
+      "patch": {
+        "operationId": "orderRunners",
+        "summary": "Set which runner picks tasks first",
+        "x-scope": "owner",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "order": {
+                    "type": [
+                      "array",
+                      "null"
+                    ],
+                    "items": {
+                      "type": "string"
+                    },
+                    "description": "All of them, the first at the front. null: as config.toml says, or the largest first."
+                  }
+                },
+                "required": [
+                  "order"
+                ],
+                "additionalProperties": false
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Message"
+                }
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        }
+      }
+    },
+    "/runners/{name}": {
+      "delete": {
+        "operationId": "removeRunner",
+        "summary": "Take a machine's access away",
+        "x-scope": "owner",
+        "parameters": [
+          {
+            "name": "name",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Message"
+                }
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        }
+      }
+    },
     "/runners/{name}/{action}": {
       "post": {
         "operationId": "oneRunnerAction",
@@ -2480,6 +2618,10 @@
               "null"
             ],
             "description": "The agent CLI that ran it. Empty: none, or not known."
+          },
+          "runner": {
+            "type": "string",
+            "description": "The runner that works on it: `local` is this server. Empty: not known."
           }
         },
         "required": [
@@ -2491,7 +2633,8 @@
           "log",
           "link",
           "needs_you",
-          "cli"
+          "cli",
+          "runner"
         ],
         "additionalProperties": false
       },
@@ -2884,6 +3027,10 @@
               "stop_requested"
             ],
             "additionalProperties": false
+          },
+          "runner_order_set": {
+            "type": "boolean",
+            "description": "Whether the order of `runners` was set in the dashboard."
           }
         },
         "required": [
@@ -2908,7 +3055,8 @@
           "clis",
           "runners",
           "usage_check",
-          "version"
+          "version",
+          "runner_order_set"
         ],
         "additionalProperties": false
       },
@@ -3024,13 +3172,25 @@
           "seen": {
             "type": "string",
             "description": "ISO 8601 time when it was last heard of. Empty: never, or it is this server."
+          },
+          "task": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/CurrentTask"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "What it works on. Also while it is offline: the task goes on if it is back within 10 minutes."
           }
         },
         "required": [
           "name",
           "state",
           "reason",
-          "seen"
+          "seen",
+          "task"
         ],
         "additionalProperties": false
       },
@@ -3069,6 +3229,10 @@
           "cli": {
             "type": "string",
             "description": "The agent CLI that ran it. Empty: none, or not known."
+          },
+          "runner": {
+            "type": "string",
+            "description": "The runner that works on it: `local` is this server. Empty: not known."
           }
         },
         "required": [
@@ -3080,7 +3244,8 @@
           "url",
           "started",
           "log",
-          "cli"
+          "cli",
+          "runner"
         ],
         "additionalProperties": false
       },
@@ -3140,6 +3305,10 @@
           "cli": {
             "type": "string",
             "description": "The agent CLI that ran it. Empty: none, or not known."
+          },
+          "runner": {
+            "type": "string",
+            "description": "The runner that works on it: `local` is this server. Empty: not known."
           }
         },
         "required": [
@@ -3157,7 +3326,8 @@
           "link",
           "has_log",
           "needs_you",
-          "cli"
+          "cli",
+          "runner"
         ],
         "additionalProperties": false
       },
@@ -5357,6 +5527,12 @@
             "items": {
               "$ref": "#/components/schemas/MetricsBurn"
             }
+          },
+          "runners": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/MetricsRunner"
+            }
           }
         },
         "required": [
@@ -5382,7 +5558,36 @@
           "prs",
           "proposals",
           "repos",
-          "burns"
+          "burns",
+          "runners"
+        ],
+        "additionalProperties": false
+      },
+      "MetricsRunner": {
+        "type": "object",
+        "properties": {
+          "runner": {
+            "type": "string",
+            "description": "`local` is this server. Tasks from before there were several count for it."
+          },
+          "tasks": {
+            "type": "integer",
+            "description": "Finished tasks. One that a usage limit stopped counts when it is finished."
+          },
+          "stopped": {
+            "type": "integer",
+            "description": "Of these, the ones that stopped before they were done: they failed or wait for the owner"
+          },
+          "minutes": {
+            "type": "number",
+            "description": "From the start to the end of its tasks, with the tests."
+          }
+        },
+        "required": [
+          "runner",
+          "tasks",
+          "stopped",
+          "minutes"
         ],
         "additionalProperties": false
       }

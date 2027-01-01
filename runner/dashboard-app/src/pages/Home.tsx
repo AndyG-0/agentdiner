@@ -3,11 +3,11 @@ import {Link} from "react-router";
 import {type Schemas, request} from "../api/client";
 import {useStatus} from "../api/queries";
 import {Activity} from "../components/Activity";
-import {Count, Effort, Limits, List, Note} from "../components/bits";
+import {Count, Effort, Limits, List, Note, Tone} from "../components/bits";
 import {PrItem, QueueItem, RunItem, TaskItem} from "../components/items";
 import {SafeLink} from "../components/SafeLink";
 import {useSend, useTitle} from "../lib/hooks";
-import {cliName, describe, runnerButtons, usageLimits} from "../lib/labels";
+import {cliName, describe, runnerButtons, runnerName, runnerState, usageLimits} from "../lib/labels";
 import {clock} from "../lib/time";
 
 const Part = ({title, count = 0, half, children}: {title: string; count?: number; half?: boolean; children: ReactNode}) =>
@@ -19,7 +19,8 @@ export function Home() {
   useTitle(s && (working ? `● ${describe(s)[0]}` : `${describe(s)[0]} · agentdiner`));
   if (!s) return null;
 
-  const local = s.store === "local", running = cliName(s.task?.cli, s.clis);
+  const local = s.store === "local";
+  const live = [{name: "", task: s.task}, ...s.runners.filter((r) => r.name !== "local")];
   const prs = (group: Schemas["PrGroup"]) =>
     (s.prs ?? []).filter((p) => p.group === group).map((p) => <PrItem key={p.key} pr={p} local={local} />);
   const waiting = s.tasks ? s.tasks.needs.map((t) => <TaskItem key={t.number} task={t} />)
@@ -42,11 +43,20 @@ export function Home() {
         <Part title="Ready for review" count={ready.length}>
           <List items={ready} limit={Infinity} empty="No PRs waiting for you." />
         </Part>
-        {s.task && <Part title="Live activity">
-          <div className="meta"><Effort effort={s.task.effort} /><span>{s.task.label}</span>
-            {running && <span>{running}</span>}</div>
-          <Activity key={s.task.log} log={s.task.log} live />
-        </Part>}
+        {live.map(({name, task}) => task && <Part key={name} title={name ? `Live activity on ${name}` : "Live activity"}>
+          <div className="meta"><Effort effort={task.effort} /><SafeLink url={task.url}>{task.label}</SafeLink>
+            {cliName(task.cli, s.clis) && <span>{cliName(task.cli, s.clis)}</span>}</div>
+          <Activity key={task.log} log={task.log} live />
+        </Part>)}
+        {s.runners.length > 1 && <Part title="Runners"><List items={s.runners.map((r) => {
+          const [text, tone] = runnerState(r);
+          return (
+            <li key={r.name}>
+              <div>{runnerName(r.name)}</div>
+              <div className="meta"><Tone tone={tone}>{text}</Tone>{r.task && <SafeLink url={r.task.url}>{r.task.label}</SafeLink>}</div>
+            </li>
+          );
+        })} /></Part>}
         <Part title="Next" count={queue.length} half>
           <List items={queue.map((q) => <QueueItem key={q.number} task={q} closed={Boolean(s.window.closed)} />)}
             empty={local ? "Nothing is queued." : "No ready issues."} />
