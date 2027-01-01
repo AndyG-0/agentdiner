@@ -12,8 +12,11 @@ export const STATUS: Record<Schemas["TaskStatus"], [string, Tone]> = {
 };
 export const EFFORTS: Record<Schemas["Effort"], string> = {
   uplift: "Standards uplift", security: "Security fix", bug: "Bug fix", feature: "Feature", maintenance: "Maintenance",
-  research: "Research", "new-repo": "New project", release: "Release",
+  plan: "Plan", research: "Research", "new-repo": "New project", release: "Release",
 };
+/** The kinds of code work that you choose from. */
+export type Kind = Extract<Schemas["Effort"], "feature" | "bug" | "security" | "maintenance">;
+export const CODE_KINDS: Kind[] = ["feature", "bug", "security", "maintenance"];
 const KINDS: Record<string, string> = {
   code: "Code", review: "PR review", followup: "PR follow-up", proposal: "Answer on a proposal", dream: "Memory: dream",
   memory: "Memory: condensing", chat: "Chat",
@@ -24,13 +27,17 @@ export const kindName = (kind: string) =>
 export type Model = Schemas["Task"]["model"];
 export const MODELS: Record<Model, string> = {"": "Default", opus: "Opus", sonnet: "Sonnet"};
 export const taskStatus = (t: Pick<Schemas["Task"], "type" | "status">): [string, Tone] =>
-  t.type === "research" && t.status === "review" ? ["Answered", "good"] : STATUS[t.status];
+  t.status !== "review" ? STATUS[t.status] : t.type === "research" ? ["Answered", "good"]
+    : t.type === "plan" ? ["Plan ready", "good"] : STATUS.review;
 
 const OUTCOMES: Record<string, string> = {
   review: "PR ready", usage_limit: "stopped by a usage limit", "no-op": "nothing to change",
   "runner-error": "runner error", "review (workflow token)": "workflow change pushed",
 };
-export const outcome = (name: string | null) => (name ? OUTCOMES[name] ?? name : "");
+/** How a run ended. `effort`: of its task, as a plan or an answer has no PR. */
+export const outcome = (name: string | null, effort?: string) =>
+  name === "review" && effort === "plan" ? "plan ready" : name === "review" && effort === "research" ? "answered"
+    : name ? OUTCOMES[name] ?? name : "";
 
 export const GROUPS: [Schemas["PrGroup"], string][] =
   [["need", "Needs you"], ["ready", "Ready for review"], ["testing", "Still testing"]];

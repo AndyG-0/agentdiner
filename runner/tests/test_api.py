@@ -450,7 +450,7 @@ class Tasks(Local, V1):
         self.assertEqual(
             said,
             {a for own in T.ACTIONS.values() for a in own}
-            | {"allow_workflows", "block_workflows", "set_model", "undo_start"},
+            | {"allow_workflows", "block_workflows", "set_model", "undo_start", "approve_plan"},
         )
         body = SPEC["paths"]["/tasks/{n}/actions"]["post"]["requestBody"]["content"]["application/json"]["schema"]
         self.assertEqual(set(body["properties"]["action"]["enum"]), said - {"comment", "edit"} | {"seen"})

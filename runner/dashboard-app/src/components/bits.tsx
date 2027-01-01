@@ -2,7 +2,7 @@
 import {type ReactNode, useState} from "react";
 import {ApiError, type Schemas} from "../api/client";
 import type {Said} from "../lib/hooks";
-import {EFFORTS, MODELS, type Tone as ToneName, usageLimits} from "../lib/labels";
+import {CODE_KINDS, EFFORTS, MODELS, type Tone as ToneName, usageLimits} from "../lib/labels";
 import {clock, since, span} from "../lib/time";
 
 export const Tone = ({tone, children}: {tone: ToneName; children: ReactNode}) =>
@@ -26,6 +26,8 @@ export const Field = ({label, help, children}: {label: string; help?: string; ch
 /** The choices of a select for a task's model. */
 export const ModelOptions = () =>
   <>{Object.entries(MODELS).map(([model, text]) => <option key={model} value={model}>{text}</option>)}</>;
+
+export const KindOptions = () => <>{CODE_KINDS.map((k) => <option key={k} value={k}>{EFFORTS[k]}</option>)}</>;
 
 /** What to show while `nothing()` is true. */
 export function Pending({query}: {query: {data: unknown; error: Error | null}}) {

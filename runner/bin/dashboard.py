@@ -500,6 +500,10 @@ class Dashboard:
 
     def act_on_task(self, number: int, action: str, data: dict, now: dt.datetime) -> dict:
         desk = self.local_desk() if action == "seen" else self.writable_desk()
+        if action == "approve_plan":
+            filed, message = desk.approve_plan(number, data)
+            started = self.start_task(filed, now, despite_pause=True) if data.get("run_now") is True else ""
+            return {"number": filed, "message": message + started}
         message, start = desk.act(number, action, data)
         if action == "comment" and desk.chat and not self.probe.chat_wait(now, desk.store):
             self.start_helper(CHAT_SERVICE)  # if it fails, retry_helpers tries again

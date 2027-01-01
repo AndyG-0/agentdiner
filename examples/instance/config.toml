@@ -48,7 +48,7 @@ session_limit_cooldown_min = 60  # how long to wait after a 5-hour session limit
 
 [cli.claude.models]
 # The model for one kind of run, instead of the one above (manual, "Which model runs what"). A key is a maintenance item
-# id from MAINTENANCE.md, or: code, research, new-repo, maintenance, followup, review, proposal, dream, memory,
+# id from MAINTENANCE.md, or: code, research, plan, new-repo, maintenance, followup, review, proposal, dream, memory,
 # chat ([chat] model goes first).
 deps-dependabot = "sonnet"
 deps-audit = "sonnet"

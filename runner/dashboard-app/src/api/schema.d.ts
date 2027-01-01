@@ -473,12 +473,12 @@ export interface components {
          * @description What sort of work it is. The queue runs uplift (bringing a repo up to standard), security, bug, feature and maintenance in this order.
          * @enum {string}
          */
-        Effort: "uplift" | "security" | "bug" | "feature" | "maintenance" | "research" | "new-repo" | "release";
+        Effort: "uplift" | "security" | "bug" | "feature" | "maintenance" | "research" | "plan" | "new-repo" | "release";
         /**
          * @description An Effort, or empty when the runner doesn't know.
          * @enum {string}
          */
-        KnownEffort: "uplift" | "security" | "bug" | "feature" | "maintenance" | "research" | "new-repo" | "release" | "";
+        KnownEffort: "uplift" | "security" | "bug" | "feature" | "maintenance" | "research" | "plan" | "new-repo" | "release" | "";
         Task: {
             number: number;
             title: string;
@@ -487,7 +487,7 @@ export interface components {
             /** @description owner/name, or empty. */
             repo: string;
             /** @enum {string} */
-            type: "code" | "research" | "new-repo" | "release";
+            type: "code" | "research" | "plan" | "new-repo" | "release";
             effort: components["schemas"]["Effort"];
             status: components["schemas"]["TaskStatus"];
             run_now: boolean;
@@ -513,7 +513,7 @@ export interface components {
             /** @description owner/name, or empty. */
             repo: string;
             /** @enum {string} */
-            type: "code" | "research" | "new-repo" | "release";
+            type: "code" | "research" | "plan" | "new-repo" | "release";
             effort: components["schemas"]["Effort"];
             status: components["schemas"]["TaskStatus"];
             run_now: boolean;
@@ -552,7 +552,7 @@ export interface components {
             /** @description owner/name, or empty. */
             repo: string;
             /** @enum {string} */
-            type: "code" | "research" | "new-repo" | "release";
+            type: "code" | "research" | "plan" | "new-repo" | "release";
             effort: components["schemas"]["Effort"];
             status: components["schemas"]["TaskStatus"];
             run_now: boolean;
@@ -584,8 +584,13 @@ export interface components {
                 files: string[] | null;
                 tests_ok: boolean | null;
             } | null;
+            /** @description The plan that waits for your approval. Approving it files a code task with this text. */
+            plan: {
+                sha: string;
+                text: string;
+            } | null;
             /** @description What can be done now. comment and edit have their own routes. */
-            actions: ("queue" | "run_now" | "unqueue" | "approve_push" | "allow_workflows" | "block_workflows" | "set_model" | "comment" | "edit" | "close" | "reopen" | "undo_start")[];
+            actions: ("queue" | "run_now" | "unqueue" | "approve_push" | "approve_plan" | "allow_workflows" | "block_workflows" | "set_model" | "comment" | "edit" | "close" | "reopen" | "undo_start")[];
             timeline: components["schemas"]["ChatMessage"][];
             /** @description Send it back with the action seen, to mark the task as read. */
             seen: {
@@ -1616,7 +1621,7 @@ export interface operations {
             content: {
                 "application/json": {
                     /** @enum {string} */
-                    type: "code" | "research" | "new-repo" | "release";
+                    type: "code" | "research" | "plan" | "new-repo" | "release";
                     /**
                      * @description Only for type code. Default: feature.
                      * @enum {string}
@@ -1750,14 +1755,21 @@ export interface operations {
             content: {
                 "application/json": {
                     /** @enum {string} */
-                    action: "queue" | "run_now" | "unqueue" | "approve_push" | "allow_workflows" | "block_workflows" | "set_model" | "close" | "reopen" | "undo_start" | "seen";
-                    /** @description For approve_push: the held commit you were shown. */
+                    action: "queue" | "run_now" | "unqueue" | "approve_push" | "approve_plan" | "allow_workflows" | "block_workflows" | "set_model" | "close" | "reopen" | "undo_start" | "seen";
+                    /** @description For approve_push: the held commit you were shown. For approve_plan: the plan's, from the task's plan. */
                     sha?: string;
                     /**
-                     * @description For set_model. Empty: the configured one.
+                     * @description For set_model, and for approve_plan: the new task's. Empty: the configured one.
                      * @enum {string}
                      */
                     model?: "" | "opus" | "sonnet";
+                    /**
+                     * @description For approve_plan: the new task's. Default: feature.
+                     * @enum {string}
+                     */
+                    effort?: "feature" | "bug" | "security" | "maintenance";
+                    /** @description For approve_plan: the new task doesn't wait for the burn window or a pause. */
+                    run_now?: boolean;
                     /** @description For seen: from the task's seen. */
                     comment?: number;
                     /** @description For seen: from the task's seen. */

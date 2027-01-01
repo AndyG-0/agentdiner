@@ -509,6 +509,20 @@ describe("signed in", () => {
     expect(server.posts()[0]?.body).toEqual({action: "approve_push", sha: "abc123"});
   });
 
+  test("a plan is approved by its hash, and opens the task it became", async () => {
+    const server = serve({"GET /status": status(), "POST /tasks/5/actions": {number: 9, message: "Approved. Task 9 carries out the plan."},
+      "GET /tasks/5": detail({type: "plan", effort: "plan", status: "review", actions: ["approve_plan", "queue", "comment"],
+        plan: {sha: "abc123", text: "## Steps\n\n<b>Do it</b>"}}), "GET /tasks/9": detail({number: 9, title: "The work"})});
+    open("#/task/5");
+    expect(await screen.findByText("Plan ready")).toBeTruthy();
+    expect(screen.getByText(/<b>Do it<\/b>/)).toBeTruthy();
+    await userEvent.selectOptions(screen.getByLabelText(/Kind of work/), "bug");
+    await userEvent.click(await button("Approve plan"));
+    expect(await screen.findByText("The work")).toBeTruthy();
+    expect(await screen.findByText("Approved. Task 9 carries out the plan.")).toBeTruthy();
+    expect(server.posts()[0]?.body).toEqual({action: "approve_plan", sha: "abc123", effort: "bug", model: "", run_now: false});
+  });
+
   test("a refused address is allowed", async () => {
     const address = {id: 3, address: "docs.example.com", private: false, status: "open", asked_at: "2026-12-20T10:00:00Z",
       urls: [], choices: ["task", "repo", "all", "ignore"]} as const;
