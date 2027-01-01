@@ -75,13 +75,16 @@ def check_rules(where: str, rules) -> None:
 
 
 # ---- config.toml ---------------------------------------------------------------------------------------------
+Kinds = type | tuple[type, ...]  # what isinstance() takes: the type of a setting, or several
+
+
 def check_config() -> dict:
     try:
         cfg = tomllib.loads((INSTANCE / "config.toml").read_text())
     except tomllib.TOMLDecodeError as e:
         err("config.toml", str(e))
         return {}
-    required = {
+    required: dict[str, dict[str, Kinds]] = {
         "github": {"owner": str, "bot": str, "queue_repo": str, "data_branch": str},
         "window": {"reset": str, "hours": (int, float)},
         "limits": {"max_turns": int, "task_timeout_min": (int, float)},
@@ -92,11 +95,11 @@ def check_config() -> dict:
     if several:  # each CLI has its own section, which routing.check() looks at
         del required["window"], required["claude"]
     for section, keys in required.items():
-        for key, typ in keys.items():
+        for key, kind in keys.items():
             val = cfg.get(section, {}).get(key)
             if val is None:
                 err("config.toml", f"[{section}] {key} is missing")
-            elif not isinstance(val, typ) or isinstance(val, bool):
+            elif not isinstance(val, kind) or isinstance(val, bool):
                 err("config.toml", f"[{section}] {key} has the wrong type ({type(val).__name__})")
     gh = cfg.get("github", {})
     if gh.get("queue_repo") and not re.fullmatch(runner.REPO_PATTERN, gh["queue_repo"]):
@@ -196,7 +199,7 @@ def check_config() -> dict:
             err("config.toml", f"[chat] unknown key {key!r}")
         elif type(val) is not typ:
             err("config.toml", f"[chat] {key} must be {typ.__name__}")
-        elif typ is int and val < (0 if key == "off_window_per_day" else 1):
+        elif typ is int and isinstance(val, int) and val < (0 if key == "off_window_per_day" else 1):
             err("config.toml", f"[chat] {key} is too low")
     for key, val in cfg.get("notify", {}).items():
         if key != "ntfy":
@@ -269,12 +272,13 @@ def check_preview_config(pc) -> None:
 
 
 # ---- repos.toml ----------------------------------------------------------------------------------------------
-REPO_KEYS = {"setup_cmd": str, "test_cmd": str, "test_network": bool, "allowed_tools": list,
-             "maintenance": list, "enabled": bool, "allow_workflows": bool, "workflow_secrets": list, "preview": bool,
-             "preview_profile": str, "e2e_ci": str, "coverage_cmd": str, "coverage_floor": (int, float, dict),
-             "coverage_max_drop": (int, float), "preview_egress": list, "egress": list, "standards_na": list, "standards": bool,
-             "edge_ports": dict, "edge_profile": str, "auto_merge": (str, dict), "priority": int,
-             "cli": (str, list), "cli_kinds": dict, "review": dict, "runner": (str, list)}
+REPO_KEYS: dict[str, Kinds] = {
+    "setup_cmd": str, "test_cmd": str, "test_network": bool, "allowed_tools": list,
+    "maintenance": list, "enabled": bool, "allow_workflows": bool, "workflow_secrets": list, "preview": bool,
+    "preview_profile": str, "e2e_ci": str, "coverage_cmd": str, "coverage_floor": (int, float, dict),
+    "coverage_max_drop": (int, float), "preview_egress": list, "egress": list, "standards_na": list, "standards": bool,
+    "edge_ports": dict, "edge_profile": str, "auto_merge": (str, dict), "priority": int,
+    "cli": (str, list), "cli_kinds": dict, "review": dict, "runner": (str, list)}
 
 
 def is_level(value) -> bool:
@@ -361,7 +365,8 @@ def check_repos(cfg: dict) -> None:
             if key not in REPO_KEYS:
                 err(where, f"unknown key {key!r} (known: {', '.join(REPO_KEYS)})")
             elif not isinstance(val, REPO_KEYS[key]) or isinstance(val, bool) is not (REPO_KEYS[key] is bool):
-                kinds = REPO_KEYS[key] if isinstance(REPO_KEYS[key], tuple) else (REPO_KEYS[key],)
+                typ = REPO_KEYS[key]
+                kinds = typ if isinstance(typ, tuple) else (typ,)
                 err(where, f"{key} must be a {' or '.join(k.__name__ for k in kinds)}")
         for problem in routing.check_repo(name, entry, cfg, cli_kinds(items)):
             err(*problem.split(": ", 1))
@@ -424,18 +429,23 @@ def port_range(spec) -> range | None:
     return range(int(m.group(1)), int(m.group(2)) + 1)
 
 
-EDGE_KEYS = {"enabled": bool, "ports": str, "check_min": (int, float), "service_cpus": str, "service_memory": str}
+EDGE_KEYS: dict[str, Kinds] = {
+    "enabled": bool, "ports": str, "check_min": (int, float), "service_cpus": str, "service_memory": str}
 
 
-AUTOMERGE_KEYS = {"quiet_hours": (int, float), "quiet_hours_medium": (int, float), "quiet_hours_high": (int, float),
-                  "quiet_hours_memory": (int, float), "method": str, "levels": dict}
-DIGEST_KEYS = {"enabled": bool, "hour": int}
-BUNDLE_KEYS = {"max_issues": int}
-ISSUES_KEYS = {"close_on_merge": bool, "close_fixed": bool, "close_already_done": bool, "auto_close_days": int,
-               "status_comment": bool, "auto_ready": bool, "proposal_expire_days": int, "sync_minutes": int}
-CHAT_KEYS = {"enabled": bool, "model": str, "max_turns": int, "timeout_min": int, "off_window_per_day": int}
-STANDARDS_KEYS = {"enabled": bool, "audit_hours": (int, float), "proposals": bool, "decline_days": int,
-                  "max_attempts": int, "gate": bool, "hold_labels_exempt": list, "retry_hours": (int, float)}
+AUTOMERGE_KEYS: dict[str, Kinds] = {
+    "quiet_hours": (int, float), "quiet_hours_medium": (int, float), "quiet_hours_high": (int, float),
+    "quiet_hours_memory": (int, float), "method": str, "levels": dict}
+DIGEST_KEYS: dict[str, Kinds] = {"enabled": bool, "hour": int}
+BUNDLE_KEYS: dict[str, Kinds] = {"max_issues": int}
+ISSUES_KEYS: dict[str, Kinds] = {
+    "close_on_merge": bool, "close_fixed": bool, "close_already_done": bool, "auto_close_days": int,
+    "status_comment": bool, "auto_ready": bool, "proposal_expire_days": int, "sync_minutes": int}
+CHAT_KEYS: dict[str, type] = {
+    "enabled": bool, "model": str, "max_turns": int, "timeout_min": int, "off_window_per_day": int}
+STANDARDS_KEYS: dict[str, Kinds] = {
+    "enabled": bool, "audit_hours": (int, float), "proposals": bool, "decline_days": int,
+    "max_attempts": int, "gate": bool, "hold_labels_exempt": list, "retry_hours": (int, float)}
 
 
 def check_standards() -> list:

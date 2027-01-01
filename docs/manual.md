@@ -1963,8 +1963,8 @@ only reads the repo.
 | `secrets` | gitleaks over the whole history. |
 | `lint` | `ruff check`, `ruff format --check` and `mypy` for the Python code (pinned, installed in CI only), `bash -n`, shellcheck, actionlint for the workflow, and `systemd-analyze verify` for the units. |
 
-The format and type checks start from a baseline: `ruff.toml` lists the files not yet formatted and `mypy.ini` the
-modules (`runner`, `previewer`, `validate`) whose type errors are still ignored. New files are always checked; take a
+The format and type checks start from a baseline: `ruff.toml` lists the files not yet formatted, and `mypy.ini` still
+ignores the type errors in `runner.py`. New files are always checked; take a
 file off its list once it passes.
 
 `scripts/validate.py` checks the things the unit tests don't see, in the example instance or in yours (`--instance <folder>`):
