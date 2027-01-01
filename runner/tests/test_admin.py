@@ -303,6 +303,8 @@ class SetupTests(test_instance.Folders):
             ("systemctl", lambda *_: ""),
         ):
             self.enterContext(mock.patch.object(A.Server, name, value))
+        # app/ is this checkout, which may itself be at a release
+        self.cloned = self.enterContext(mock.patch.object(A.Server, "cloned_channel", return_value="main"))
         self.enterContext(mock.patch.object(A, "system_checks", return_value=[]))
         self.enterContext(mock.patch.object(A.Path, "home", return_value=self.home / "user"))
         self.doctor = self.enterContext(mock.patch.object(A, "doctor", return_value=0))
@@ -366,6 +368,15 @@ class SetupTests(test_instance.Folders):
         self.assertEqual(self.scripts[-1], "install.sh me/my-queue --enable-timer")
         self.assertIn("The queue is paused", text)
         self.assertTrue((self.home / "user/.local/bin/agentdiner").is_symlink())
+
+    def test_a_clone_of_a_release(self) -> None:
+        for channel in ("test", "stable"):
+            with self.subTest(channel):
+                self.cloned.return_value = channel
+                (self.home / "local.toml").unlink(missing_ok=True)
+                code, text = self.setup_(*(self.ANSWERS if channel == "test" else ()), "")
+                self.assertEqual(code, 0, text)
+                self.assertEqual(self.s.config()["self"]["channel"], channel)
 
     def test_again(self) -> None:
         self.setup_(*self.ANSWERS, "")
