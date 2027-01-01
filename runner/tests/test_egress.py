@@ -1,6 +1,7 @@
 """Tests for runner/bin/egress.py: the list of a run, and the gate's container and networks around it."""
 
 import argparse
+import contextlib
 import json
 import subprocess
 import sys
@@ -15,6 +16,7 @@ from unittest import mock
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "bin"))
 import clis
 import egress as E
+import executor as X
 import metrics as M
 import runner as R
 import tasks as T
@@ -207,6 +209,7 @@ class Gate(unittest.TestCase):
         r.readonly, r.state = False, self.home / "state"
         r.state.mkdir()
         r.repos, r.work, r.args = {"o/app": {}}, self.home / "work", argparse.Namespace(dry_run=False)
+        r.secrets = self.home / "secrets"
         self.r = r
 
     def store(self, tasks: Any) -> None:
@@ -223,8 +226,16 @@ class Gate(unittest.TestCase):
         bad = bool(self.fails) and self.fails in text
         return subprocess.CompletedProcess(cmd, int(bad), "", "it broke" if bad else "")
 
+    @contextlib.contextmanager
+    def gate(self, servers: dict | None = None, web: bool = False, pages: Path | None = None, number: int = 0) -> Any:
+        cli = clis.get("claude")
+        rules = self.r.egress("o/app", cli, servers or {}, web=web, pages=pages is not None)
+        with self.r.local.gate("cq-1", "img", rules, cli, self.r.task_owner(number), pages) as net:
+            yield net.options
+        self.r.note_egress(net, self.logs, "o/app")
+
     def use(self, servers: dict | None = None, web: bool = False, pages: Path | None = None) -> list[str]:
-        with self.r.egress("cq-1", "o/app", clis.get(), servers or {}, self.logs, web=web, pages=pages) as options:
+        with self.gate(servers=servers, web=web, pages=pages) as options:
             self.during = len(self.podman)
         self.assertFalse((self.r.work / "cq-1-gate").exists())
         return options
@@ -322,8 +333,8 @@ class Gate(unittest.TestCase):
             self.assertEqual(got, list(want))
 
         with (
-            mock.patch.object(R, "PAGES_EVERY_S", 0.01),
-            self.r.egress("cq-1", "o/app", clis.get("claude"), {}, self.logs, pages=out) as options,
+            mock.patch.object(X, "PAGES_EVERY_S", 0.01),
+            self.gate(pages=out) as options,
         ):
             gate = next(c for c in self.podman if "-d" in c)
             self.assertLessEqual({"--public", "--certs", f"--reader-file=/record/{E.PAGES}"}, set(gate))
@@ -356,10 +367,10 @@ class Gate(unittest.TestCase):
             self.assertTrue(what())
 
         def run() -> Any:
-            return self.r.egress("cq-1", "o/app", clis.get(), {}, self.logs, number=n)
+            return self.gate(number=n)
 
         allowed = self.r.work / "cq-1-gate" / E.ALLOWED
-        with mock.patch.object(R, "EGRESS_ASKS_EVERY_S", 0.01):
+        with mock.patch.object(X, "EGRESS_ASKS_EVERY_S", 0.01):
             with run():
                 self.assertIn(f"--allow-file=/record/{E.ALLOWED}", next(c for c in self.podman if "-d" in c))
                 self.assertEqual(json.loads(allowed.read_text()), [])
@@ -416,18 +427,28 @@ class Gate(unittest.TestCase):
 
     def test_what_was_passed_on_already(self):
         """The owner may have allowed only a page of it: the whole address must not come back at the end of the run."""
-        store = mock.Mock()
-        self.store(store)
         no = {"port": 443, "listed": False, "lan": False}
         record = {
             "hosts": [{**no, "host": "a.example.com", "refused": 2}, {**no, "host": "b.example.com", "refused": 2}]
         }
-        self.r.note_refused(1, record, {"a.example.com": 2, "b.example.com": 1})
+        got = self.r.local.news(record, {"a.example.com": 2, "b.example.com": 1})
+        self.assertEqual([a.address for a in got], ["b.example.com"])
+
+    def test_what_the_gate_refused_goes_to_the_tasks_page(self):
+        store = mock.Mock()
+        self.store(store)
+        owner = self.r.task_owner(1)
+        ask = E.Ask("b.example.com", False, 1)
+        self.assertTrue(owner.refused([ask]))
         store.note_refused.assert_called_once_with(1, [("b.example.com", False, ())])
+        store.note_refused.side_effect = OSError("locked")
+        with self.assertLogs("agentdiner", "WARNING"):
+            self.assertFalse(owner.refused([ask]))  # so it comes again
+        self.assertIsNone(self.r.task_owner(0))
 
     def test_blocking_needs_its_gate(self):
         self.r.cfg["egress"]["mode"], self.fails = "block", "cq-1-check"
-        with self.assertLogs("agentdiner", "WARNING"), self.assertRaisesRegex(R.RunnerError, "it broke"):
+        with self.assertLogs("agentdiner", "WARNING"), self.assertRaisesRegex(X.ExecutorError, "it broke"):
             self.use()
         self.assertEqual(sum("-d" in c for c in self.podman), 2)  # tried again once
         self.assertEqual(self.podman[-1][:2], ["network", "rm"])
@@ -449,7 +470,7 @@ class Gate(unittest.TestCase):
         self.assertTrue(E.summary({"hosts": hosts}).startswith("2 addresses, refused: 1, not on"))
 
     def test_cleans_up_when_the_run_breaks(self):
-        with self.assertRaises(KeyError), self.r.egress("cq-1", None, clis.get(), {}, self.logs):
+        with self.assertRaises(KeyError), self.gate():
             self.podman.clear()
             raise KeyError
         self.assertEqual([c[0] for c in self.podman], ["stop", "network"])
@@ -460,7 +481,7 @@ class Gate(unittest.TestCase):
             self.assertTrue(self.use())
 
     def test_options_go_before_the_image(self):
-        self.assertEqual(R.with_options(["podman", "run", "img", "sh"], ["-x"]), ["podman", "run", "-x", "img", "sh"])
+        self.assertEqual(X.with_options(["podman", "run", "img", "sh"], ["-x"]), ["podman", "run", "-x", "img", "sh"])
 
     def test_summary(self):
         self.assertEqual(E.summary(SEEN), "2 addresses, not on the list: nas.example.com:80 (private network)")

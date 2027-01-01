@@ -19,6 +19,7 @@ from test_dashboard import D
 
 R = D.R
 clis = R.load_clis()
+X = R.load_executor()
 HERE = Path(__file__).resolve().parent
 DEFAULTS = HERE.parents[1] / R.SETTINGS_DEFAULTS
 DONE = {"status": "done"}
@@ -290,7 +291,7 @@ class Login(Others):
 
 
 class Watching(unittest.TestCase):
-    """Runner.watch_container, with a program in the place of podman."""
+    """LocalExecutor.watch_container, with a program in the place of podman."""
 
     def watch(self, code: str, timeout_s: float = 20, stdin: str = "") -> tuple:
         with tempfile.TemporaryDirectory() as tmp:
@@ -301,7 +302,7 @@ class Watching(unittest.TestCase):
             podman.chmod(0o755)
             start = f"import os, sys, time; open({str(Path(tmp, 'pid'))!r}, 'w').write(str(os.getpid()))\n"
             with mock.patch.dict(os.environ, {"PATH": f"{bin_}:{os.environ['PATH']}"}):
-                got = R.Runner.watch_container(
+                got = X.LocalExecutor(bin_, bin_, "a=b", R.run, R.clean_env, mock.Mock()).watch_container(
                     [sys.executable, "-c", start + code], "x", timeout_s, stdin, stream, lambda li: "usage limit" in li
                 )
             return (*got, stream.read_text())

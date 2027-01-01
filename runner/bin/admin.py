@@ -944,13 +944,12 @@ def login(s: Server, name: str) -> int:
     folder = s.secrets / name
     folder.mkdir(mode=0o700, parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(dir=folder, prefix="login-") as home:
-        user = f"--userns=keep-id:uid={R.AGENT_UID},gid={R.AGENT_UID}"
         run = [
             "podman",
             "run",
             "--rm",
             "-it",
-            user,
+            R.load_executor().USERNS,
             "-v",
             f"{home}:{cli.at}:Z",
             *cli.env_args(),

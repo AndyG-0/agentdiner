@@ -92,11 +92,6 @@ PR_LABEL_DEFS = {  # name: (color, description). Created in each project repo th
 WORKFLOW_DIR = ".github/workflows/"
 STREAM_FILE = "stream.jsonl"  # in a task's log folder: every message of its Claude run, as it happens
 SETTINGS_DEFAULTS = "runner/container/settings.json"  # in the app: the permission rules of every agent run
-AGENT_UID = 1000  # the `node` user the agent image runs as (USER in runner/container/Containerfile)
-# The clean test re-run: no network but its own loopback, and package tools that use their cache instead of trying.
-OFFLINE = ["--network", "none", "-e", "UV_OFFLINE=1", "-e", "npm_config_offline=true"]
-OFFLINE_NOTE = ("agentdiner: these tests ran without a network. What they download has to come from `setup_cmd`, or the "
-                "repo needs `test_network = true` in repos.toml.")
 PENDING_FILE = "workflow-pending.json"
 GATES_FILE = "gates.json"   # per PR: the last commit the runner pushed, with its test result
 TRUSTED_ACTION_OWNERS = ("actions", "github")  # other actions must be pinned to a full commit SHA
@@ -3577,13 +3572,12 @@ TASKS_FILE = RUNNER_FILE.with_name("tasks.py")
 METRICS_FILE = RUNNER_FILE.with_name("metrics.py")
 TOOLS_FILE = RUNNER_FILE.with_name("tool_problems.py")
 EGRESS_FILE = RUNNER_FILE.with_name("egress.py")
+EXECUTOR_FILE = RUNNER_FILE.with_name("executor.py")
 MCP_FILE = RUNNER_FILE.with_name("mcp_servers.py")
 MCP_PARTS = (MCP_FILE, RUNNER_FILE.with_name("mcp_oauth.py"), RUNNER_FILE.with_name("vault.py"))
 CLI_PARTS = tuple(sorted(RUNNER_FILE.with_name("clis").glob("*.py")))
-EGRESS_ASKS_EVERY_S = 2  # how soon a refused address is on the task's page, and what the owner allows at the gate
 # Not plan: it reads private code, and a page address can carry that out.
 READER_KINDS = ("research",)  # the tasks whose reader (Claude's WebFetch) may read every website with `mode = "block"`
-PAGES_EVERY_S = 0.1  # how soon the gate knows which page the reader is about to fetch: the request is already waiting
 # The tasks that get the owner's MCP servers.
 MCP_KINDS = ("code", "new-repo", *READ_ONLY_KINDS, "maintenance", "followup")
 
@@ -3648,6 +3642,7 @@ LOADED_TASKS_SHA = file_sha(TASKS_FILE)  # the same for the task store
 LOADED_METRICS_SHA = file_sha(METRICS_FILE)
 LOADED_TOOLS_SHA = file_sha(TOOLS_FILE)
 LOADED_EGRESS_SHA = file_sha(EGRESS_FILE)
+LOADED_EXECUTOR_SHA = file_sha(EXECUTOR_FILE)
 LOADED_MCP_SHA = [file_sha(f) for f in MCP_PARTS]
 LOADED_CLIS_SHA = [file_sha(f) for f in CLI_PARTS]
 
@@ -3661,11 +3656,6 @@ def load_tasks():
         spec.loader.exec_module(module)
         sys.modules["claude_queue_tasks"] = module
     return sys.modules["claude_queue_tasks"]
-
-
-def with_options(cmd: list[str], options: list[str]) -> list[str]:
-    """A `podman run` command with more of podman's own options."""
-    return [*cmd[:2], *options, *cmd[2:]]
 
 
 def load_clis():
@@ -3682,6 +3672,12 @@ def load_metrics():
         spec.loader.exec_module(module)
         sys.modules["claude_queue_metrics"] = module
     return sys.modules["claude_queue_metrics"]
+
+
+def load_executor():
+    """executor.py, which runs the containers, in the same way."""
+    import executor
+    return executor
 
 
 def load_tool_problems():
@@ -3713,6 +3709,24 @@ def github_repo(url: str) -> str:
 
 class StartOver(Exception):
     """What a pick was based on has changed, so it has to begin again."""
+
+
+class TaskOwner:
+    """What the owner decides on a task's page while a run for it goes on: executor.Owner. Best effort."""
+
+    def __init__(self, runner: Runner, number: int):
+        self.runner, self.number = runner, number
+
+    def allowed(self) -> list[str]:
+        return self.runner.allowed_rules(self.number)
+
+    def refused(self, asks: list) -> bool:
+        try:
+            self.runner.tasks.note_refused(self.number, [(a.address, a.private, a.urls) for a in asks])
+        except Exception as e:  # noqa: BLE001
+            log.warning("task %s: refused addresses not passed on: %s", self.number, str(e)[-300:])
+            return False
+        return True
 
 
 class Runner:
@@ -3749,6 +3763,7 @@ class Runner:
         load_tasks()  # now, so that a pull during the run can't bring a newer one than this process expects
         load_metrics()
         load_clis()
+        load_executor()
 
     @property
     def tasks(self):
@@ -5873,79 +5888,18 @@ class Runner:
         """On every container of a lane, so that a stopped lane takes only its own with it (agentdiner.service)."""
         return f"agentdiner.lane={self.lane}"
 
-    def podman_base(self, name: str, cpus: float | None = None, memory: str = "") -> list[str]:
-        """Every agent-image container. The image runs as `node` (uid 1000, not root): keep-id maps this user to it,
-        so the container can write the mounted /work, /out and homes, and what it writes is this user's on the host."""
+    def limits(self, cpus: float | None = None, memory: str = ""):
+        """What a container may use: [container] in config.toml, unless told otherwise."""
         c = self.cfg["container"]
-        return ["podman", "run", "--rm", "-i", "--name", name, "--label", self.lane_label(), "--cpus", str(cpus or c["cpus"]),
-                "--memory", memory or c["memory"],
-                "--pids-limit", str(c["pids_limit"]), "--security-opt", "no-new-privileges",
-                f"--userns=keep-id:uid={AGENT_UID},gid={AGENT_UID}"]
+        return load_executor().Limits(cpus or c["cpus"], memory or c["memory"], c["pids_limit"])
 
-    def run_container(self, cmd: list[str], name: str, timeout_s: float, stdin: str | None = None):
-        try:
-            p = subprocess.run(cmd, input=stdin, text=True, capture_output=True, timeout=timeout_s,
-                               env=clean_env())
-            return p.returncode, p.stdout, p.stderr, False
-        except subprocess.TimeoutExpired as e:
-            subprocess.run(["podman", "rm", "-f", name], capture_output=True, env=clean_env())
-            out = e.stdout.decode() if isinstance(e.stdout, bytes) else (e.stdout or "")
-            err = e.stderr.decode() if isinstance(e.stderr, bytes) else (e.stderr or "")
-            return None, out, err, True
-
-    def stream_container(self, cmd: list[str], name: str, timeout_s: float, stdin: str, stream: Path, stuck=None):
-        """run_container for the agent: its output goes to `stream` as it is written, so the dashboard can follow it.
-        Returns (exit code, stderr, timed out). `stuck`: gets each line of stderr, and says whether to stop there."""
-        stream.unlink(missing_ok=True)  # a new file, so a reader that is part-way through the old one starts over
-        if stuck:
-            return self.watch_container(cmd, name, timeout_s, stdin, stream, stuck)
-        with open(stream, "wb") as out:
-            try:
-                p = subprocess.run(cmd, input=stdin.encode(), stdout=out, stderr=subprocess.PIPE, timeout=timeout_s,
-                                   env=clean_env())
-                return p.returncode, p.stderr.decode(errors="replace"), False
-            except subprocess.TimeoutExpired as e:
-                subprocess.run(["podman", "rm", "-f", name], capture_output=True, env=clean_env())
-                return None, (e.stderr or b"").decode(errors="replace"), True
-
-    @staticmethod
-    def watch_container(cmd: list[str], name: str, timeout_s: float, stdin: str, stream: Path, stuck):
-        """stream_container for a CLI that only says on stderr that it can't go on, and then waits."""
-        lines: list[str] = []
-
-        def remove() -> None:
-            subprocess.run(["podman", "rm", "-f", name], capture_output=True, env=clean_env())
-
-        def feed() -> None:
-            with contextlib.suppress(OSError), p.stdin:
-                p.stdin.write(stdin.encode())
-
-        def watch() -> None:
-            stopped = False
-            for raw in p.stderr:
-                lines.append(raw.decode(errors="replace"))
-                if not stopped and stuck(lines[-1]):
-                    stopped = True
-                    log.info("%s waits for a usage limit: stopped", name)
-                    remove()
-
-        with open(stream, "wb") as out, \
-                subprocess.Popen(cmd, stdin=subprocess.PIPE, stdout=out, stderr=subprocess.PIPE, env=clean_env()) as p:
-            threads = [threading.Thread(target=t, name=f"agent-{t.__name__}", daemon=True) for t in (feed, watch)]
-            for t in threads:
-                t.start()
-            timed_out = False
-            try:
-                p.wait(timeout_s)
-            except BaseException as e:
-                remove()
-                p.kill()
-                if not isinstance(e, subprocess.TimeoutExpired):
-                    raise
-                timed_out = True
-            for t in threads:
-                t.join()
-        return None if timed_out else p.returncode, "".join(lines), timed_out
+    @property
+    def local(self):
+        """Runs containers on this machine (executor.py)."""
+        if self.__dict__.get("_local") is None:
+            self._local = load_executor().LocalExecutor(self.work, self.secrets, self.lane_label(), run, clean_env,
+                                                        self.mcp_ended)
+        return self._local
 
     def mcp_config(self, repo: str | None, chat: bool, cfgdir: Path, cli: str = ""):
         """The owner's MCP servers for this run, in /cfg/mcp.json. Without any, or when the settings or secrets can't be
@@ -5988,66 +5942,25 @@ class Runner:
         except Exception as e:  # noqa: BLE001
             log.warning("notifier failed on an MCP sign-in: %s", str(e)[-300:])
 
-    @staticmethod
-    def mcp_run_args(conf, run_id: str) -> list[str]:
-        """podman's options for the servers. The secrets are in a folder that stream_with_mcp makes: not in the
-        environment, which podman writes to its own files while the container exists."""
-        if not conf.servers:
-            return []
-        mcp = load_mcp()
-        return ["-e", f"MCP_TIMEOUT={mcp.STARTUP_MS}",
-                *(["-v", f"{mcp.runs_folder() / run_id}:{mcp.AUTH_DIR}:ro,Z"] if conf.files else [])]
-
-    @contextlib.contextmanager
-    def egress(self, name: str, repo: str | None, cli, servers: dict, logdir: Path, record: str = "",
-               web: bool = False, number: int = 0, pages: Path | None = None):
-        """The agent container's way out, for as long as it runs: podman's options for it (egress.py). Without
-        `[egress] mode` there are none, and it has an ordinary network. The same if the gate can't be used while the mode
-        is "log", as it refuses nothing then. With "block" the run doesn't start. `record`: the file in logdir for what
-        it saw. `web`: it may read all of the internet. `number`: the task whose page shows what was refused. `pages`: the
-        file that the agent's output goes to, if its reader may fetch every page that it asks for there."""
+    def egress(self, repo: str | None, cli, servers: dict, web: bool = False, pages: bool = False):
+        """What a container may reach (executor.Egress), or None without `[egress] mode`: then it has an ordinary network.
+        `web`: it may read all of the internet. `pages`: its reader may fetch every page that the agent asks for."""
         cfg = self.cfg.get("egress") or {}
         if cfg.get("mode", "off") == "off" or self.args.dry_run:
-            yield []
-            return
+            return None
         import egress
-        folder, block = self.work / f"{name}-gate", cfg.get("mode") == "block"
         rules = egress.rules(cfg, self.repo_cfg(repo) or {} if repo else {}, cli.hosts, repo or "")
-        number, known = number if block else 0, {}
-        with contextlib.ExitStack() as stack:
-            options: list[str] = []
-            for again in (True, False):
-                try:
-                    options = stack.enter_context(egress.gate(
-                        name, self.cfg["claude"]["image"], rules, folder,
-                        f"--userns=keep-id:uid={AGENT_UID},gid={AGENT_UID}", (*cli.hosts, "github.com")[0], clean_env(),
-                        lan=egress.lan_rules(cfg, servers), block=block, web=web,
-                        pages=pages is not None, label=self.lane_label(), allowed=self.allowed_rules(number) if number else None))
-                    if number:
-                        known = stack.enter_context(self.egress_asks(number, folder))
-                    if pages and block:
-                        stack.enter_context(self.pages_to_read(cli, pages, folder))
-                    break
-                except (egress.EgressError, OSError) as e:
-                    if not block:
-                        log.warning("%s runs without the egress gate: %s", name, e)
-                        break
-                    log.warning("%s: the egress gate didn't start: %s", name, e)
-                    if not again:
-                        raise RunnerError("The proxy that limits what a run may reach didn't start, so the run didn't "
-                                          f"either ([egress] mode = \"block\" in config.toml): {e}") from e
-            yield options
-        if options:
-            seen = egress.read(folder / egress.RECORD)
-            if seen is None:
-                log.warning("%s: the egress gate left no record", name)
-            else:
-                (logdir / (record or egress.RECORD)).write_text(json.dumps(seen, indent=1) + "\n")
-                log.info("%s egress: %s", name, egress.summary(seen))
-                self.note_hosts(logdir, record or egress.RECORD, repo, seen)
-                if number:  # its last second
-                    self.note_refused(number, seen, known)
-        shutil.rmtree(folder, ignore_errors=True)
+        return load_executor().Egress(rules, (*cli.hosts, "github.com")[0], lan=egress.lan_rules(cfg, servers),
+                                      block=cfg.get("mode") == "block", web=web, pages=pages)
+
+    def task_owner(self, number: int) -> TaskOwner | None:
+        return TaskOwner(self, number) if number else None
+
+    def note_egress(self, net, logdir: Path, repo: str | None, record: str = "egress.json") -> None:
+        """Keep what a container's gate saw, in this file of its log folder and for the Metrics page."""
+        if net.seen is not None:
+            (logdir / record).write_text(json.dumps(net.seen, indent=1) + "\n")
+            self.note_hosts(logdir, record, repo, net.seen)
 
     def task_number(self, task: Task) -> int:
         """The task on this server that a run is for: what the owner allows there counts for it. 0 if there is none."""
@@ -6069,92 +5982,6 @@ class Runner:
             return []
         return [rule for a in found if not egress.rule_problem(a) for rule in egress.expand(a)]
 
-    @contextlib.contextmanager
-    def egress_asks(self, number: int, folder: Path):
-        """While a run goes on: what its gate refuses goes to the task's page, and what the owner allows there goes to the
-        gate. Best effort: at worst, the owner sees less and nothing more is allowed. Gives how often each address was
-        refused when it was last passed on."""
-        import egress
-        seen: dict[str, int] = {}
-        rules, stop = self.allowed_rules(number), threading.Event()
-
-        def look() -> None:
-            nonlocal rules
-            try:
-                if new := [a for a in egress.asks(egress.read(folder / egress.RECORD)) if a.times != seen.get(a.address)]:
-                    self.tasks.note_refused(number, [(a.address, a.private, a.urls) for a in new])
-                    seen.update((a.address, a.times) for a in new)
-                if (now := self.allowed_rules(number)) != rules:
-                    egress.write_allowed(folder, now)
-                    rules = now
-                    log.info("task %s: you allowed for it: %s", number, ", ".join(now) or "nothing")
-            except Exception as e:  # noqa: BLE001
-                log.warning("task %s: refused addresses not passed on: %s", number, str(e)[-300:])
-
-        def keep_looking() -> None:
-            while not stop.wait(EGRESS_ASKS_EVERY_S):
-                look()
-
-        thread = threading.Thread(target=keep_looking, daemon=True)
-        thread.start()
-        try:
-            yield seen
-        finally:
-            stop.set()
-            thread.join(30)
-
-    @contextlib.contextmanager
-    def pages_to_read(self, cli, stream: Path, folder: Path):
-        """While a run goes on: tells its gate which pages the agent's reader is about to fetch. They come from the CLI's own
-        output, which the programs that the agent runs can't write to."""
-        import egress
-        urls: list[str] = []
-        stop = threading.Event()
-
-        def follow() -> None:
-            f, rest = None, b""
-            try:
-                while not stop.wait(PAGES_EVERY_S):
-                    with contextlib.suppress(FileNotFoundError):
-                        if f is None or not os.path.samestat(os.fstat(f.fileno()), stream.stat()):  # a new file
-                            if f:
-                                f.close()
-                            f, rest = open(stream, "rb"), b""  # noqa: SIM115
-                    if f is None:
-                        continue
-                    *lines, rest = (rest + f.read()).split(b"\n")
-                    if new := [url for line in lines for url in cli.pages(line)]:
-                        urls.extend(new)
-                        egress.write_pages(folder, urls)
-            except Exception as e:  # noqa: BLE001  (then the reader has the list, like everything else)
-                log.warning("the pages that the agent asks for are not passed on: %s", str(e)[-300:])
-            finally:
-                if f:
-                    f.close()
-
-        thread = threading.Thread(target=follow, daemon=True)
-        thread.start()
-        try:
-            yield
-        finally:
-            stop.set()
-            thread.join(30)
-
-    @staticmethod
-    def refused(record: Path) -> list[str]:
-        """The addresses that a run asked for and didn't get."""
-        import egress
-        return egress.refused(egress.read(record))
-
-    def note_refused(self, number: int, record: dict, known: dict[str, int]) -> None:
-        """`known`: what is passed on already. The owner may have decided about it since."""
-        import egress
-        try:
-            self.tasks.note_refused(number, [(a.address, a.private, a.urls) for a in egress.asks(record)
-                                             if a.times != known.get(a.address)])
-        except Exception as e:  # noqa: BLE001
-            log.warning("task %s: refused addresses not kept: %s", number, str(e)[-300:])
-
     def note_hosts(self, logdir: Path, record: str, repo: str | None, seen: dict) -> None:
         """Keep which addresses a run asked for, for the Metrics page. Best effort, as note_call()."""
         if self.readonly:
@@ -6164,18 +5991,6 @@ class Runner:
                                                          utcnow())
         except Exception as e:  # noqa: BLE001
             log.warning("metrics: addresses not recorded: %s", str(e)[-300:])
-
-    def stream_with_mcp(self, conf, run_id: str, *args):
-        """stream_container, with the folder that holds the servers' secrets for as long as it runs."""
-        mcp = load_mcp()
-        if conf.files:
-            with mcp.Folder(mcp.runs_folder() / run_id, conf, self.secrets, self.mcp_ended):
-                return self.stream_container(*args)
-        try:
-            mcp.remove_old_runs()
-        except (OSError, RuntimeError) as e:
-            log.debug("no old MCP folders removed: %s", e)
-        return self.stream_container(*args)
 
     def note_mcp(self, conf, stream: Path, at: dt.datetime) -> None:
         """Keep how each server started, for the Settings page, and pause one that reached its usage limit. `at`: when the
@@ -6317,7 +6132,7 @@ class Runner:
             task.cli = choices[0]  # it says itself what is wrong
         import egress
         number = self.task_number(task)
-        cli, login, budget = self.adapter(task.cli)
+        cli, _, budget = self.adapter(task.cli)
         network = self.cfg.get("egress") or {}
         reader = network.get("mode") == "block" and task.kind in READER_KINDS and cli.reads_pages
         extra = (self.repo_cfg(task.repo) or {}).get("allowed_tools", [])
@@ -6332,7 +6147,6 @@ class Runner:
                          "memory": memory_block(self.queue, task.repo)})
         (cfgdir / "system.md").write_text(system)
         (logdir / "prompt.md").write_text(system + "\n\n---\n\n" + prompt)
-        name = f"cq-{task.id}"
         task.model = self.model_for(task)
         # A task that may have to go on in a later session gets a CLI home of its own, to keep its transcript from.
         home, session = self.work / task.id / "home", ""
@@ -6343,14 +6157,16 @@ class Runner:
             kept.parent.mkdir(parents=True)
             if task.resume:
                 shutil.copyfile(self.work / task.id / "session" / kept.name, kept)
-        cmd = self.podman_base(name) + [
-            *login, *self.mcp_run_args(mcp, task.id),
-            "-v", f"{workdir}:/work:{'ro,' if workdir_ro else ''}Z", "-v", f"{outdir}:/out:Z",
-            "-v", f"{cfgdir}:/cfg:ro,Z",
-            *(cli.home_args(home, "/claude") if session else []), "--workdir", "/work", self.cfg["claude"]["image"],
-            *cli.command(load_clis().Launch(model=task.model, max_turns=max_turns or self.cfg["limits"]["max_turns"],
-                                            session=session, resume=bool(task.resume), mcp=bool(mcp.servers),
-                                            budget=budget))]
+        X = load_executor()
+        job = X.AgentJob(
+            id=task.id, cli=cli.name, api_key=bool(budget), image=self.cfg["claude"]["image"], limits=self.limits(),
+            timeout_s=self.cfg["limits"]["task_timeout_min"] * 60,
+            launch=load_clis().Launch(model=task.model, max_turns=max_turns or self.cfg["limits"]["max_turns"],
+                                      session=session, resume=bool(task.resume), mcp=bool(mcp.servers), budget=budget),
+            read_only=workdir_ro, system=system, prompt=prompt, mcp=mcp,
+            egress=self.egress(task.repo, cli, mcp.servers, pages=task.kind in READER_KINDS))
+        folders = X.Folders(work=workdir, cfg=cfgdir, out=outdir, home=home)
+        cmd = self.local.agent_command(job, folders)
         (logdir / "podman-cmd.txt").write_text(" ".join(cmd) + "\n")
         if cli.name != load_clis().DEFAULT:
             (logdir / load_clis().RUN_FILE).write_text(cli.name)  # first, as the dashboard follows the run
@@ -6364,19 +6180,17 @@ class Runner:
         try:
             if flag and flag.parent.is_dir():
                 flag.touch()  # the previewer defers image builds while the agent runs (one heavy job at a time)
-            with self.egress(name, task.repo, cli, mcp.servers, logdir, number=number,
-                             pages=logdir / STREAM_FILE if task.kind in READER_KINDS else None) as net, \
-                    cli.ready(self.secrets, cfgdir):
-                code, err, timed_out = self.stream_with_mcp(mcp, task.id, with_options(cmd, net), name,
-                                                            self.cfg["limits"]["task_timeout_min"] * 60,
-                                                            cli.stdin(system, prompt, cfgdir), logdir / STREAM_FILE,
-                                                            *([cli.stuck] if cli.watched else []))
+            done = self.local.run_agent(job, folders, logdir / STREAM_FILE, self.task_owner(number))
+        except X.ExecutorError as e:
+            raise RunnerError(str(e)) from e
         except load_clis().LoginError as e:
             log.warning("%s can't work: %s", cli.label, e)
             return "usage_limit", "login", {}
         finally:
             if flag:
                 flag.unlink(missing_ok=True)
+        code, err, timed_out = done.code, done.err, done.timed_out
+        self.note_egress(done.egress, logdir, task.repo)
         self.note_mcp(mcp, logdir / STREAM_FILE, read_at)
         out, limits = cli.last_result(logdir / STREAM_FILE, task.model)
         if limits and cli.name == load_clis().DEFAULT:
@@ -6444,49 +6258,24 @@ class Runner:
 
     def suite(self, task: Task, mirror: Path, ref: str, logdir: Path, label: str) -> tuple[bool, str]:
         """setup_cmd, then test_cmd (&& coverage_cmd, whose failure doesn't fail the run) on `ref`, in a fresh checkout.
-        Only setup_cmd gets a network: the tests run in a second container without one, which finds what the first one
-        left in /work and in the home folder (the caches of uv, npm and pnpm, and uv's Pythons). A repo with
-        `test_network = true` gets one container with a network for all of it."""
+        Only setup_cmd gets a network, unless the repo has `test_network = true`: see LocalExecutor.run_suite()."""
         rcfg = self.repo_cfg(task.repo) or {}
-        vdir, home = self.work / task.id / label, self.work / task.id / f"{label}-home"
-        for d in (vdir, home):
-            shutil.rmtree(d, ignore_errors=True)
-        home.mkdir(parents=True)
-        run(["git", "init", "--quiet", vdir])
-        run(["git", "-C", vdir, "fetch", "--quiet", "--no-tags", mirror, ref])
-        run(["git", "-C", vdir, "checkout", "--quiet", "--detach", "FETCH_HEAD"])
-        setup, tests = rcfg.get("setup_cmd"), rcfg["test_cmd"]
+        tests = rcfg["test_cmd"]
         if rcfg.get("coverage_cmd"):
             tests += (f" && {{ echo '{COVERAGE_SENTINEL}'; ( {rcfg['coverage_cmd']} ) "
                       "|| echo 'cq-coverage: coverage_cmd failed' >&2; }")
-        name = f"cq-{task.id}-{label}"
-        offline = not rcfg.get("test_network")
-        if offline:
-            steps = [(f"{name}-setup", setup, [])] if setup else []
-            steps.append((name, tests, OFFLINE))
-        else:
-            steps = [(name, f"{setup} && {tests}" if setup else tests, [])]
-        deadline = time.monotonic() + self.cfg["limits"]["task_timeout_min"] * 60
-        text, ok = "", True
-        for step, script, options in steps:
-            cmd = self.podman_base(step) + [*options, "-v", f"{vdir}:/work:Z", "-v", f"{home}:/home/node:Z",
-                                            "--workdir", "/work", self.cfg["claude"]["image"], "sh", "-c", script]
-            with contextlib.nullcontext([]) if options else self.egress(
-                    step, task.repo, load_clis().get(task.cli), {}, logdir, f"{label}-egress.json",
-                    number=self.task_number(task)) as net:
-                code, out, err, timed_out = self.run_container(with_options(cmd, net), step,
-                                                               max(1, deadline - time.monotonic()))
-            text += out + err
-            ok = code == 0 and not timed_out
-            if not ok:
-                if options:
-                    text += "\n" + OFFLINE_NOTE + "\n"
-                elif no := self.refused(logdir / f"{label}-egress.json"):
-                    text += f"\nThe egress proxy refused: {', '.join(no[:20])}\n"
-                break
-        shutil.rmtree(home, ignore_errors=True)
-        (logdir / f"{label}.log").write_text(text)
-        return ok, text
+        X = load_executor()
+        job = X.SuiteJob(
+            id=task.id, label=label, image=self.cfg["claude"]["image"], limits=self.limits(),
+            timeout_s=self.cfg["limits"]["task_timeout_min"] * 60, setup=rcfg.get("setup_cmd") or "", tests=tests,
+            network=bool(rcfg.get("test_network")), egress=self.egress(task.repo, load_clis().get(task.cli), {}))
+        try:
+            done = self.local.run_suite(job, mirror, ref, self.task_owner(self.task_number(task)))
+        except X.ExecutorError as e:
+            raise RunnerError(str(e)) from e
+        self.note_egress(done.egress, logdir, task.repo, f"{label}-egress.json")
+        (logdir / f"{label}.log").write_text(done.text)
+        return done.ok, done.text
 
     def red_default_branch(self, task: Task, now: dt.datetime) -> str:
         """Why the task's repo gets no maintenance PR now, or "": its default branch fails its own tests, so the PR would
@@ -7647,9 +7436,9 @@ class Runner:
         if not changed:
             return [], 0, "ok"
         name = f"cq-{task.id}-scan"
-        cmd = self.podman_base(name) + ["--network", "none", "-v", f"{clone}:/work:ro,Z", "--workdir", "/work",
-                                        self.cfg["claude"]["image"], "cq-scan"]
-        code, out, err, timed_out = self.run_container(cmd, name, 600, "\n".join(sorted(changed)) + "\n")
+        cmd = self.local.podman_base(name, self.limits()) + [
+            "--network", "none", "-v", f"{clone}:/work:ro,Z", "--workdir", "/work", self.cfg["claude"]["image"], "cq-scan"]
+        code, out, err, timed_out = self.local.run_container(cmd, name, 600, "\n".join(sorted(changed)) + "\n")
         (logdir / "scan.json").write_text(out)
         (logdir / "scan.stderr").write_text(err)
         try:
@@ -8391,10 +8180,10 @@ class Runner:
         if not self.setup().enabled:
             return "Claude is off in config.toml."
         (cli, login, budget), name, stream = self.adapter(""), f"cqchat-{run_id}", logdir / STREAM_FILE
-        cmd = self.podman_base(name, CHAT_CPUS, CHAT_MEMORY) + [
+        cmd = self.local.podman_base(name, self.limits(CHAT_CPUS, CHAT_MEMORY)) + [
             *login, "--workdir", "/tmp", self.cfg["claude"]["image"],
             *cli.ask_command(load_clis().Ask(USAGE_CHECK_MODEL, system="Reply with OK.", stream=True, budget=budget))]
-        code, err, timed_out = self.stream_container(cmd, name, USAGE_CHECK_TIMEOUT_S, "Reply with OK.", stream)
+        code, err, timed_out = self.local.stream_container(cmd, name, USAGE_CHECK_TIMEOUT_S, "Reply with OK.", stream)
         out, _ = cli.last_result(stream)
         (logdir / "claude.stderr").write_text(err)
         failed = bool(code or timed_out)
@@ -8552,10 +8341,10 @@ class Runner:
                              "new_messages": messages}, ensure_ascii=False, indent=1)
         (cli, login, budget), container = self.adapter(name), f"cqchat-{run_id}-start"
         model, started = self.chat_model(name), utcnow()
-        cmd = self.podman_base(container, CHAT_CPUS, CHAT_MEMORY) + [
+        cmd = self.local.podman_base(container, self.limits(CHAT_CPUS, CHAT_MEMORY)) + [
             *login, "-v", f"{cfgdir}:/cfg:ro,Z", "--workdir", "/tmp", self.cfg["claude"]["image"],
             *cli.ask_command(load_clis().Ask(model, budget=budget))]
-        code, out, err, timed_out = self.run_container(cmd, container, START_TIMEOUT_S, prompt)
+        code, out, err, timed_out = self.local.run_container(cmd, container, START_TIMEOUT_S, prompt)
         self.note_call(logdir, "chat-start", None, model, started, "failed" if code or timed_out else "done",
                        out, cli=name)
         try:
@@ -8617,8 +8406,8 @@ class Runner:
         (logdir / "prompt.md").write_text(rules + "\n\n---\n\n" + prompt)
         # Not cq-…: agentdiner.service removes those when a run of its own ends.
         container, model = f"cqchat-{run_id}", self.chat_model(name)
-        cmd = self.podman_base(container, CHAT_CPUS, CHAT_MEMORY) + [
-            *login, *self.mcp_run_args(mcp, run_id),
+        cmd = self.local.podman_base(container, self.limits(CHAT_CPUS, CHAT_MEMORY)) + [
+            *login, *self.local.mcp_args(mcp, run_id),
             "-v", f"{clone}:/work:ro,Z", "-v", f"{outdir}:/out:Z", *cli.home_args(home, "/chat"),
             "-v", f"{cfgdir}:/cfg:ro,Z", "--workdir", "/work", self.cfg["claude"]["image"],
             *cli.command(load_clis().Launch(model=model, max_turns=cfg["max_turns"],
@@ -8626,9 +8415,16 @@ class Runner:
                                             mcp=bool(mcp.servers), budget=budget))]
         (logdir / "podman-cmd.txt").write_text(" ".join(cmd) + "\n")
         started = utcnow()
-        with self.egress(container, repo, cli, mcp.servers, logdir, web=True) as net:
-            code, err, timed_out = self.stream_with_mcp(mcp, run_id, with_options(cmd, net), container,
-                                                        float(cfg["timeout_min"]) * 60, prompt, logdir / STREAM_FILE)
+        X = load_executor()
+        try:
+            with self.local.gate(container, self.cfg["claude"]["image"],
+                                 self.egress(repo, cli, mcp.servers, web=True)) as net:
+                code, err, timed_out = self.local.stream_with_mcp(
+                    mcp, run_id, X.with_options(cmd, net.options), container, float(cfg["timeout_min"]) * 60, prompt,
+                    logdir / STREAM_FILE)
+        except X.ExecutorError as e:
+            raise RunnerError(str(e)) from e
+        self.note_egress(net, logdir, repo)
         self.note_mcp(mcp, logdir / STREAM_FILE, read_at)
         out, _ = cli.last_result(logdir / STREAM_FILE)
         (logdir / "claude.json").write_text(out)
@@ -10027,7 +9823,7 @@ class Runner:
             (LOADED_CODE_SHA, file_sha(RUNNER_FILE)), (LOADED_NAMES_SHA, file_sha(NAMES_FILE)),
             (LOADED_TASKS_SHA, file_sha(TASKS_FILE)),
             (LOADED_METRICS_SHA, file_sha(METRICS_FILE)), (LOADED_TOOLS_SHA, file_sha(TOOLS_FILE)),
-            (LOADED_EGRESS_SHA, file_sha(EGRESS_FILE)),
+            (LOADED_EGRESS_SHA, file_sha(EGRESS_FILE)), (LOADED_EXECUTOR_SHA, file_sha(EXECUTOR_FILE)),
             *zip(LOADED_MCP_SHA, map(file_sha, MCP_PARTS)),
             *zip(LOADED_CLIS_SHA, map(file_sha, CLI_PARTS))))
 

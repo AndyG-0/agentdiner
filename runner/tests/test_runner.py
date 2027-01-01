@@ -23,6 +23,7 @@ runner = importlib.util.module_from_spec(spec)
 sys.modules["runner"] = runner  # dataclasses looks the module up while the class body is processed
 spec.loader.exec_module(runner)
 CLAUDE = runner.load_clis().get("claude")
+executor = runner.load_executor()
 
 UTC = dt.UTC
 
@@ -572,8 +573,9 @@ class AgentUserTests(unittest.TestCase):
     def test_containers_run_as_the_image_user_mapped_to_this_one(self):
         r = runner.Runner.__new__(runner.Runner)
         r.cfg = {"container": {"cpus": 2, "memory": "4g", "pids_limit": 512}}
-        cmd = r.podman_base("cq-1")
-        self.assertIn(f"--userns=keep-id:uid={runner.AGENT_UID},gid={runner.AGENT_UID}", cmd)
+        r.work = r.secrets = Path("/none")
+        cmd = r.local.podman_base("cq-1", r.limits())
+        self.assertIn(f"--userns=keep-id:uid={executor.AGENT_UID},gid={executor.AGENT_UID}", cmd)
         self.assertIn("no-new-privileges", cmd)
 
     def test_containerfile_ends_as_the_node_user_with_pinned_bases(self):
@@ -581,7 +583,7 @@ class AgentUserTests(unittest.TestCase):
         self.assertEqual(runner.dockerfile_problems(text), [])
         users = re.findall(r"(?m)^USER\s+(\S+)", text)
         self.assertEqual(users[-1:], ["node"])  # uid 1000 in the official node image: AGENT_UID
-        self.assertEqual(runner.AGENT_UID, 1000)
+        self.assertEqual(executor.AGENT_UID, 1000)
         # COPY --from names a stage, so its image is on a FROM line: pinned (checked above) and seen by Dependabot.
         stages = set(re.findall(r"(?mi)^FROM\s+\S+\s+AS\s+(\S+)", text))
         for ref in re.findall(r"--from=(\S+)", text):
@@ -2408,7 +2410,8 @@ class SecurityScanRunTests(unittest.TestCase):
         def run_container(cmd, name, timeout, stdin=None):
             self.calls.append((cmd, stdin))
             return 0, self.out, "", False
-        r.run_container = run_container
+        r.work = r.secrets = self.tmp
+        r.local.run_container = run_container
         self.r = r
         self.task = runner.Task("review", "r-1", "o/app")
 
@@ -2448,7 +2451,7 @@ class CleanTestRunTests(unittest.TestCase):
         self.r = runner.Runner.__new__(runner.Runner)
         self.r.cfg = {"container": {"cpus": "2", "memory": "4g", "pids_limit": 64}, "claude": {"image": "img"},
                       "limits": {"task_timeout_min": 10}}
-        self.r.work = self.tmp / "work"
+        self.r.work, self.r.secrets = self.tmp / "work", self.tmp
         self.rcfg = {"setup_cmd": "npm ci", "test_cmd": "npm test"}
         self.r.repo_cfg = lambda repo: self.rcfg
         self.calls, self.results = [], {}
@@ -2458,7 +2461,7 @@ class CleanTestRunTests(unittest.TestCase):
             home = Path(next(a for a in cmd if a.endswith(":/home/node:Z")).split(":")[0])
             self.assertTrue(home.is_dir())
             return self.results.get(name, (0, f"out of {name}\n", "", False))
-        self.r.run_container = run_container
+        self.r.local.run_container = run_container
 
     def suite(self):
         return self.r.suite(runner.Task("code", "t-1", "o/app"), self.mirror, "main", self.tmp, "verify")
@@ -2493,7 +2496,7 @@ class CleanTestRunTests(unittest.TestCase):
         ok, text = self.suite()
         self.assertFalse(ok)
         self.assertIn("1 failed", text)
-        self.assertTrue(text.endswith(runner.OFFLINE_NOTE + "\n"))
+        self.assertTrue(text.endswith(executor.OFFLINE_NOTE + "\n"))
 
     def test_timeout_is_a_failure(self):
         self.results["cq-t-1-verify"] = (None, "", "", True)
@@ -5660,12 +5663,13 @@ class Stream(unittest.TestCase):
 
     def test_stream_container_writes_as_it_goes_and_times_out(self):
         r = runner.Runner.__new__(runner.Runner)
+        r.work = r.secrets = self.tmp
         cmd = [sys.executable, "-c", "import sys; print(sys.stdin.read()); print('e', file=sys.stderr)"]
-        self.assertEqual(r.stream_container(cmd, "n", 30, "hello", self.stream), (0, "e\n", False))
+        self.assertEqual(r.local.stream_container(cmd, "n", 30, "hello", self.stream), (0, "e\n", False))
         self.assertEqual(self.stream.read_text(), "hello\n")
         slow = [sys.executable, "-c", "import time; print('begun', flush=True); time.sleep(30)"]
         real = subprocess.run
         with mock.patch.object(runner.subprocess, "run", side_effect=lambda cmd, **k: None if cmd[0] == "podman"
                                else real(cmd, **k)):
-            code, _, timed_out = r.stream_container(slow, "n", 2, "", self.stream)
+            code, _, timed_out = r.local.stream_container(slow, "n", 2, "", self.stream)
         self.assertEqual((code, timed_out, self.stream.read_text()), (None, True, "begun\n"))

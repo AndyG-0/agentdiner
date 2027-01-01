@@ -55,7 +55,7 @@ from pathlib import Path
 
 home = Path("/srv/agent-runner")
 sys.path.insert(0, str(home / "app/runner/bin"))
-import admin, egress, runner
+import admin, egress, executor, runner
 
 server = admin.Server(home)
 setup = admin.Setup(server)
@@ -124,7 +124,7 @@ def direct():
 print(json.dumps({"listed": get("https://github.com/"), "other": get("https://example.com/"),
                   "private": get("http://192.168.5.2/"), "direct": direct()}))
 """
-user = f"--userns=keep-id:uid={runner.AGENT_UID},gid={runner.AGENT_UID}"
+user = executor.USERNS
 image, env = cfg["claude"]["image"], runner.clean_env()
 rules = egress.rules({"mode": "block"}, {}, ("api.anthropic.com",))
 with egress.gate("install-test", image, rules, home / "work/install-test", user, "api.anthropic.com", env, block=True) as net:

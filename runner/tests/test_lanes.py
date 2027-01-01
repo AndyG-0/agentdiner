@@ -309,7 +309,8 @@ class Shared(Lanes):
         self.assertEqual((snap["run"]["pid"], snap["task"]["id"]), ("local", "local"))
 
     def test_containers_carry_the_lane(self):
-        self.assertIn("agentdiner.lane=big-pc", self.big.podman_base("cq-1"))
+        self.big.secrets = self.big.work
+        self.assertIn("agentdiner.lane=big-pc", self.big.local.podman_base("cq-1", self.big.limits(1, "1g")))
         unit = (R.APP_DIR / "runner/systemd/agentdiner.service").read_text()
         self.assertIn(f"label={self.local.lane_label()} ", unit)
 

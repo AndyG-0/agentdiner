@@ -59,14 +59,14 @@ class Runs(test_burn.Burn):
         text = "Permission to use Bash has been denied because Claude Code is running in don't ask mode."
         got = {"type": "tool_result", "tool_use_id": "t", "is_error": True, "content": text}
         lines = [{"type": "assistant", "message": {"content": [call]}}, {"type": "user", "message": {"content": [got]}}]
-        real = self.r.stream_container
+        real = self.r.local.stream_container
 
         def agent(cmd: list, name: str, timeout: float, stdin: str, stream: Path) -> tuple:
             ended = real(cmd, name, timeout, stdin, stream)
             stream.write_text("".join(json.dumps(x) + "\n" for x in lines) + stream.read_text())
             return ended
 
-        self.r.stream_container = agent
+        self.r.local.stream_container = agent
         self.add()
         self.r.run_loop()
         want = {"call": 1, "problem": "refused", "tool": "docker compose", "times": 1}
@@ -212,7 +212,7 @@ class Chat(test_chat.Lane):
 class ChatStart(test_chat.Lane):
     def test_the_check_whether_to_start(self) -> None:
         self.does = lambda out: {"status": "done", "comment": "The run will do it.", "start": "now"}
-        self.r.run_container = lambda *a: (0, json.dumps({"type": "result", "result": "now", **USED}), "", False)
+        self.r.local.run_container = lambda *a: (0, json.dumps({"type": "result", "result": "now", **USED}), "", False)
         self.owner.ask(self.n, "Go ahead")
         self.run_chat()
         got = [(c["kind"], c["outcome"]) for c in rows(self.r.state, "calls")]

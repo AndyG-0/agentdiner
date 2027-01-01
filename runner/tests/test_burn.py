@@ -67,7 +67,7 @@ class Burn(unittest.TestCase):
         r.bot_email = lambda: "bot@example.invalid"
         r.default_branch = lambda repo: "main"
         r.window_reason = lambda now: "outside burn window"
-        r.stream_container = self.agent
+        r.local.stream_container = self.agent
         tasks.use_store(r.state, "local")
         db = r.state / tasks.DB_FILE
         r._tasks = self.bot = tasks.LocalTasks(db, owner="owner", bot="bot", actor="bot", create=True)

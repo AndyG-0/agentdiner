@@ -14,6 +14,7 @@ does and how to operate it; this file says where things live, how they talk, and
 | Task store | `runner/bin/tasks.py` | loaded by the runner and the dashboard | Reads and changes tasks: GitHub issues or `state/tasks.db` (`[tasks] store`). Returns `gh --json` shapes either way. |
 | Metrics | `runner/bin/metrics.py` (write), `tool_problems.py` (the commands a run couldn't use), `egress.py` (reads the addresses it asked for), `dashboard_metrics.py` (read) | loaded by the runner / the dashboard | `state/metrics.db`: what each Claude run used and what came of it. |
 | MCP servers | `runner/bin/mcp_servers.py`, `mcp_oauth.py`, `vault.py` | loaded by the runner and the dashboard | Which MCP servers a run gets, their encrypted secrets (`systemd-creds`), OAuth sign-in. |
+| Executor | `runner/bin/executor.py` | loaded by the runner | Runs a task's containers from a description of the job: the agent, and the clean re-run of a repo's tests. Podman, the egress gate and the CLI's login are here; what to run and what comes of it is the runner's. |
 | Agent | `runner/container/` | one rootless Podman container per task, as the image's `node` user | `claude -p` with no GitHub credential. Sees only `/work` (the clone), `/out` (result), `/cfg` (read-only settings and prompt), a kept session home at `/claude` when the task has one, and, for MCP, `/mcp-auth`. |
 | Dashboard | `runner/bin/dashboard.py`, `api.py`, `dashboard_tasks.py`; UI in `runner/dashboard-app/`, built into `runner/bin/dashboard-ui/dist/` | `claude-runner`, `agent-dashboard.service` | Web page and `/api/v1` on the LAN. Reads state and logs; its buttons write request files or start `agentdiner`, `agent-actions` (`runner.py --pr-actions`) or `agent-chat` (`runner.py --chat`). |
 | Previewer | `runner/bin/previewer.py`, `cq-gate.py` | `claude-preview`, a separate user with no GitHub token | Builds and runs per-PR preview stacks and edge copies with `podman compose`. |
@@ -60,7 +61,7 @@ dashboard.py ─► state/*.json, state/*.db, logs/ (read) ; request files, syst
   workflow-scoped token only after `approve-workflows` on that exact commit.
 - **Trust comes from API events, not text**: who wrote a task or added `ready` is read from label events; third-party
   text goes into prompts inside `<untrusted>` blocks.
-- **Every agent-image container starts from `podman_base()`**: CPU, memory and pids caps, `no-new-privileges`, and
+- **Every agent-image container starts from `podman_base()`** in `executor.py`: CPU, memory and pids caps, `no-new-privileges`, and
   `--userns=keep-id:uid=1000,gid=1000`, which maps `claude-runner` to the image's `node` user so mounted folders stay
   writable and owned by `claude-runner` on the host. The image's `USER` and `AGENT_UID` must change together.
 - **The runner and the dashboard use only the Python standard library** (the previewer also needs PyYAML). A new
