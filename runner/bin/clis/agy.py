@@ -13,7 +13,7 @@ import re
 from pathlib import Path
 
 from .base import Launch
-from .home import HomeCli, count, denied, ended, got, parsed, says, table, tokens, uses
+from .home import HomeCli, _read_inside, _write, count, denied, ended, got, parsed, says, table, tokens, uses
 
 ALSO_READ = "If /work/CLAUDE.md exists, read it before you start: it has this repo's rules, like AGENTS.md."
 MAX_PROMPT = 100_000  # bytes
@@ -28,12 +28,43 @@ class Agy(HomeCli):
     can = frozenset()
     at = "/home/node/.gemini"
     login_at = "antigravity-cli/antigravity-oauth-token"
+    # Since 1.6.7 the login is in the first of these, and the second one belongs to it. agy doesn't document either, so both
+    # are kept exactly as it wrote them, in login.json as {"files": {name: text}}.
+    unified = (
+        "antigravity-cli/antigravity-oauth-token-unified",
+        "antigravity-cli/antigravity-oauth-token-unified-session",
+    )
     login_command = ("agy", "login", "--no-browser")
     login_over = re.compile(r"UNAUTHENTICATED|not signed in|authentication (?:required|failed)|\bError 401\b", re.I)
 
     def wrong(self, login: dict) -> str | None:
-        """Its form isn't documented, so any JSON object passes."""
-        return None
+        """Its form isn't documented, so any JSON object passes, and for the newer login any text."""
+        if "files" not in login:
+            return None
+        files = table(login["files"])
+        known = all(name in self.unified and isinstance(text, str) for name, text in files.items())
+        return None if known and files.get(self.unified[0]) else "has no login in it"
+
+    def _read_login(self, home: Path, old: bytes = b"") -> bytes | None:
+        before = table(parsed(old).get("files"))
+        files = dict(before)
+        for name in self.unified:
+            data = _read_inside(home, name)
+            if data is None:
+                continue
+            if parsed(before.get(name, "")) and not parsed(data):
+                continue  # it was JSON, so this is damage
+            files[name] = data.decode("latin-1")  # has a character for every byte, so nothing gets lost
+        if not files.get(self.unified[0]):
+            return super()._read_login(home, old)
+        return json.dumps({"files": files}).encode() if files != before else old
+
+    def _put_login(self, home: Path, login: bytes) -> None:
+        files = table(parsed(login).get("files"))
+        if not files:
+            super()._put_login(home, login)
+        for name, text in files.items():
+            _write(home / name, text.encode("latin-1"))
 
     def env_args(self) -> list[str]:
         """No update during a run, and at a usage limit stop after a few tries."""
