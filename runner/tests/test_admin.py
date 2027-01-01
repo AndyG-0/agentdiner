@@ -524,6 +524,7 @@ class DoctorTests(test_instance.Folders):
             mock.patch.object(A.Server, "config", lambda _: cfg),
             mock.patch.object(A.Server, "script", return_value=0),
             mock.patch.object(A.subprocess, "run", podman),
+            mock.patch.object(A, "system_checks", return_value=[]),  # for the report at the end
             contextlib.redirect_stdout(out),
         ):
             for name, why in (("nope", "isn't supported"), ("claude", "claude setup-token"), ("agy", "turn")):
@@ -539,6 +540,9 @@ class DoctorTests(test_instance.Folders):
                 self.assertEqual(A.login(self.s, "codex"), 0)
                 self.assertIs(wait.exists(), stays)
         self.assertEqual(ran[-1][-4:], ["img", "codex", "login", "--device-auth"])
+        kept = json.loads((self.s.state / "health.json").read_text())  # the dashboard knows of it at once
+        self.assertGreater(kept["logins"]["codex"]["changed"], 0)
+        self.assertNotIn("codex", [p["cli"] for p in kept["problems"]])
         folder = self.s.secrets / "codex"
         self.assertEqual([p.name for p in folder.iterdir()], ["login.json"])
         self.assertEqual(json.loads((folder / "login.json").read_text()), login)
