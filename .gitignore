@@ -7,3 +7,5 @@ node_modules/
 /repos.toml
 /local.toml
 /memory/
+/site/
+/.cache/

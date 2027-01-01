@@ -52,16 +52,17 @@ it.
   quotes). IP addresses are refused, so that those of your home network stay out of git.
 - **A rule for a part of a host:**
 
-  | Rule | Allows |
-  |---|---|
-  | `"example.com/docs"` | That path and what is under it. |
-  | `"github:octo-owner/webapp"` | One repo, wherever GitHub serves it: clones, the API, archives, single files, release downloads. |
-  | `"github:octo-owner"` | All repos of that owner. |
-  | `"read:example.com"` | Only reading (`GET`, and `git fetch`). `read:` also goes before the other forms. |
-  | `'re:cdn[0-9]+\.example\.com/v[0-9]+/.*'` | A regular expression for the host, and after the first `/` one for the whole path. |
+    | Rule | Allows |
+    |---|---|
+    | `"example.com/docs"` | That path and what is under it. |
+    | `"github:octo-owner/webapp"` | One repo, wherever GitHub serves it: clones, the API, archives, single files, release downloads. |
+    | `"github:octo-owner"` | All repos of that owner. |
+    | `"read:example.com"` | Only reading (`GET`, and `git fetch`). `read:` also goes before the other forms. |
+    | `'re:cdn[0-9]+\.example\.com/v[0-9]+/.*'` | A regular expression for the host, and after the first `/` one for the whole path. |
 
-  A rule for the whole host wins over these. `read:` stops changes, not leaks: an address that is only read can still
-  carry data out.
+    A rule for the whole host wins over these. `read:` stops changes, not leaks: an address that is only read can still
+    carry data out.
+
 - **Not all of GitHub:** the built-in list allows all of it. `builtin = ["packages", "playwright"]` under `[egress]`
   leaves its `"github"` part out. Then allow what the runs need, such as `"github:octo-owner"`. A run can always read its
   own repo.
@@ -78,12 +79,12 @@ it.
   certificates (Java, some Rust programs). They count as `failed` in the run's `egress.json`. Use a rule for the
   whole host instead.
 - **To add an address,** open *Addresses agents asked for* on the dashboard's Metrics page:
-  - *Add to config* opens a pull request on your settings repo, for one repo or for all. Rules you add before you merge
-    it go into the same one. It changes the settings, so only you can merge it, on GitHub. It needs
-    [tasks on the server](task-storage.md).
-  - *Copy as TOML* gives the lines for all addresses that aren't on the list, to paste them yourself.
-  - Addresses on a private network can't be added there. An agent can be tricked into asking for an address, so add only
-    what the repo needs.
+    - *Add to config* opens a pull request on your settings repo, for one repo or for all. Rules you add before you merge
+        it go into the same one. It changes the settings, so only you can merge it, on GitHub. It needs
+        [tasks on the server](task-storage.md).
+    - *Copy as TOML* gives the lines for all addresses that aren't on the list, to paste them yourself.
+    - Addresses on a private network can't be added there. An agent can be tricked into asking for an address, so add only
+        what the repo needs.
 - **Something at home:** the MCP servers of the Settings page are always allowed. For anything else, put its name in
   `lan = ["nas.example.lan:8443"]` under `[egress]`: one host at a time, for every repo. A name in `allow` isn't enough
   for `"block"`, so that a harmless name that points to your router gets an agent nowhere.

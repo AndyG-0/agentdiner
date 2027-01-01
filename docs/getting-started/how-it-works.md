@@ -59,18 +59,19 @@
 6. **Check.** Classify the result as done, needs_input, failed, timeout or usage_limit. Reject diffs to
    `.github/workflows/` unless allowed; hold allowed ones for approval of the exact commit. Re-run `test_cmd` from `repos.toml` in a clean container without a network.
 7. **Publish.**
-   - Push only the `agent/*` branch, then open a PR with the owner as reviewer and assignee, comment on the
-     issue and set its label. The PR starts with **How to test this** (the agent's `test_plan`), and with a
-     **Startup or setup may have changed** banner when it touches a Containerfile, compose file, `.env.example`,
-     Makefile, `dev.sh`, `.preview/` or migrations.
-   - Research answers and plans go in a comment.
-   - Each run adds a row to `RUN_LOG.md`.
+    - Push only the `agent/*` branch, then open a PR with the owner as reviewer and assignee, comment on the
+        issue and set its label. The PR starts with **How to test this** (the agent's `test_plan`), and with a
+        **Startup or setup may have changed** banner when it touches a Containerfile, compose file, `.env.example`,
+        Makefile, `dev.sh`, `.preview/` or migrations.
+    - Research answers and plans go in a comment.
+    - Each run adds a row to `RUN_LOG.md`.
 8. **Loop.** `git pull` the config, then go back to step 1. The run stops when there's no more work,
    a usage limit is hit, or a PAUSE appears. It also stops when the pull changed `runner.py`, since the run would
    keep using the old code; the next timer fire starts on the new version.
 
 **When a Claude usage limit is hit**, the issue goes back to `ready`, and the runner writes
 `state/cooldown.json` and stops:
+
 - **5-hour session limit:** waits until that limit resets, as Claude Code last reported it (or 60 minutes if the reset
   time is unknown).
 - **Weekly limit:** waits until the weekly reset.

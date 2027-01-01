@@ -3,6 +3,7 @@
 import ast
 import re
 import subprocess
+import tomllib
 import unittest
 from pathlib import Path
 
@@ -10,6 +11,9 @@ ROOT = Path(__file__).resolve().parents[2]
 DOCS = ROOT / "docs"
 PAGES = [*sorted(ROOT.glob("*.md")), *sorted(DOCS.rglob("*.md")), *sorted((ROOT / "examples").rglob("*.md"))]
 LINK = re.compile(r"\]\((?!https?:|mailto:)([^)\s]*)\)")
+OWN = re.compile(
+    r"\]\(https://github\.com/AndyG-0/agentdiner/(?:blob|tree)/main/([^)\s]*)\)"
+)  # out of docs/, for the site
 NAMED = re.compile(r"(?<!trunk/)\bdocs/[\w./-]+\.md(?:#[\w-]+)?")  # in code, for people to open
 CODE = {".py", ".sh", ".ts", ".tsx", ".toml", ".yml", ".md"}
 
@@ -39,6 +43,13 @@ class Links(unittest.TestCase):
                 with self.subTest(page=str(page.relative_to(ROOT)), link=link):
                     self.assertFalse(broken((page.parent / path).resolve() if path else page, anchor))
 
+    def test_links_to_this_repo_on_github(self) -> None:
+        for page in PAGES:
+            for link in OWN.findall(prose(page)):
+                path, _, anchor = link.partition("#")
+                with self.subTest(page=str(page.relative_to(ROOT)), link=link):
+                    self.assertFalse(broken(ROOT / path, anchor))
+
     def test_pages_that_the_code_names(self) -> None:
         files = subprocess.run(["git", "-C", ROOT, "ls-files"], capture_output=True, text=True, check=True).stdout
         for name in files.splitlines():
@@ -54,6 +65,35 @@ class Links(unittest.TestCase):
         listed = {(DOCS / link.partition("#")[0]).resolve() for link in LINK.findall(prose(DOCS / "manual.md"))}
         for part in ("getting-started", "guides", "reference"):
             self.assertEqual(set((DOCS / part).glob("*.md")) - listed, set())
+
+
+class Site(unittest.TestCase):
+    """What the documentation site (zensical.toml) needs, and its strict build doesn't check."""
+
+    def test_the_menu_has_every_page(self) -> None:
+        def pages(item: object) -> list[str]:
+            if isinstance(item, dict):
+                item = list(item.values())
+            return [p for i in item for p in pages(i)] if isinstance(item, list) else [str(item)]
+
+        nav = pages(tomllib.loads((ROOT / "zensical.toml").read_text())["project"]["nav"])
+        self.assertEqual(sorted(nav), sorted(str(p.relative_to(DOCS)) for p in DOCS.rglob("*.md")))
+
+    def test_lists_look_like_lists_there(self) -> None:
+        """GitHub is happy with less, but there such a list becomes one paragraph."""
+        for page in DOCS.rglob("*.md"):
+            before, in_list = "", False
+            for line in prose(page).splitlines():
+                item = re.match(r"( *)(?:[-*]|\d+\.) ", line)
+                with self.subTest(page=str(page.relative_to(ROOT)), line=line):
+                    if item and item[1]:
+                        self.assertEqual(len(item[1]) % 4, 0, "indent it by four spaces")
+                    elif item:
+                        self.assertTrue(
+                            in_list or not before.strip() or before[0] == "#", "put an empty line before it"
+                        )
+                in_list = bool(item) or (in_list and (not line.strip() or line[0] == " "))
+                before = line
 
 
 def words(node: ast.AST | None) -> set[str]:

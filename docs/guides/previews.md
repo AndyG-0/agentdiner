@@ -43,8 +43,9 @@ e.g. `http://<server-ip>:18100/`, reachable on the LAN or over the VPN.
 
 Each repo can also have one long-lived **edge copy** of its default branch, at a fixed link like
 `http://<server-ip>:18000/`. A merge reaches it within minutes, with no step from you.
+
 - **How a merge gets there:** the repo's release workflow pushes `ghcr.io/<owner>/<image>:edge` on every push to the
-  default branch (the `release` standard, from [docs/templates/edge-release.yml](../templates/edge-release.yml)).
+  default branch (the `release` standard, from [docs/templates/edge-release.yml](https://github.com/AndyG-0/agentdiner/blob/main/docs/templates/edge-release.yml)).
   The workflow checks allow `packages: write` only in such a workflow.
 - **What runs:** the preview contract's compose file, with each built service swapped for its released image (the
   `[edge]` table in `.preview/preview.toml`, the `edge` standard). It runs as `claude-preview`, with the same checks,

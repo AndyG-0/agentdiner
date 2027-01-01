@@ -126,7 +126,8 @@ const Version = ({version: v}: {version: Schemas["Status"]["version"]}) => (
     <p><Sha sha={v.sha} /> {v.subject}</p>
     <p className="quiet">
       Channel {v.channel || "main"}.{v.last_pull && ` Last checked for updates ${clock(v.last_pull)}.`}{" "}
-      <SafeLink url={v.source}>Source code</SafeLink>
+      <SafeLink url={v.source}>Source code</SafeLink>{" · "}
+      <SafeLink url="https://andyg-0.github.io/agentdiner/">Documentation</SafeLink>
     </p>
     {v.waiting && <p>Newer version waiting: <Sha sha={v.waiting.sha} /> {v.waiting.subject}. The next run uses it.</p>}
   </Part>

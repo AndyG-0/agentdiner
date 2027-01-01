@@ -24,13 +24,13 @@ The dashboard's **Metrics** page (the chart icon at the top) shows the last 7, 3
   [API list prices](https://platform.claude.com/docs/en/about-claude/pricing). A subscription has a fixed price, so this
   isn't what you pay.
 - **Tools agents couldn't use** has two problems, each with its own fix:
-  - *Not allowed*: no rule allows the command. If an agent may run it with nobody watching, add it to the repo's
-    `allowed_tools` in `repos.toml`, such as `"Bash(docker compose *)"`. A refused command never starts, so it may
-    also be missing from the image. Commands that a `deny` rule refuses (`git push`, `gh`, `curl`) aren't listed.
-  - *Not installed*: the shell didn't find it. It has to go into the image (`runner/container/Containerfile`), unless
-    one of the [extras](../guides/operate.md#updating-claude-code-or-the-image) has it. `repos.toml` can't add a program.
-  - Only the start of a command is kept (`uvx actionlint`), and it is a good guess: a refusal of a long command doesn't
-    say which part was the reason. "Not clear which" is often a path outside `/work`. Chat isn't counted.
+    - *Not allowed*: no rule allows the command. If an agent may run it with nobody watching, add it to the repo's
+        `allowed_tools` in `repos.toml`, such as `"Bash(docker compose *)"`. A refused command never starts, so it may
+        also be missing from the image. Commands that a `deny` rule refuses (`git push`, `gh`, `curl`) aren't listed.
+    - *Not installed*: the shell didn't find it. It has to go into the image (`runner/container/Containerfile`), unless
+        one of the [extras](../guides/operate.md#updating-claude-code-or-the-image) has it. `repos.toml` can't add a program.
+    - Only the start of a command is kept (`uvx actionlint`), and it is a good guess: a refusal of a long command doesn't
+        say which part was the reason. "Not clear which" is often a path outside `/work`. Chat isn't counted.
 - Proposals that only you can carry out (`needs-user`) aren't in the path to a merge. One bundled into another task's
   run counts with that run and PR.
 - "Refused by a check" is for tasks without a record of which check it was.

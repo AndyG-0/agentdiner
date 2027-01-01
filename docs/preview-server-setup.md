@@ -264,15 +264,16 @@ build uses it.
 Nothing to install: the previewer already runs every 10 minutes, and that is when it looks for new `:edge` images.
 A repo gets an edge copy once its `.preview/preview.toml` has an `[edge]` table and `repos.toml` gives it
 `edge_ports`. Then:
+
 - **Private images.** Packages pushed by a public repo's workflow may still be private. If the edge result says the
-  pull failed, give `claude-preview` read access with a classic token that has only `read:packages`:
-  ```sh
-  sudo machinectl shell claude-preview@
-  podman login ghcr.io --username octo-owner --authfile /srv/claude-preview/registry-auth.json   # paste the token
-  chmod 600 /srv/claude-preview/registry-auth.json
-  ```
-  The previewer uses that file for every pull when it exists. Or make the packages public on GitHub (the package's
-  settings, "Change visibility").
+    pull failed, give `claude-preview` read access with a classic token that has only `read:packages`:
+    ```sh
+    sudo machinectl shell claude-preview@
+    podman login ghcr.io --username octo-owner --authfile /srv/claude-preview/registry-auth.json   # paste the token
+    chmod 600 /srv/claude-preview/registry-auth.json
+    ```
+    The previewer uses that file for every pull when it exists. Or make the packages public on GitHub (the package's
+    settings, "Change visibility").
 - **Keys.** With `edge_profile = "live"` (the default), the edge copy reads
   `/srv/claude-preview/secrets/<owner>__<name>.edge.env`, made like step 9's file. Keep it to sandbox-tier keys:
   the edge copy runs whatever was merged last.

@@ -159,6 +159,7 @@ The bot also gives each one a type, which becomes its `security`, `bug` or `chor
 its [place in the queue](#repo-priority). Findings from `security-scan` are always `security`.
 
 The runner doesn't take the bot's word for "low". A proposal still waits for you, and says why, if:
+
 - it comes from `security-scan`, or its title mentions security, sign-in, secrets, migrations, workflows, deployment
   or a major upgrade;
 - it mentions a file that would make a PR high risk (`.github/`, migrations, auth, Dockerfiles, compose, `.preview/`);
@@ -196,6 +197,7 @@ The bot checks at the start and end of every run, and between tasks once 15 minu
 task that is running is never interrupted, so a merge during a long task is noticed when that task ends.
 
 It closes queue issues itself (as "completed", with the `done` label and a comment saying why) when:
+
 - **Its PR is merged.** If you commented on the issue after the merge, it isn't closed: your comment is the next
   instruction.
 - **Another merged PR already fixed it**, for example a duplicate's PR or one you wrote. Once a day per repo, if PRs

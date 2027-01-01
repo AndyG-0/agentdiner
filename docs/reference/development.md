@@ -33,10 +33,16 @@ only reads the repo.
 | `secrets` | gitleaks over the whole history. |
 | `lint` | `ruff check`, `ruff format --check` and `mypy` for the Python code (pinned, installed in CI only), `bash -n`, shellcheck, actionlint for the workflow, and `systemd-analyze verify` for the units. |
 
+`.github/workflows/docs.yml` builds the [documentation site](https://andyg-0.github.io/agentdiner/) when `docs/` or
+`zensical.toml` changes, and publishes it from `main`. A link to a page or heading that doesn't exist fails the build. To
+see your change first, run `uvx zensical==0.1.8 serve`. The site is stricter than GitHub about lists: put an empty line
+before a list, and indent what is inside an item by four spaces. Link to files outside `docs/` with their full GitHub address.
+
 The format check covers every Python file. The type check has a baseline: `mypy.ini` still ignores the errors in
 `runner.py`.
 
 `scripts/validate.py` checks the things the unit tests don't see, in the example instance or in yours (`--instance <folder>`):
+
 - `config.toml` and `repos.toml` parse, with the right keys and types. Unknown repo keys are errors, so a typo
   can't silently drop a setting.
 - No `allowed_tools` rule, in `repos.toml` or `[new_repos]`, allows `Bash(*)`, `gh`, `git push`, `git config`,
@@ -54,6 +60,7 @@ The bot's own agentdiner PRs run the same checks as their clean test gate (`test
 **Making CI required.** This is for agentdiner's own repo, or your fork of it. GitHub enforces these rules on a public
 repo, and on a private one only with a paid plan. Without them, CI still runs and shows on every PR, but nothing stops a
 red merge. Run `scripts/apply-rulesets.sh <owner>/agentdiner` once, as yourself, to apply `.github/rulesets/`:
+
 - `main`: changes go through an approved PR whose checks pass. Deletion and force pushes are blocked.
   Admins (you) can bypass the rule, so you can still merge a red PR or push directly. The bot is a write
   collaborator, so it can't bypass; that makes "never on `main`" a server-side rule as well.
