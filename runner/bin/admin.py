@@ -41,6 +41,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import clis  # noqa: E402  (next to this file)
 import hub as H  # noqa: E402
 import hub_service  # noqa: E402
+import macos  # noqa: E402
 import runner as _runner  # noqa: E402
 import runners  # noqa: E402
 import tasks  # noqa: E402
@@ -114,6 +115,8 @@ def load_toml(path: Path) -> dict:
 # ---- the server ---------------------------------------------------------------------------------------------------
 def system_checks(need_gb: int, worker: bool = False) -> list[Check]:
     """What has to be there before anything is installed. A `worker` never talks to GitHub."""
+    if macos.here() and worker:
+        return _mac_checks(need_gb, default_home().resolve())
     if platform.system() != "Linux":
         return [fail(f"this is {platform.system()}; the runner needs Linux with systemd")]
     if os.getuid() == 0:
@@ -141,6 +144,32 @@ def system_checks(need_gb: int, worker: bool = False) -> list[Check]:
     if "microsoft" in platform.release().lower():
         out.append(_wsl_check(Path("/etc/wsl.conf")))
     return out
+
+
+def _mac_checks(need_gb: int, home: Path) -> list[Check]:
+    """For a worker. What its containers could reach matters more than who this user is: they are in a VM."""
+    if os.getuid() == 0:
+        return [fail("this is root", "Run it as the user that is signed in on this Mac")]
+    out = [ok(f"macOS {platform.mac_ver()[0]}, Python {platform.python_version()}")]
+    if sh("git", "--version").returncode:
+        out.append(fail("git is not installed", "Run: xcode-select --install"))
+    if sh("podman", "--version").returncode:
+        return [*out, fail("podman is not installed", "Run: brew install podman")]
+    if not macos.machine_state():
+        hint = f"Make it, with as many CPUs and MiB of memory as it may have:\n{macos.make_command(home)}"
+        return [*out, fail(f"there is no Podman machine with the name {macos.MACHINE}", hint)]
+    try:
+        macos.start_machine()
+        seen = macos.shared_folders()
+    except macos.MacError as e:
+        return [*out, fail(f"the Podman machine {macos.MACHINE} doesn't work: {e}")]
+    if seen == [str(home)]:
+        out.append(ok(f"the Podman machine {macos.MACHINE} sees only {home}"))
+    else:
+        again = f"podman machine rm {macos.MACHINE}\n{macos.make_command(home)}"
+        text = f"the Podman machine {macos.MACHINE} sees {', '.join(seen) or 'no folder'} and not just {home}"
+        out.append(fail(text, f"Make it anew:\n{again}"))
+    return [*out, *_podman_checks(need_gb)]
 
 
 def _wsl_check(conf: Path) -> Check:
@@ -205,10 +234,14 @@ def _podman_checks(need_gb: int) -> list[Check]:
     if _version(version) < PODMAN_MIN:
         return [fail(f"podman is {version}; {'.'.join(map(str, PODMAN_MIN))} or newer is needed")]
     out = [ok(f"rootless podman {version}")]
-    folder = Path(info.get("store", {}).get("graphRoot") or Path.home())
-    while not folder.exists():
-        folder = folder.parent
-    free = shutil.disk_usage(folder).free / 1e9
+    store = info.get("store", {})
+    folder = Path(store.get("graphRoot") or Path.home())
+    if macos.here():  # that folder is in the VM
+        free = (store.get("graphRootAllocated", 0) - store.get("graphRootUsed", 0)) / 1e9
+    else:
+        while not folder.exists():
+            folder = folder.parent
+        free = shutil.disk_usage(folder).free / 1e9
     text = f"{free:.0f} GB free for the agent's image"
     out.append(ok(text) if free >= need_gb else fail(text, f"Free some space on {folder}: {need_gb} GB is needed"))
     return out
@@ -456,7 +489,7 @@ def image_check(s: Server) -> Check:
     if p.returncode == 3:
         hint = "The next run builds it. To do it now: agentdiner update"
         if s.is_worker():
-            hint = f"The worker builds it by itself. See: journalctl --user -u {WORKER_UNIT}"
+            hint = f"The worker builds it by itself. See: {worker_log(s)}"
         return warn("the agent's image is missing or out of date", hint)
     return fail("can't check the agent's image", p.stderr.strip()[-300:]) if p.returncode else ok("the agent's image")
 
@@ -537,6 +570,8 @@ def hider(s: Server, cfg: dict) -> Callable[[str], str]:
 
 
 def doctor(s: Server, public: bool = False) -> int:
+    if macos.here() and s.is_worker():
+        macos.use_machine(s.home)
     checks = system_checks(LOW_DISK_GB, s.is_worker())
     cfg: dict = {}
     if s.is_worker():
@@ -1142,6 +1177,35 @@ def runner_remove(s: Server, name: str) -> int:
     return 0
 
 
+def worker_log(s: Server) -> str:
+    """The command that shows it."""
+    return f"tail -n 50 {macos.log_file(s.home)}" if macos.here() else f"journalctl --user -u {WORKER_UNIT} -n 50"
+
+
+def worker_runs(s: Server) -> bool:
+    return macos.service_runs() if macos.here() else s.systemctl("is-active", WORKER_UNIT) == "active"
+
+
+def start_worker(s: Server) -> None:
+    """Now, and at each start of the machine."""
+    if macos.here():
+        try:
+            macos.install_service(s.home)
+            macos.restart_service()
+        except macos.MacError as e:
+            raise Stop(str(e)) from None
+        for _ in range(10):
+            if worker_runs(s):
+                break
+            time.sleep(1)
+    else:
+        s.install_units(WORKER_UNIT)
+        s.systemctl("enable", WORKER_UNIT)
+        s.systemctl("restart", WORKER_UNIT)
+    if not worker_runs(s):
+        raise Stop(f"the worker doesn't start. See: {worker_log(s)}")
+
+
 def worker_join(s: Server, code: str) -> int:
     """On a machine that is to do a server's work."""
     if s.token() or (s.queue / ".git").exists():
@@ -1153,6 +1217,8 @@ def worker_join(s: Server, code: str) -> int:
     except ValueError as e:
         raise Stop(str(e)) from None
     step("This machine")
+    if macos.here():
+        macos.use_machine(s.home)
     if not show(system_checks(FIRST_BUILD_GB, worker=True)):
         raise Stop("fix what failed, then run it again with the same code. After 15 minutes you need a new one")
     step("The hub")
@@ -1178,20 +1244,17 @@ def worker_join(s: Server, code: str) -> int:
                 later.append(f"{problem}\n{cli.login_help(s.secrets, key)}")
             else:
                 print(f"{cli.label} has a login.")
-    s.install_units(WORKER_UNIT)
-    s.systemctl("enable", WORKER_UNIT)
-    s.systemctl("restart", WORKER_UNIT)
-    if s.systemctl("is-active", WORKER_UNIT) != "active":
-        raise Stop(f"the worker doesn't start. See: journalctl --user -u {WORKER_UNIT}")
+    start_worker(s)
     if later:
         print(
             "This machine needs its own logins, of the same accounts. Until then the hub sends its tasks elsewhere.\n"
         )
         print("\n\n".join(later))
-        print(f"\nAfterwards: systemctl --user restart {WORKER_UNIT}")
+        again = f"launchctl kickstart -k gui/{os.getuid()}/{macos.LABEL}" if macos.here() else ""
+        print(f"\nAfterwards: {again or f'systemctl --user restart {WORKER_UNIT}'}")
     step("The rest goes by itself")
     print("It gets the hub's version and builds the agent's image, which takes a while the first time. To watch it:")
-    print(f"  journalctl --user -u {WORKER_UNIT} -f")
+    print(f"  {worker_log(s)} -f")
     print("`agentdiner doctor` checks this machine, and `agentdiner runner list` on the server shows when it is ready.")
     return 0
 
@@ -1200,10 +1263,10 @@ def worker_checks(s: Server) -> list[Check]:
     out = []
     if s.stale_units():
         out.append(warn(f"not the current version of: {WORKER_UNIT}", f"Run: systemctl --user restart {WORKER_UNIT}"))
-    if s.systemctl("is-active", WORKER_UNIT) == "active":
+    if worker_runs(s):
         out.append(ok("the worker runs"))
     else:
-        out.append(fail("the worker isn't running", f"See: journalctl --user -u {WORKER_UNIT}"))
+        out.append(fail("the worker isn't running", f"See: {worker_log(s)}"))
     login = W.read_json(s.secrets / K.LOGIN_FILE) or {}
     token = login.pop("token", "")
     try:

@@ -21,6 +21,7 @@ import egress as E
 import executor as X
 import fake_creds
 import hub as H
+import macos
 import mcp_servers
 import remote
 import runner as R
@@ -92,6 +93,7 @@ class HubTest(unittest.TestCase):
                     "AUTH_DIR": str(mcp_servers.AUTH_DIR),
                 },
             ),
+            mock.patch.object(macos, "here", return_value=False),  # these tests are about Linux, wherever they run
             mock.patch.object(remote, "LOOK_EVERY_S", 0.02),
             mock.patch.object(W, "BEAT_EVERY_S", 0.05),
             mock.patch.object(K.Worker, "ask_every", 0.05),
@@ -129,6 +131,7 @@ class HubTest(unittest.TestCase):
     def join(self, name: str = "big-pc") -> Path:
         home = self.home / name
         self.assertEqual(K.join(home, self.hub.invite(name, "127.0.0.1", self.port)), name)
+        (home / "secrets/claude.env").write_text("CLAUDE_CODE_OAUTH_TOKEN=its-own\n")
         return home
 
     def worker(self, name: str = "big-pc") -> K.Worker:
@@ -200,6 +203,12 @@ class Jobs(HubTest):
         self.assertEqual(git(work, "log", "--format=%s", "claude/t1"), "more\none")
         self.assertEqual(list(self.hub.jobs("big-pc").iterdir()), [])
         self.until(lambda: not any(worker.work.iterdir()))
+
+    def test_a_runner_without_a_login(self) -> None:
+        self.start(self.worker())
+        (self.home / "big-pc/secrets/claude.env").unlink()
+        with self.assertRaisesRegex(clis.LoginError, "On runner big-pc: .*claude.env is missing"):
+            self.agent("true")
 
     def test_no_new_commits_and_moved_branches(self) -> None:
         self.start(self.worker())

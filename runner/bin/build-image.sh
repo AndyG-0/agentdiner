@@ -21,7 +21,7 @@ for other in $others; do
   name="${other%%=*}"
   args+=(--build-arg "$(tr '[:lower:]' '[:upper:]' <<< "$name")_VERSION=${other#*=}")
 done
-hash="$( { echo "$version $image $extras${others:+ $others}"; find "$here/container" -type f -print0 | sort -z | xargs -0 cat; } | sha256sum | cut -d' ' -f1)"
+hash="$( { echo "$version $image $extras${others:+ $others}"; find "$here/container" -type f -print0 | LC_ALL=C sort -z | xargs -0 cat; } | sha256sum | cut -d' ' -f1)"
 if [[ "${1:-}" == "--if-changed" || "${1:-}" == "--check" ]]; then
   [[ -f "$stamp" && "$(cat "$stamp")" == "$hash" ]] && podman image exists "$image" && exit 0
   [[ "$1" == "--check" ]] && exit 3

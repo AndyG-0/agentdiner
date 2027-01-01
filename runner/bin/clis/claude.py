@@ -45,7 +45,7 @@ class Claude(Cli):
         )
         return (
             f"{first}\nThen, in another shell on this server as this user, run this and paste it:\n"
-            f"  (umask 077; read -rsp 'Paste it: ' t; echo \"{key}=$t\" > {file})"
+            f"  (umask 077; printf 'Paste it: '; read -rs t; echo \"{key}=$t\" > {file})"
         )
 
     def env_args(self) -> list[str]:
