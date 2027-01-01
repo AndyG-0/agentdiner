@@ -31,6 +31,10 @@ differ from what `npm run check` makes.
 Running it for real needs the server (`/srv/claude-runner`, secrets, podman). The safe way in is
 `run-queue.sh --dry-run`; see "Operating it" in the manual.
 
+`scripts/test-install.sh` checks that a new install works, on an empty VM it creates and deletes. It follows the README and
+needs Lima and about two minutes, but no account. Run it after a change to setup, the install scripts, the image or the
+README's install steps, and before a stable release: `scripts/test-install.sh test`.
+
 ## Layout
 
 | Path | What lives there |
@@ -49,7 +53,7 @@ Running it for real needs the server (`/srv/claude-runner`, secrets, podman). Th
 | `examples/instance/` | An example of the private side: `config.toml` (settings), `repos.toml` (the allowlist with each repo's `test_cmd` and tools), `memory/`, task forms. |
 | `MAINTENANCE.md`, `STANDARDS.md` | Maintenance items and the standards bar, parsed by the runner. |
 | `docs/` | The manual, preview setup and the templates other repos copy (`docs/templates/`). |
-| `scripts/` | `validate.py`, `preview-lint.py`, `release.sh`, label and ruleset setup. |
+| `scripts/` | `validate.py`, `preview-lint.py`, `release.sh`, `test-install.sh`, label and ruleset setup. |
 
 ## Conventions
 
