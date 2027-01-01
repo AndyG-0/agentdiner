@@ -3828,6 +3828,7 @@ class AlreadyDoneTests(unittest.TestCase):
         self.commits = 0
         r.collect_agent_branch = lambda *a, **k: ("ref", self.commits, ["a.py"] if self.commits else [])
         r.touches_workflows = lambda *a: False
+        r.env_history = lambda *a: []
         self.issue = self.make(12)
         self.pr = {"number": 7, "url": "https://github.com/o/app/pull/7", "state": "CLOSED", "closedAt": "2026-12-20T00:00:00Z",
                    "headRefName": "agent/12-x", "author": {"login": "octo-bot"}}
