@@ -53,7 +53,15 @@ class Installed(test_hub.HubTest):
 
     def setUp(self) -> None:
         super().setUp()
-        self.enterContext(mock.patch.dict(os.environ, {"HOME": str(self.home / "user")}))
+        # git's maintenance runs on in the background after a fetch, and would write to .git while tearDown deletes it.
+        no_maintenance = {
+            "GIT_CONFIG_COUNT": "2",
+            "GIT_CONFIG_KEY_0": "maintenance.auto",
+            "GIT_CONFIG_VALUE_0": "false",
+            "GIT_CONFIG_KEY_1": "gc.auto",
+            "GIT_CONFIG_VALUE_1": "0",
+        }
+        self.enterContext(mock.patch.dict(os.environ, {"HOME": str(self.home / "user"), **no_maintenance}))
         self.app = self.lane / "app"
         (self.app / "runner/bin").mkdir(parents=True)
         (self.app / "runner/bin/build-image.sh").write_text(BUILD)
