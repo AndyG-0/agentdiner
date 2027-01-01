@@ -338,6 +338,7 @@ class Dashboard:
                     "runner.py",
                     "runners.py",
                     "names.py",
+                    "cq_contract.py",
                     "tasks.py",
                     "metrics.py",
                     "tool_problems.py",

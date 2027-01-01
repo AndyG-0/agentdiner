@@ -1,6 +1,7 @@
 """Unit tests for the previewer and the runner's preview plumbing. No container engine needed: the compose command
 is a fake that records its arguments, and health checks hit a local HTTP server.
 Run: python3 -m unittest discover -s runner/tests"""
+import ast
 import datetime as dt
 import http.server
 import importlib.util
@@ -703,7 +704,8 @@ class RunnerPreviewTests(unittest.TestCase):
         self.assertIsNone(previewer.check_request(req))
         self.assertTrue((self.spool / "requests/pv-o-app-7.bundle").stat().st_size > 0)
         self.assertEqual(oct((self.spool / "requests/pv-o-app-7.json").stat().st_mode & 0o777), "0o640")
-        for name in ("names.py", "runner.py", "previewer.py", "previewer.json", "install-previewer.sh", "claude-preview.path"):
+        for name in ("cq_contract.py", "names.py", "runner.py", "previewer.py", "previewer.json", "install-previewer.sh",
+                     "claude-preview.path"):
             self.assertTrue((self.spool / "code" / name).exists(), name)
         self.assertEqual(json.loads((self.spool / "code/previewer.json").read_text())["host"], "192.168.1.5")
         desc, args, body = self.r.writes[0]
@@ -893,6 +895,51 @@ class RunnerPreviewTests(unittest.TestCase):
         self.r.sync_previews()  # off: no comments, no requests
         self.assertEqual(self.r.writes, [])
         self.assertEqual(list((self.spool / "requests").iterdir()), [])
+
+    def previewer_from_spool(self) -> subprocess.CompletedProcess:
+        """What the systemd unit runs, from the shipped files only. Previews are off, so it stops right away."""
+        env = {"PATH": os.environ["PATH"], "CQ_SPOOL": str(self.spool), "CQ_PREVIEW_HOME": self.tmp.name}
+        return subprocess.run([sys.executable, "-I", str(self.spool / "code/previewer.py")], env=env, cwd="/",
+                              capture_output=True, text=True)
+
+    def test_shipped_previewer_has_its_imports(self):
+        """Every module a shipped file imports is the standard library's, PyYAML or shipped before that file."""
+        seen: set[str] = set()
+        for rel in runner.PREVIEW_CODE:
+            if not rel.endswith(".py"):
+                continue
+            tree = ast.parse((BIN.parent / rel).read_text())
+            # runner.py loads its other modules when it needs them, which it never does for the previewer
+            for node in tree.body if rel == "bin/runner.py" else ast.walk(tree):
+                if isinstance(node, ast.Import):
+                    names = [a.name for a in node.names]
+                elif isinstance(node, ast.ImportFrom):
+                    self.assertEqual(node.level, 0, rel)
+                    names = [node.module or ""]
+                else:
+                    continue
+                for name in {n.split(".")[0] for n in names} - sys.stdlib_module_names:
+                    if rel == "bin/previewer.py":
+                        self.assertIn(name, {"yaml", "cq_contract"})
+                    self.assertIn(name, seen | {"yaml"}, f"{rel} imports {name}")
+            seen.add(Path(rel).stem)
+        self.assertIn("previewer", seen)
+        self.assertIn("runner", seen)  # for one release: a previewer.py from before cq_contract.py imports it
+
+    def test_shipped_previewer_runs(self):
+        self.r.cfg["preview"] = {"enabled": False, "host": "", "spool": str(self.spool)}
+        self.r.sync_preview_code()
+        done = self.previewer_from_spool()
+        self.assertEqual(done.returncode, 0, done.stderr)
+        self.assertIn("previews are off", done.stderr)
+
+    def test_previewer_waits_for_its_module(self):
+        """A runner that started before cq_contract.py existed ships the new previewer.py without it."""
+        self.r.sync_preview_code()
+        (self.spool / "code/cq_contract.py").unlink()
+        done = self.previewer_from_spool()
+        self.assertEqual((done.returncode, done.stderr), (0, ""))
+        self.assertIn("on its next run", done.stdout)
 
     def test_off_reasons(self):
         self.assertIsNone(self.r.preview_off_reason("o/app"))

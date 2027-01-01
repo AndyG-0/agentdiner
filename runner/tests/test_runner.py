@@ -614,6 +614,9 @@ class CodeChangeTests(unittest.TestCase):
             self.assertTrue(r.code_changed())
             f.unlink()  # unreadable: no reason to stop
             self.assertFalse(r.code_changed())
+        f.write_text("new")
+        with mock.patch.object(runner, "CONTRACT_FILE", f):  # a module that runner.py loads
+            self.assertTrue(r.code_changed())
 
 
 if __name__ == "__main__":
