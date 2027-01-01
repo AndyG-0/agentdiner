@@ -9,6 +9,7 @@ state/hub/
   runners.json         the runners and the hashes of their tokens
   joins.json           join codes that nobody has used yet
   seen/NAME.json       the last request of a runner
+  code/                this code as a git bundle, for the workers
   jobs/NAME/KEY/       one job. `lock` is held by its lane: when that ends, the job is over, whatever its state
 """
 
@@ -30,9 +31,11 @@ import ssl
 import subprocess
 import threading
 import time
+import tomllib
 from pathlib import Path
-from typing import Any
+from typing import IO, Any
 
+import clis
 import mcp_servers
 import vault
 import wire as W
@@ -59,8 +62,10 @@ class Hub:
     """The files. The server and the lanes use them, each in its own process."""
 
     def __init__(self, state: Path):
-        self.folder = state / "hub"
-        for d in (self.folder, self.folder / "seen", self.folder / "jobs"):
+        self.state, self.folder = state, state / "hub"
+        self.listening = self.folder / "listening"  # made by hub_service.py when it takes connections
+        self.app, self.config = state.parent / "app", state.parent / "queue/config.toml"
+        for d in (self.folder, *(self.folder / name for name in ("seen", "jobs", "code"))):
             d.mkdir(mode=0o700, exist_ok=True)
 
     # ---- who may connect -----------------------------------------------------------------------------
@@ -147,6 +152,61 @@ class Hub:
         """`at`: when it was last heard of (0: never), and what it said about itself."""
         return {"at": 0, **(W.read_json(self.folder / "seen" / f"{name}.json") or {})}
 
+    def away(self, name: str) -> str:
+        """Why a runner can't get work now, or ""."""
+        if name not in self.names():
+            return "not set up"
+        seen = self.seen(name)
+        if time.time() - seen["at"] > W.ONLINE_S:
+            return "offline"
+        if seen.get("problem"):
+            return f"can't update: {seen['problem']}"
+        if seen.get("protocol") != W.PROTOCOL:
+            return "on another version"
+        if (version := self.version()) and seen.get("version") != version:
+            return "updating"
+        return ""
+
+    def lane_runs(self, name: str) -> bool:
+        """Whether the runner's process for it is there (Runner.lane_lock())."""
+        try:
+            with open(self.state / f"lane-{name}.lock") as lock:
+                fcntl.flock(lock, fcntl.LOCK_SH | fcntl.LOCK_NB)
+        except BlockingIOError:
+            return True
+        except FileNotFoundError:
+            pass
+        return False
+
+    # ---- the version that all have -------------------------------------------------------------------
+    def version(self) -> str:
+        """Of this machine. "" if the code isn't a checkout: then nobody can follow it, and nothing is compared."""
+        commit = W.commit_of(self.app)
+        return W.version_of(commit, self.settings()) if commit else ""
+
+    def settings(self) -> str:
+        """The part of config.toml that a worker needs, for its image and its logins. Nothing else leaves this machine."""
+        try:
+            return image_settings(tomllib.loads(self.config.read_text()))
+        except (OSError, ValueError) as e:
+            raise HubError(f"config.toml can't be read: {e}") from None
+
+    def code(self) -> IO[bytes]:
+        """The code that is checked out here, with its history, as a git bundle."""
+        commit = W.commit_of(self.app)
+        bundle = self.folder / "code" / f"{commit}.bundle"
+        with vault.locked(self.folder / ".code.lock"):
+            if not bundle.exists():
+                for old in bundle.parent.iterdir():
+                    old.unlink()
+                new = bundle.with_suffix(".new")
+                cmd = ["git", "-C", str(self.app), "bundle", "create", "--quiet", str(new), "HEAD"]
+                made = subprocess.run(cmd, capture_output=True, text=True)
+                if made.returncode:
+                    raise HubError(f"git made no bundle of the code: {made.stderr[-300:]}")
+                new.replace(bundle)
+            return open(bundle, "rb")
+
     # ---- jobs ----------------------------------------------------------------------------------------
     def jobs(self, name: str) -> Path:
         return self.folder / "jobs" / name
@@ -185,6 +245,27 @@ class Hub:
         job = W.read_json(folder / "job.json") or {}
         files = secrets_of(job["id"]) if job.get("servers") else {}
         return {"allowed": W.read_json(folder / "allowed.json") or [], "files": files}
+
+
+def image_settings(cfg: dict) -> str:
+    """As a config.toml, always written in the same way: its hash is a part of the version."""
+    routing = clis.routing
+    cfg = routing.fill_old(cfg)
+    lines = ["# From the hub. Changes here are lost."]
+    for name, setup in sorted(routing.setups(cfg).items()):
+        lines += [f"[cli.{_toml(name)}]", f"enabled = {_toml(setup.enabled)}", f"auth = {_toml(setup.auth)}",
+                  f"version = {_toml(setup.version)}"]  # fmt: skip
+    lines += ["[container]", f"image = {_toml(cfg['claude']['image'])}", f"extras = {_toml(routing.extras(cfg))}"]
+    return "\n".join(lines) + "\n"
+
+
+def printable(text: object) -> str:
+    """What a worker says ends up in a terminal and on the dashboard."""
+    return "".join(c if c.isprintable() else " " for c in str(text or ""))
+
+
+def _toml(value: object) -> str:
+    return json.dumps(value, ensure_ascii=False)  # the same for strings, lists of them, true and false
 
 
 def secrets_of(task: str) -> dict[str, str]:
@@ -262,12 +343,21 @@ class Handler(http.server.BaseHTTPRequestHandler):
             said = self.json(W.SMALL_MAX)
             hub.saw(
                 name,
-                {k: str(said.get(k) or "")[:100] for k in ("version", "boot")} | {"protocol": said.get("protocol")},
+                {k: printable(said.get(k))[:300] for k in ("version", "boot", "problem")}
+                | {"protocol": said.get("protocol")},
             )
-            if said.get("protocol") != W.PROTOCOL:
-                raise W.Refused(409, "the worker and the hub have different versions")
-            return self.answer(hub.next_job(name, str(said.get("boot"))))
+            job = hub.next_job(name, str(said.get("boot"))) if said.get("protocol") == W.PROTOCOL else None
+            if not job and hub.away(name) and not (said.get("protocol") == W.PROTOCOL and hub.lane_runs(name)):
+                # Not in the middle of a task: its next job would have to wait for the new image.
+                raise W.Refused(W.ANOTHER_VERSION, "the worker and the hub have different versions")
+            return self.answer(job)
         hub.saw(name)
+        if (method, parts) == ("GET", ["version"]):
+            commit, settings = W.commit_of(hub.app), hub.settings()
+            return self.answer({"version": W.version_of(commit, settings), "commit": commit, "settings": settings})
+        if (method, parts) == ("GET", ["code"]):
+            with hub.code() as f:
+                return self.send(f)
         if len(parts) != 3 or parts[0] != "jobs" or (method, parts[2]) not in self.JOB:
             raise W.Refused(404, "no such address")
         folder = hub.job(name, parts[1])
@@ -318,10 +408,13 @@ class Handler(http.server.BaseHTTPRequestHandler):
     # ---- a job's requests ----------------------------------------------------------------------------
     def give_input(self, folder: Path, most: int) -> None:
         with open(folder / "input", "rb") as f:
-            self.send_response(200)
-            self.send_header("Content-Length", str(os.fstat(f.fileno()).st_size))
-            self.end_headers()
-            shutil.copyfileobj(f, self.wfile, 1 << 20)
+            self.send(f)
+
+    def send(self, f: IO[bytes]) -> None:
+        self.send_response(200)
+        self.send_header("Content-Length", str(os.fstat(f.fileno()).st_size))
+        self.end_headers()
+        shutil.copyfileobj(f, self.wfile, 1 << 20)
 
     def beat(self, folder: Path, most: int) -> None:
         W.write_json(folder / "beat.json", self.json(most))

@@ -237,6 +237,7 @@ class Worker:
         self.token = login.pop("token")
         self.address = W.Address(**login)
         self.boot = secrets.token_hex(8)
+        self.problem = ""  # why it can't get the hub's version, for the hub to show
         self.stop = threading.Event()
         self.local = X.LocalExecutor(self.work, home / "secrets", LABEL, run, env, lambda name: None)
 
@@ -252,7 +253,8 @@ class Worker:
 
     def once(self) -> bool:
         """Ask for a job and do it. False if there was none."""
-        got = self.call("POST", "/next", {"protocol": W.PROTOCOL, "version": self.version, "boot": self.boot})
+        said = {"protocol": W.PROTOCOL, "version": self.version, "boot": self.boot, "problem": self.problem}
+        got = self.call("POST", "/next", said)
         if not got:
             return False
         try:
@@ -270,12 +272,29 @@ class Worker:
             self.call("POST", f"/jobs/{got['key']}/done", {"error": error})
         return True
 
+    def outdated(self, why: str) -> str:
+        """The hub has another version. Gives the problem, if there still is one: see worker_service.py."""
+        return why
+
+    def clean_up(self) -> None:
+        """What a crash left."""
+        self.remove_containers()
+        for old in self.work.iterdir():
+            with contextlib.suppress(RuntimeError):
+                shutil.rmtree(mcp_servers.runs_folder() / old.name, ignore_errors=True)
+            shutil.rmtree(old, ignore_errors=True)
+
     def loop(self) -> None:
-        self.remove_containers()  # from before a crash
+        self.clean_up()
         said = ""
         while not self.stop.is_set():
             try:
-                busy, problem = self.once(), ""
+                try:
+                    busy, problem = self.once(), ""
+                except W.Refused as e:
+                    if e.status != W.ANOTHER_VERSION:
+                        raise
+                    busy, problem = False, self.outdated(str(e))
             except (W.Down, W.Refused) as e:
                 busy, problem = False, str(e)
             except Exception as e:  # noqa: BLE001  (the next one may work)

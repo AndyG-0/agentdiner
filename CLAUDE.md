@@ -43,6 +43,7 @@ README's install steps. `install-test.yml` runs it on PRs that change those, and
 | `runner/bin/tasks.py`, `metrics.py`, `tool_problems.py`, `mcp_servers.py`, `mcp_oauth.py`, `vault.py` | Modules the runner (and dashboard) load by file path. |
 | `runner/bin/clis/` | One adapter per agent CLI. `base.py` says what each has to do and describes the message form that every reader uses. |
 | `runner/bin/dashboard.py`, `api.py`, `dashboard_tasks.py`, `dashboard_metrics.py`, `openapi.json` | The dashboard server and its `/api/v1`. |
+| `runner/bin/hub.py`, `hub_service.py`, `remote.py`, `wire.py`, `worker.py`, `worker_service.py` | Other machines as runners: the hub's side, what both share, the worker's side. |
 | `runner/bin/previewer.py`, `cq-gate.py` | Preview stacks, run as the `claude-preview` user. |
 | `runner/bin/*.sh` | Entry point (`run-queue.sh`), image build, installers, task-store migrations. |
 | `runner/container/` | The agent image (`Containerfile`), its deny/allow `settings.json`, and tools baked into it. |

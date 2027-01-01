@@ -1,0 +1,19 @@
+[Unit]
+Description=agentdiner runner, the part that gives work to %i
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+# agent-hub.service starts it. Unlike agentdiner.service it updates nothing first: that one does it for all.
+Type=oneshot
+Environment=CLAUDE_RUNNER_HOME=/srv/claude-runner
+UnsetEnvironment=ANTHROPIC_API_KEY GH_TOKEN GITHUB_TOKEN CLAUDE_CODE_OAUTH_TOKEN
+ExecStart=/usr/bin/python3 /srv/claude-runner/app/runner/bin/runner.py --home /srv/claude-runner --lane %i
+# What it runs on this machine: security scans and the like.
+ExecStopPost=/bin/sh -c 'podman ps -q --filter name=^cq- --filter label=agentdiner.lane=%i | xargs -r podman rm -f'
+TimeoutStartSec=12h
+TimeoutStopSec=60
+Nice=15
+IOSchedulingClass=idle
+CPUWeight=20
+MemoryMax=2G

@@ -1,0 +1,24 @@
+[Unit]
+Description=agentdiner worker (runs the tasks that its hub, another machine, has for it)
+After=network-online.target
+Wants=network-online.target
+StartLimitIntervalSec=0
+
+[Service]
+Environment=CLAUDE_RUNNER_HOME=/srv/claude-runner
+UnsetEnvironment=ANTHROPIC_API_KEY GH_TOKEN GITHUB_TOKEN CLAUDE_CODE_OAUTH_TOKEN
+ExecStart=/usr/bin/python3 /srv/claude-runner/app/runner/bin/worker_service.py
+ExecStopPost=/bin/sh -c 'podman ps -q --filter label=agentdiner.lane=worker | xargs -r podman rm -f'
+# It exits after it got another version from the hub.
+Restart=always
+RestartSec=5
+# 78 = it hasn't joined a hub: run `agentdiner worker join`
+RestartPreventExitStatus=78
+TimeoutStopSec=60
+Nice=15
+IOSchedulingClass=idle
+CPUWeight=20
+MemoryMax=2G
+
+[Install]
+WantedBy=default.target

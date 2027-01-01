@@ -15,6 +15,8 @@ does and how to operate it; this file says where things live, how they talk, and
 | Metrics | `runner/bin/metrics.py` (write), `tool_problems.py` (the commands a run couldn't use), `egress.py` (reads the addresses it asked for), `dashboard_metrics.py` (read) | loaded by the runner / the dashboard | `state/metrics.db`: what each Claude run used and what came of it. |
 | MCP servers | `runner/bin/mcp_servers.py`, `mcp_oauth.py`, `vault.py` | loaded by the runner and the dashboard | Which MCP servers a run gets, their encrypted secrets (`systemd-creds`), OAuth sign-in. |
 | Executor | `runner/bin/executor.py` | loaded by the runner | Runs a task's containers from a description of the job: the agent, and the clean re-run of a repo's tests. Podman, the egress gate and the CLI's login are here; what to run and what comes of it is the runner's. |
+| Hub | `runner/bin/hub.py`, `hub_service.py`; `remote.py` is the executor for a lane whose runner is elsewhere | `claude-runner`, `agent-hub.service`, only with `[hub]` in `local.toml` | HTTPS server that workers ask for jobs, code and settings, with a pinned self-signed certificate (`wire.py`). Starts `agentdiner-lane@NAME.service`, the runner's process for that worker. |
+| Worker | `runner/bin/worker.py`, `worker_service.py` | its own user on another machine, `agentdiner-worker.service` | Fetches jobs from the hub and runs them with `executor.py`. Keeps itself at the hub's commit and image settings. Has a login for the agent CLI, never a GitHub token. |
 | Agent | `runner/container/` | one rootless Podman container per task, as the image's `node` user | `claude -p` with no GitHub credential. Sees only `/work` (the clone), `/out` (result), `/cfg` (read-only settings and prompt), a kept session home at `/claude` when the task has one, and, for MCP, `/mcp-auth`. |
 | Dashboard | `runner/bin/dashboard.py`, `api.py`, `dashboard_tasks.py`; UI in `runner/dashboard-app/`, built into `runner/bin/dashboard-ui/dist/` | `claude-runner`, `agent-dashboard.service` | Web page and `/api/v1` on the LAN. Reads state and logs; its buttons write request files or start `agentdiner`, `agent-actions` (`runner.py --pr-actions`) or `agent-chat` (`runner.py --chat`). |
 | Previewer | `runner/bin/previewer.py`, `cq-gate.py` | `claude-preview`, a separate user with no GitHub token | Builds and runs per-PR preview stacks and edge copies with `podman compose`. |
@@ -24,6 +26,7 @@ does and how to operate it; this file says where things live, how they talk, and
 ### How they talk
 
 ```
+worker_service.py (other machine) ─► HTTPS ─► hub_service.py ◄─ state/hub/ ─► runner.py --lane NAME
 systemd timer ─► run-queue.sh ─► update queue/ and app/ ─► build-image.sh --if-changed ─► runner.py
 runner.py ─► gh / git (bot token) ─────────────────────────────────────────► GitHub
 runner.py ─► podman run (agent image) ─► /out/result.json + commits in /work ─► runner.py
@@ -49,7 +52,7 @@ dashboard.py ─► state/*.json, state/*.db, logs/ (read) ; request files, syst
 | `/srv/claude-runner/work/<task>/` | The task's clone (mounted as `/work`), its `/out`, the clean test re-run checkouts, kept session homes. |
 | `/srv/claude-runner/logs/` | Per-run logs: the rendered prompt, `podman-cmd.txt`, `stream.jsonl`, `claude.json`, `verify.log`. |
 | `/srv/claude-runner/secrets/` | Tokens (`gh-bot.env`, `gh-bot-workflow.env`, `claude.env` or `claude-api.env`) and encrypted MCP secrets. Never mounted into a container. |
-| `/srv/claude-runner/local.toml` | Server-only settings kept out of git (`[preview] host`, `[self] channel`). |
+| `/srv/claude-runner/local.toml` | Server-only settings kept out of git (`[preview] host`, `[hub]`, `[self] channel`). |
 | `runner-data` branch | `RUN_LOG.md`, research write-ups, dream journals, the standards scorecard, `tasks.jsonl` backups. |
 
 ## Boundaries

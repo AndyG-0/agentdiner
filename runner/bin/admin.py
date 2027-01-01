@@ -4,6 +4,8 @@ setup     asks what it needs and installs everything. Safe to run again: it goes
 doctor    checks the installation and says what to do about each problem.
 update    gets the newest code of the release channel now, and rebuilds and restarts what changed.
 rollback  puts an earlier version back and holds the code there, until the next `update`.
+runner    on the server: adds, lists and removes other machines that do its work.
+worker    on such a machine: joins the server (the hub). From then on the hub decides which version it runs.
 
 The runner updates itself before every run (run-queue.sh). While the file <home>/state/app-pin is there, it doesn't.
 """
@@ -27,6 +29,7 @@ import sqlite3
 import subprocess
 import sys
 import tempfile
+import time
 import tomllib
 from collections.abc import Callable, Iterator
 from functools import partial
@@ -35,14 +38,20 @@ from typing import Any
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import clis  # noqa: E402  (next to this file)
+import hub as H  # noqa: E402
+import hub_service  # noqa: E402
 import runner as _runner  # noqa: E402
 import tasks  # noqa: E402
+import wire as W  # noqa: E402
+import worker as K  # noqa: E402
 
 R: Any = _runner  # not type-checked yet (mypy.ini)
 APP = Path(__file__).resolve().parents[2]
 UNIT_HOME = "/srv/claude-runner"  # the home that the files in runner/systemd/ are written for
 UNITS = ("agentdiner.service", "agentdiner.timer")
 DASHBOARD_UNITS = ("agent-dashboard.service", "agent-actions.service", "agent-chat.service")
+HUB_UNITS = ("agent-hub.service", "agentdiner-lane@.service")
+WORKER_UNIT = "agentdiner-worker.service"
 OLD_UNITS = ("claude-queue.timer", "claude-dashboard.service")  # from before the rename
 POWERFUL_GROUPS = {"root", "sudo", "wheel", "admin", "docker", "lxd", "libvirt"}
 PODMAN_MIN = (4, 3)  # --userns=keep-id:uid=...,gid=...
@@ -101,8 +110,8 @@ def load_toml(path: Path) -> dict:
 
 
 # ---- the server ---------------------------------------------------------------------------------------------------
-def system_checks(need_gb: int) -> list[Check]:
-    """What has to be there before anything is installed."""
+def system_checks(need_gb: int, worker: bool = False) -> list[Check]:
+    """What has to be there before anything is installed. A `worker` never talks to GitHub."""
     if platform.system() != "Linux":
         return [fail(f"this is {platform.system()}; the runner needs Linux with systemd")]
     if os.getuid() == 0:
@@ -126,7 +135,7 @@ def system_checks(need_gb: int) -> list[Check]:
         out.append(fail(f"{user} has no range in {' and '.join(missing)}", hint))
     if sh("git", "--version").returncode:
         out.append(fail("git is not installed"))
-    out += [_gh_check(), *_podman_checks(need_gb)]
+    out += [*([] if worker else [_gh_check()]), *_podman_checks(need_gb)]
     return out
 
 
@@ -296,21 +305,41 @@ class Server:
         """The installed units that aren't those of the code that is checked out."""
         return [
             u
-            for u in (*UNITS, *DASHBOARD_UNITS)
+            for u in (*UNITS, *DASHBOARD_UNITS, *HUB_UNITS, WORKER_UNIT)
             if (self.units / u).exists()
             and (self.app / "runner/systemd" / u).exists()  # not in a version from before the rename
             and (self.units / u).read_text() != self.unit_text(u)
         ]
 
-    def refresh(self) -> None:
-        """After the code changed: the units and the dashboard. The runner is started anew by its timer."""
-        stale = self.stale_units()
-        for unit in stale:
+    def install_units(self, *units: str) -> None:
+        self.units.mkdir(parents=True, exist_ok=True)
+        for unit in units:
             (self.units / unit).write_text(self.unit_text(unit))
+        self.systemctl("daemon-reload")
+
+    def renew_units(self) -> bool:
+        """Whether there was one to renew."""
+        stale = self.stale_units()
         if stale:
-            self.systemctl("daemon-reload")
-        if self.on("agent-dashboard.service"):
-            self.systemctl("restart", "agent-dashboard.service")
+            self.install_units(*stale)
+        return bool(stale)
+
+    def refresh(self) -> None:
+        """After the code changed: the units and the services. The runner is started anew by its timer."""
+        self.renew_units()
+        for unit in ("agent-dashboard.service", "agent-hub.service"):
+            if self.on(unit):
+                self.systemctl("restart", unit)
+
+    def link(self) -> None:
+        """The command, where the user's shell finds it."""
+        link = Path.home() / ".local/bin/agentdiner"
+        if not link.exists() and not link.is_symlink():
+            link.parent.mkdir(parents=True, exist_ok=True)
+            link.symlink_to(self.app / "agentdiner")
+
+    def is_worker(self) -> bool:
+        return (self.secrets / K.LOGIN_FILE).exists()
 
 
 # ---- doctor ---------------------------------------------------------------------------------------------------------
@@ -404,6 +433,8 @@ def image_check(s: Server) -> Check:
     p = sh("bash", APP / "runner/bin/build-image.sh", "--check", env=R.clean_env(**s.env))
     if p.returncode == 3:
         hint = "The next run builds it. To do it now: agentdiner update"
+        if s.is_worker():
+            hint = f"The worker builds it by itself. See: journalctl --user -u {WORKER_UNIT}"
         return warn("the agent's image is missing or out of date", hint)
     return fail("can't check the agent's image", p.stderr.strip()[-300:]) if p.returncode else ok("the agent's image")
 
@@ -427,6 +458,11 @@ def service_checks(s: Server) -> list[Check]:
         out.append(fail("the dashboard isn't running", "See: journalctl --user -u agent-dashboard"))
     else:
         out.append(ok("the dashboard runs"))
+    if s.config().get("hub"):
+        if s.systemctl("is-active", "agent-hub.service") == "active":
+            out.append(ok("the hub for the other runners runs"))
+        else:
+            out.append(fail("the hub for the other runners isn't running", "See: journalctl --user -u agent-hub"))
     if (result := s.systemctl("show", "agentdiner.service", "-p", "Result", "--value")) not in ("", "success"):
         out.append(fail(f"the last run ended with: {result}", "See: journalctl --user -u agentdiner"))
     today = dt.datetime.now(dt.UTC).date()
@@ -461,6 +497,9 @@ def hider(s: Server, cfg: dict) -> Callable[[str], str]:
     gh, preview = cfg.get("github", {}), cfg.get("preview", {})
     names = [(gh.get("queue_repo"), "<queue repo>"), (gh.get("owner"), "<owner>"), (gh.get("bot"), "<bot>")]
     names += [(preview.get("host"), "<address>"), (preview.get("link_host"), "<host name>")]
+    names += [(cfg.get("hub", {}).get("host"), "<address>")]
+    if s.is_worker():
+        names += [((W.read_json(s.secrets / K.LOGIN_FILE) or {}).get("host"), "<hub>")]
     names += [(getpass.getuser(), "<user>"), (socket.gethostname(), "<host name>")]
     for i, repo in enumerate(s.repos(), 1):
         names += [(repo, f"<repo {i}>"), (repo.partition("/")[2], f"<repo {i}>")]
@@ -476,12 +515,20 @@ def hider(s: Server, cfg: dict) -> Callable[[str], str]:
 
 
 def doctor(s: Server, public: bool = False) -> int:
-    checks = system_checks(LOW_DISK_GB)
+    checks = system_checks(LOW_DISK_GB, s.is_worker())
     cfg: dict = {}
-    if not s.state.is_dir() or not (s.queue / "config.toml").exists():
-        checks.append(fail(f"agentdiner is not set up in {s.home}", "Run: agentdiner setup"))
-    else:
+    if s.is_worker():
         parts: list[Callable[[], list[Check]]] = [
+            lambda: secret_checks(s),
+            lambda: worker_checks(s),
+            lambda: login_checks(s, cfg),
+            lambda: [image_check(s)],
+        ]
+    elif not s.state.is_dir() or not (s.queue / "config.toml").exists():
+        checks.append(fail(f"agentdiner is not set up in {s.home}", "Run: agentdiner setup"))
+        parts = []
+    else:
+        parts = [
             lambda: config_checks(s),
             lambda: code_checks(s, cfg),
             lambda: secret_checks(s),
@@ -491,16 +538,16 @@ def doctor(s: Server, public: bool = False) -> int:
             lambda: store_checks(s, cfg),
             lambda: service_checks(s),
         ]
+    try:
+        cfg = s.config() if parts else {}
+    except Stop as e:
+        checks.append(fail(str(e)))
+        parts = []
+    for part in parts:
         try:
-            cfg = s.config()
-        except Stop as e:
-            checks.append(fail(str(e)))
-            parts = []
-        for part in parts:
-            try:
-                checks += part()
-            except Exception as e:  # noqa: BLE001  (one broken check must not hide the others)
-                checks.append(fail(f"a check broke: {type(e).__name__}: {e}"))
+            checks += part()
+        except Exception as e:  # noqa: BLE001  (one broken check must not hide the others)
+            checks.append(fail(f"a check broke: {type(e).__name__}: {e}"))
     hide: Callable[[str], str] = str
     if public:
         try:
@@ -915,10 +962,7 @@ class Setup:
             raise Stop("the dry run failed: see above. Run setup again once it is fixed")
         if s.script("install.sh", repo, "--enable-timer"):
             raise Stop("the timer can't be turned on: see above")
-        link = Path.home() / ".local/bin/agentdiner"
-        if not link.exists() and not link.is_symlink():
-            link.parent.mkdir(parents=True, exist_ok=True)
-            link.symlink_to(s.app / "agentdiner")
+        s.link()
 
     def last_words(self) -> str:
         paused = (self.s.home / "PAUSE").exists()
@@ -976,6 +1020,165 @@ def write_secret(path: Path, text: str) -> None:
         f.write(text)
 
 
+# ---- more runners -----------------------------------------------------------------------------------------------------
+HUB_START_S = 15
+
+
+def runner_add(s: Server, name: str, host: str, port: int) -> int:
+    """On the server: what a machine needs to join it. The first time, this also starts the hub."""
+    if s.is_worker():
+        raise Stop("this machine is a worker itself. Run this on the server that it belongs to")
+    if not W.RUNNER_NAME.fullmatch(name) or name == R.LOCAL_LANE:
+        raise Stop("a runner's name has lower-case letters, digits and -, at most 32, and isn't `local`")
+    if port and not 1024 <= port <= 65535:
+        raise Stop("--port must be a number from 1024 to 65535")
+    local, cfg = s.home / "local.toml", s.config()
+    if "hub" in load_toml(local):
+        if host or port:
+            raise Stop(f"the hub has an address already. Change it in {local}: the runners then have to join again")
+    else:
+        host = host or cfg.get("preview", {}).get("host") or own_address()
+        if not R.IPV4.fullmatch(host):
+            raise Stop("this server's address isn't known. Add it: --host <its address in your network>")
+        before = local.read_text().rstrip() + "\n\n" if local.exists() else ""
+        local.write_text(
+            f"{before}[hub]  # where the other runners connect\n"
+            f"host = {toml(host)}\nport = {port or hub_service.PORT}\n"
+        )
+    where = hub_service.address(s.home)
+    if not where:
+        raise Stop(f"[hub] in {local} has no usable host")
+    hub = H.Hub(s.state)
+    try:
+        hub.fingerprint()  # makes the certificate
+        hub.listening.unlink(missing_ok=True)
+        s.install_units(*HUB_UNITS)
+        s.systemctl("enable", "agent-hub.service")
+        s.systemctl("restart", "agent-hub.service")
+        # Not by connecting to it: the firewall rules in the manual keep this user off the network's addresses.
+        until = time.monotonic() + HUB_START_S
+        while not hub.listening.exists():
+            if time.monotonic() >= until:
+                raise Stop("the hub doesn't start. See: journalctl --user -u agent-hub")
+            time.sleep(0.2)
+        code = hub.invite(name, *where)
+    except H.HubError as e:
+        raise Stop(str(e)) from None
+    label_for(s, cfg, name)
+    print(f"On {name}, as its own user for this (the manual says how), within 15 minutes:\n")
+    print(f"  agentdiner worker join {code}\n")
+    print("The code works once. Whoever has it can take part in your tasks, so don't post it anywhere.")
+    print("Afterwards `agentdiner runner list` shows whether it is ready.")
+    return 0
+
+
+def label_for(s: Server, cfg: dict, name: str) -> None:
+    """The label that gives an issue to this runner. Tasks that are kept here need none made."""
+    repo = cfg.get("github", {}).get("queue_repo")
+    if not repo or tasks.active_store(s.state) == "local":
+        return
+    label, about = f"{R.RUNNER_LABEL}{name}", f"Only the runner {name} works on this"
+    fields = [f"name={label}", "color=c5def5", f"description={about}"]
+    _, problem = s.api("-X", "POST", f"repos/{repo}/labels", *(x for f in fields for x in ("-f", f)))
+    if problem and "already_exists" not in problem:
+        print(f"The label {label} can't be made ({problem}). You need it only to give {name} a certain task.\n")
+
+
+def runner_list(s: Server) -> int:
+    names = H.Hub(s.state).names() if (s.state / "hub").is_dir() else []
+    if not names:
+        print("There is only this server. To add another machine: agentdiner runner add <name>")
+        return 0
+    hub = H.Hub(s.state)
+    for name in names:
+        at, away = hub.seen(name)["at"], hub.away(name)
+        state = "working on a task" if not away and hub.jobs(name).is_dir() and any(hub.jobs(name).iterdir()) else ""
+        seen = f", last seen {dt.datetime.fromtimestamp(at):%Y-%m-%d %H:%M}" if away == "offline" and at else ""
+        print(f"{name:<20} {away or state or 'ready'}{seen}")
+    return 0
+
+
+def runner_remove(s: Server, name: str) -> int:
+    if not (s.state / "hub").is_dir() or not H.Hub(s.state).remove(name):
+        raise Stop(f"there is no runner {name!r}: see `agentdiner runner list`")
+    print(f"{name} can't connect any more. If it was working on a task, that goes back to the queue.")
+    print(f"On {name}: systemctl --user disable --now {WORKER_UNIT}")
+    return 0
+
+
+def worker_join(s: Server, code: str) -> int:
+    """On a machine that is to do a server's work."""
+    if s.token() or (s.queue / ".git").exists():
+        raise Stop(f"{s.home} is a server already. A worker needs a user and a folder of its own")
+    if not s.commit():
+        raise Stop(f"{s.app} is no git checkout of agentdiner. Clone it there first, as the manual says")
+    try:
+        address, _ = W.read_join_code(code)
+    except ValueError as e:
+        raise Stop(str(e)) from None
+    step("This machine")
+    if not show(system_checks(FIRST_BUILD_GB, worker=True)):
+        raise Stop("fix what failed, then run it again with the same code. After 15 minutes you need a new one")
+    step("The hub")
+    for folder in (s.state, s.secrets, s.queue, s.home / "work"):
+        folder.mkdir(mode=0o700, exist_ok=True)
+    s.secrets.chmod(0o700)
+    try:
+        name = K.join(s.home, code)
+        token = W.read_json(s.secrets / K.LOGIN_FILE)["token"]
+        (s.queue / "config.toml").write_text(W.call(address, token, "GET", "/version")["settings"])
+    except W.Refused as e:
+        raise Stop(f"the hub refused: {e}. Get a new code there: agentdiner runner add <name>") from None
+    except W.Down as e:
+        raise Stop(f"the hub at {address.host}:{address.port} doesn't answer: {e}") from None
+    print(f"It is the runner {name} now. The hub decides which code and image it runs.")
+    s.link()
+    step("The agents' logins")
+    later = []
+    for cli_name, setup in clis.routing.setups(s.config()).items():
+        if setup.enabled and cli_name in clis.CLIS:
+            cli, key = clis.CLIS[cli_name], setup.auth == clis.routing.API_KEY
+            if problem := cli.login_problem(s.secrets, key):
+                later.append(f"{problem}\n{cli.login_help(s.secrets, key)}")
+            else:
+                print(f"{cli.label} has a login.")
+    s.install_units(WORKER_UNIT)
+    s.systemctl("enable", WORKER_UNIT)
+    s.systemctl("restart", WORKER_UNIT)
+    if s.systemctl("is-active", WORKER_UNIT) != "active":
+        raise Stop(f"the worker doesn't start. See: journalctl --user -u {WORKER_UNIT}")
+    if later:
+        print(
+            "This machine needs its own logins, of the same accounts. Until then the hub sends its tasks elsewhere.\n"
+        )
+        print("\n\n".join(later))
+        print(f"\nAfterwards: systemctl --user restart {WORKER_UNIT}")
+    step("The rest goes by itself")
+    print("It gets the hub's version and builds the agent's image, which takes a while the first time. To watch it:")
+    print(f"  journalctl --user -u {WORKER_UNIT} -f")
+    print("`agentdiner doctor` checks this machine, and `agentdiner runner list` on the server shows when it is ready.")
+    return 0
+
+
+def worker_checks(s: Server) -> list[Check]:
+    out = []
+    if s.stale_units():
+        out.append(warn(f"not the current version of: {WORKER_UNIT}", f"Run: systemctl --user restart {WORKER_UNIT}"))
+    if s.systemctl("is-active", WORKER_UNIT) == "active":
+        out.append(ok("the worker runs"))
+    else:
+        out.append(fail("the worker isn't running", f"See: journalctl --user -u {WORKER_UNIT}"))
+    login = W.read_json(s.secrets / K.LOGIN_FILE) or {}
+    token = login.pop("token", "")
+    try:
+        W.call(W.Address(**login), token, "GET", "/version", timeout=10)
+        out.append(ok("the hub answers"))
+    except (W.Down, W.Refused) as e:
+        hint = "Is the server on, and does a firewall here or there block it?" if isinstance(e, W.Down) else ""
+        out.append(fail(f"the hub at {login['host']}:{login['port']}: {e}", hint))
+    return out
+
+
 # ---- the command ------------------------------------------------------------------------------------------------------
 def default_home() -> Path:
     """Where the server's files are: the folder around the checkout in <home>/app."""
@@ -995,6 +1198,17 @@ def main(argv: list[str] | None = None) -> int:
     p = sub.add_parser("rollback", help="go back to the version before, and stay there")
     p.add_argument("ref", nargs="?", default="", help="a tag or commit, instead of the version before")
     p.add_argument("--old-install", action="store_true", help="go back to the claude-queue services on this server")
+    p = sub.add_parser("runner", help="on the server: other machines that do its work")
+    more = p.add_subparsers(dest="action", required=True)
+    p = more.add_parser("add", help="get a join code for a machine")
+    p.add_argument("name", help="what to call it, like big-pc")
+    p.add_argument("--host", default="", help="this server's address in your network, if it isn't the dashboard's")
+    p.add_argument("--port", type=int, default=0, help=f"where it listens for the others ({hub_service.PORT})")
+    more.add_parser("list", help="show them, and whether they are there")
+    more.add_parser("remove", help="shut one out").add_argument("name")
+    p = sub.add_parser("worker", help="on such a machine")
+    more = p.add_subparsers(dest="action", required=True)
+    more.add_parser("join", help="take part in a server's work").add_argument("code", help="from agentdiner runner add")
     args = ap.parse_args(argv)
     s = Server(default_home().resolve())
     try:
@@ -1002,10 +1216,18 @@ def main(argv: list[str] | None = None) -> int:
             return Setup(s).run()
         if args.command == "doctor":
             return doctor(s, args.public)
+        if args.command == "worker":
+            return worker_join(s, args.code)
         if not s.state.is_dir():
             raise Stop(f"agentdiner is not set up in {s.home}")
         if args.command == "login":
             return login(s, args.cli)
+        if args.command == "runner":
+            if args.action == "add":
+                return runner_add(s, args.name, args.host, args.port)
+            return runner_list(s) if args.action == "list" else runner_remove(s, args.name)
+        if s.is_worker():
+            raise Stop("the hub decides which version this machine runs: update or roll back there")
         if args.command == "update":
             return update(s, args.then_hold)
         return old_install(s) if args.old_install else rollback(s, args.ref)

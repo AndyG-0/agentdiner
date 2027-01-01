@@ -82,6 +82,7 @@ This installs the newest release, and the server then follows the releases. To g
 | `agentdiner doctor` | Checks the installation and says how to fix each problem |
 | `agentdiner update` | Gets the newest version now. The runner also updates itself before each run |
 | `agentdiner rollback` | Goes back to the version before and stays there until the next `update` |
+| `agentdiner runner add <name>` | Lets [another machine](docs/manual.md#more-runners) work on your tasks too |
 
 ## Documentation
 
