@@ -32,7 +32,7 @@ const AT = "2026-01-05T10:00:00+00:00";
 
 export const cli = (some: Partial<Schemas["Cli"]> = {}): Schemas["Cli"] => ({
   name: "claude", label: "Claude", tested: true, state: "ready", until: "", reason: "", auth: "subscription", model: "opus", version: "2.1.348",
-  cap: null, spent: null, limits: null, ...some,
+  cap: null, spent: null, limits: null, tests: [], ...some,
 });
 
 export const status = (some: Partial<Schemas["Status"]> = {}): Schemas["Status"] => ({
@@ -77,7 +77,7 @@ export const metrics = (some: Partial<Schemas["Metrics"]> = {}): Schemas["Metric
 });
 
 export const runner = (some: Partial<Schemas["Runner"]> = {}): Schemas["Runner"] =>
-  ({name: "local", state: "ready", reason: "", seen: "", task: null, ...some});
+  ({name: "local", state: "ready", reason: "", seen: "", task: null, problems: [], ...some});
 
 export const task = (some: Partial<Schemas["Task"]> = {}): Schemas["Task"] => ({
   number: 5, title: "Fix the login", url: "#/task/5", repo: "me/app", type: "code", effort: "feature", status: "queued", run_now: false, model: "", runner: "",

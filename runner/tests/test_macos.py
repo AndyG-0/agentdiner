@@ -129,6 +129,22 @@ class Service(MacTest):
         self.addCleanup(signal.signal, signal.SIGTERM, signal.getsignal(signal.SIGTERM))
         return WS.MacService(self.home)
 
+    def test_it_says_why_the_mac_is_not_ready(self) -> None:
+        worker, self.fails = self.worker(), "podman machine start"
+        found: dict = {"problems": [], "logins": {}}
+        with (
+            mock.patch.object(worker, "call", return_value=None) as call,
+            mock.patch("admin.health_report", side_effect=lambda s, more: {**found, "problems": list(more)}),
+        ):
+            with self.assertRaises(W.Down):
+                worker.once()
+            worker.tell()
+            method, path, sent = call.call_args.args
+            self.assertEqual((method, path, sent["problems"][0]["id"]), ("POST", "/health", "not-ready"))
+            self.assertIn("isn't ready", sent["stuck"])
+            worker.tell()  # nothing new, so it only says that it is there
+            self.assertEqual(call.call_args.args, ("GET", "/version"))
+
     def test_it_asks_for_no_work_before_the_mac_is_ready(self) -> None:
         worker = self.worker()
         with mock.patch.object(worker, "call", return_value=None) as call:

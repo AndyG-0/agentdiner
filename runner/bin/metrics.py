@@ -37,7 +37,7 @@ CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS calls (             -- one per start of Claude
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     log TEXT NOT NULL,                         -- its folder in logs/: day/task id. Can have several calls
-    kind TEXT NOT NULL,                        -- the task's kind, chat, chat-start or usage-check; '' = not known (imported)
+    kind TEXT NOT NULL,                        -- the task's kind, chat, chat-start, usage-check or cli-test; '' = not known (imported)
     repo TEXT NOT NULL,
     model TEXT NOT NULL,                       -- the one asked for; call_models has those that ran
     started_at TEXT NOT NULL,
@@ -574,7 +574,7 @@ class Metrics:
         permission rules, as they are now: the ones of then aren't known. Returns how many calls had any."""
         with self.db() as db:
             calls = db.execute(
-                "SELECT id, log, repo FROM calls WHERE kind NOT IN ('chat', 'chat-start', 'usage-check') ORDER BY id"
+                "SELECT id, log, repo FROM calls WHERE kind NOT IN ('chat', 'chat-start', 'usage-check', 'cli-test') ORDER BY id"
             ).fetchall()
         found = []
         for c in {c["log"]: c for c in calls}.values():  # a folder has the transcript of its last call

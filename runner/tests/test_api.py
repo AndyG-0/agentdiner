@@ -127,6 +127,11 @@ class Table(V1):
         self.assertEqual(self.ask("POST", "/clis/claude/resume")[0], 200)
         self.assertFalse((self.home / "state/pause-claude").exists())
         self.assertEqual(self.ask("POST", "/clis/claude/clear-cooldown")[0], 200)
+        self.assertEqual(self.ask("GET", "/status")[1]["clis"][0]["tests"][0]["state"], "untested")
+        with mock.patch.object(self.dash, "start_service") as start:
+            self.assertEqual(self.ask("POST", "/clis/claude/test")[0], 200)
+        start.assert_called_once()
+        self.assertEqual(self.ask("GET", "/status")[1]["clis"][0]["tests"][0]["state"], "waiting")
         for path in ("/clis/nope/pause", "/clis/claude/burn"):
             self.assertEqual(self.ask("POST", path)[0], 404)
 
@@ -168,7 +173,7 @@ class Table(V1):
     def test_the_buttons_of_a_runner(self) -> None:
         self.assertEqual(
             self.ask("GET", "/status")[1]["runners"],
-            [{"name": "local", "state": "ready", "reason": "", "seen": "", "task": None}],
+            [{"name": "local", "state": "ready", "reason": "", "seen": "", "task": None, "problems": []}],
         )
         hub = self.home / "state/hub"
         (hub / "seen").mkdir(parents=True)

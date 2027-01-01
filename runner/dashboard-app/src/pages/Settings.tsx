@@ -2,9 +2,10 @@ import {type FormEvent, type ReactNode, useRef, useState} from "react";
 import {type Schemas, request} from "../api/client";
 import {useStatus, useTokens} from "../api/queries";
 import {Field, Limits, Note, Pending, Tone, nothing} from "../components/bits";
+import {Fix} from "../components/Fix";
 import {SafeLink} from "../components/SafeLink";
 import {useSend, useTitle} from "../lib/hooks";
-import {cliState, runnerName, runnerState} from "../lib/labels";
+import {cliState, runnerName, runnerState, testState} from "../lib/labels";
 import {signOut} from "../lib/session";
 import {clock} from "../lib/time";
 import {McpServers} from "./McpServers";
@@ -33,14 +34,15 @@ export function Settings() {
 function Clis() {
   const query = useStatus();
   const {busy, said, send} = useSend();
-  const act = (name: string, action: "pause" | "resume" | "clear-cooldown") =>
+  const act = (name: string, action: "pause" | "resume" | "clear-cooldown" | "test") =>
     void send(() => request("post", "/clis/{name}/{action}", {params: {name, action}}));
   return (
     <section className="card">
       <h2>Agent CLIs</h2>
       <p className="quiet">
         In the order they get tasks. Change the order, logins and models in <code>config.toml</code>, and per repo
-        in <code>repos.toml</code>.
+        in <code>repos.toml</code>. A test has each runner answer one short prompt, also with a CLI that is off. It uses a
+        little of your plan.
       </p>
       {nothing(query) ? <Pending query={query} /> : <ul className="list">
         {query.data?.clis.map((c) => {
@@ -62,12 +64,37 @@ function Clis() {
                     onClick={() => act(c.name, "clear-cooldown")}>Clear cooldown</button>}
                 </div>
               </>}
+              <Tests cli={c} />
+              <div className="bar">
+                <button type="button" disabled={busy || c.tests.some((t) => t.state === "waiting")} onClick={() => act(c.name, "test")}>
+                  Test {c.label} on {c.tests.length > 1 ? "all runners" : "this server"}
+                </button>
+              </div>
             </li>
           );
         })}
       </ul>}
       <Note said={said} />
     </section>
+  );
+}
+
+/** What came of a CLI's test, by runner. Nothing before the first one. */
+function Tests({cli}: {cli: Schemas["Cli"]}) {
+  if (cli.tests.every((t) => t.state === "untested")) return null;
+  return (
+    <ul className="list tests" aria-label={`Tests of ${cli.label}`}>
+      {cli.tests.map((t) => {
+        const [text, tone] = testState(t), shown = runnerName(t.runner);
+        return (
+          <li key={t.runner} aria-label={shown}>
+            <div className="meta"><span>{shown}</span><Tone tone={tone}>{text}</Tone></div>
+            {t.text && <div>{t.text}</div>}
+            <Fix hint={t.hint} command={t.command} what={`${cli.label} on ${shown}`} />
+          </li>
+        );
+      })}
+    </ul>
   );
 }
 
@@ -80,6 +107,7 @@ function Runners() {
   const [removing, setRemoving] = useState("");
   if (!status) return null;
   const names = status.runners.map((r) => r.name), several = names.length > 1;
+  const listed = several || status.runners.some((r) => r.problems.length > 0);
 
   const act = (runner: string, action: "pause" | "resume") =>
     void send(() => request("post", "/runners/{name}/{action}", {params: {name: runner, action}}));
@@ -105,14 +133,18 @@ function Runners() {
           {" "}<code>[runners]</code> in <code>config.toml</code>.</>
           : "Another computer can work on tasks too. It may be off at times."}
       </p>
-      {several && <ul className="list">
+      {listed && <ul className="list">
         {status.runners.map((r, at) => {
           const [text, tone] = runnerState(r), shown = runnerName(r.name);
           return (
             <li key={r.name} aria-label={shown}>
               <div>{shown}</div>
               <div className="meta"><Tone tone={tone}>{text}</Tone></div>
-              <div className="bar">
+              {r.problems.map((p) => <div key={`${p.id} ${p.cli} ${p.text}`} className="problem">
+                <div>{p.text}</div>
+                <Fix hint={p.hint} command={p.command} what={p.text} />
+              </div>)}
+              {several && <div className="bar">
                 {removing === r.name ? <>
                   <button type="button" className="danger" disabled={busy} onClick={() => void remove(r.name)}>Remove it</button>
                   <button type="button" onClick={() => setRemoving("")}>Keep it</button>
@@ -122,7 +154,7 @@ function Runners() {
                   {at > 0 && <button type="button" disabled={busy} onClick={() => up(at)}>Move {shown} up</button>}
                   {r.name !== "local" && <button type="button" onClick={() => setRemoving(r.name)}>Remove {shown}</button>}
                 </>}
-              </div>
+              </div>}
             </li>
           );
         })}

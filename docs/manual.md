@@ -1025,6 +1025,9 @@ If nothing arrives, look for `notifier failed` in `logs/runner.log`. To send eve
     - `cooldown.json`;
     - `claims.json`: the task and repo that the runner works on now;
     - `session-burn.json`: the [session burn](#burning-one-session) that is on, and the task it still has to finish;
+    - `health.json`: what is [wrong on the server](#problems-of-a-runner), and `told-problems.json`: the problems you were
+      already notified about;
+    - `cli-tests.json`: the last [test](#testing-a-cli) of each CLI on each runner;
     - `ui.json` and `events.jsonl`: what the [dashboard](#dashboard) shows, and the last 500 events;
     - `dream.json`;
     - `followups.json`: per open PR, which commit's CI/conflicts were handled, the newest feedback handled,
@@ -1155,7 +1158,20 @@ To turn one on:
    [other runner](#more-runners), as each needs a login of its own. That adds the CLI to the agent image and starts its
    own login. It shows an address that you can open in any browser. agentdiner only keeps the
    file that the CLI saves, in `secrets/<name>/login.json`.
-3. Add its name to `[cli] order`, or to `cli` of one repo.
+3. [Test it](#testing-a-cli) on every runner. It can still be off for that.
+4. Add its name to `[cli] order`, or to `cli` of one repo.
+
+#### Testing a CLI
+
+A login can exist and still not work. **Settings → Agent CLIs → Test** in the dashboard has every runner answer one short
+prompt with that CLI, in the same container and with the same network rules as a task. Each runner does it before its next
+task, also during a pause, and a CLI that is off can be tested too. You then see for each runner whether it works, or
+what went wrong and how to fix it. A runner that is offline does it when it is back, for up to 6 hours. A test uses a
+little of your plan, so none runs by itself.
+
+A CLI is in the agent image as soon as its section has a `version`, also while it is off.
+
+#### Network, logins and limits
 
 **With `[egress] mode = "block"`,** a run also reaches the service of its CLI, without an entry of yours. For OpenCode that
 depends on the provider of your model, the part before the `/`. agentdiner knows OpenCode's own plans, ChatGPT, GitHub
@@ -1166,7 +1182,7 @@ Copilot and the coding plans in `PROVIDERS` in `runner/bin/clis/opencode.py`. Ad
 **The login.** These CLIs renew their login while they work, so each does one task at a time and the renewed file is taken
 back after a run. Don't copy the login from another computer: once one of the two renews it, the other may stop working.
 When a login has ended, you get one "needs you" [notification](#notifications), the dashboard says so, and the work moves to
-the next CLI. The queue tries again every hour, and at once after `agentdiner login <name>`. A login that ended on one
+the next CLI. The queue tries again every hour, and within minutes after `agentdiner login <name>`. A login that ended on one
 runner doesn't hold the CLI back on the others. A usage limit does, as it belongs to your account.
 
 **What the agent can reach.** Unlike with Claude Code, the agent can read the login of the CLI it runs on, but not those of
@@ -1541,7 +1557,8 @@ as it says: run `claude setup-token` again for this machine, with the same accou
 turns on needs its login here too: `app/agentdiner login <name>`.
 
 **Every CLI works on every runner**, once it is logged in there. If one isn't, that runner does the tasks of the other CLIs
-meanwhile. It tries again after an hour, or when you restart the worker.
+meanwhile, and the dashboard shows the command to run there. It uses a new login by itself, within a few minutes.
+To see that each CLI really works there, [test it](#testing-a-cli).
 
 **4. See whether it is ready:** `agentdiner runner list` on the server, `agentdiner doctor` on the worker.
 
@@ -1552,7 +1569,22 @@ meanwhile. It tries again after an hour, or when you restart the worker.
 | `paused` | You paused it. |
 | `updating` | It is getting the hub's version or building the image. This goes by itself. |
 | `can't update: …` | It tries again every 10 minutes. The reason is in `journalctl --user -u agentdiner-worker` there. |
+| `… isn't ready: …` | The machine can't run containers now. It tries again by itself. |
 | `on another version` | It is too old or too new to work with this hub. It should update by itself; if not, look at the same log. |
+
+#### Problems of a runner
+
+Every runner checks itself: a worker when it starts, every 5 minutes while it has nothing to do, and after a job that failed
+because of the machine. What it finds is in the dashboard under **Settings → Runners**, each problem with its fix and, where
+there is one, a command to copy. Run that on the machine it is about. The home page says "Runner big-pc needs you", you get
+one [notification](#notifications) for each new problem, and `agentdiner runner list` shows the same. It goes away by itself
+once it is fixed. The checks are those of `agentdiner doctor`, which you can run there for the full list. The server checks
+itself too.
+
+A machine that is off can't say why. For that one you see when it was last heard of, and the commands that restart the worker
+and show its log.
+
+#### Working with several runners
 
 - **Versions:** the worker always has the hub's code and image settings, also after a rollback. `agentdiner update` is only
   for the hub.
@@ -1571,7 +1603,7 @@ meanwhile. It tries again after an hour, or when you restart the worker.
 - **To stop one for a while:** Settings → Runners → Pause. A task it is working on finishes first. You can pause the
   server too: it still syncs, merges and answers in the chat.
 - **To remove one:** Settings → Runners → Remove, or `agentdiner runner remove big-pc` on the server. Then turn its service off
-  there: `systemctl --user disable --now agentdiner-worker.service`.
+  there, with the command that it shows. On Linux that is `systemctl --user disable --now agentdiner-worker.service`.
 - **Logs:** `journalctl --user -u agent-hub` and `-u agentdiner-lane@big-pc` on the server, and `-u agentdiner-worker` on the
   worker.
 

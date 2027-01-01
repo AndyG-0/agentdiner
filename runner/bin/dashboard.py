@@ -847,9 +847,32 @@ class Dashboard:
                     "cap": None if left is None else setup.cap,
                     "spent": None if left is None else round(setup.cap - left, 2),
                     "limits": limits if name == clis.DEFAULT else self.probe.limits_of(name),
+                    "tests": self.cli_tests(name, now),
                 }
             )
         return out
+
+    def cli_tests(self, cli: str, now: dt.datetime) -> list[dict]:
+        """What came of "Test on all runners", for each runner there is."""
+        recs = self.probe.read_json(R.CLI_TESTS_FILE, {}).get(cli)
+        none = {"state": "untested", "at": "", "text": "", "hint": "", "command": ""}
+        return [
+            {"runner": name, **(R.cli_test((recs if isinstance(recs, dict) else {}).get(name), now) or none)}
+            for name in self.probe.runners()
+        ]
+
+    def test_cli(self, name: str, now: dt.datetime) -> str:
+        """Have each runner try a CLI. Their lanes do it between tasks: this process never starts an agent."""
+        asked = {"asked_at": now.isoformat()}
+        with self.probe.state_lock(R.CLI_TESTS_FILE):
+            recs = self.probe.read_json(R.CLI_TESTS_FILE, {})
+            W.write_json(self.state / R.CLI_TESTS_FILE, {**recs, name: dict.fromkeys(self.probe.runners(), asked)})
+        if not self.run_busy():
+            try:
+                self.start_service()
+            except (OSError, RuntimeError, subprocess.SubprocessError) as e:
+                log.error("run not started: %s", e)  # the timer starts one
+        return f"Each runner tries {clis.CLIS[name].label} as soon as it has no task."
 
     def cli_act(self, name: str, action: str, now: dt.datetime) -> str:
         """A button of one CLI. ValueError: no such CLI or button."""
@@ -865,6 +888,8 @@ class Dashboard:
         if action == "clear_cooldown":
             (self.state / self.probe.state_file(R.COOLDOWN_FILE, name)).unlink(missing_ok=True)
             return "Cooldown cleared. If the limit still applies, the next task sets it again."
+        if action == "test":
+            return self.test_cli(name, now)
         raise ValueError(action)
 
     def runners(self) -> list[dict]:
@@ -886,6 +911,7 @@ class Dashboard:
                     "seen": dt.datetime.fromtimestamp(at, dt.UTC).isoformat() if at else "",
                     # also while it is away: the task goes on if it is soon back
                     "task": working and task and {"effort": "", "cli": "", "runner": name, **task} or None,
+                    "problems": self.probe.problems(name),
                 }
             )
         return out
@@ -915,13 +941,14 @@ class Dashboard:
     def remove_runner(self, name: str) -> str:
         import admin
 
+        stop = admin.stop_command(admin.Server(self.home), name)
         try:
             admin.forget(admin.Server(self.home), name)
         except admin.Stop:
             raise T.Refused("There is no such runner.", 404) from None
         return (
             f"{name} can't connect any more. If it was working on a task, that goes back to the queue. "
-            f"On that machine, run: systemctl --user disable --now {admin.WORKER_UNIT}"
+            f"On that machine, run: {stop}"
         )
 
     def order_runners(self, order: object) -> str:

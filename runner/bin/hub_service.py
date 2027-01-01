@@ -29,6 +29,7 @@ PORT = 18090
 EXIT_CONFIG = 78
 LOOK_EVERY_S = 5.0
 START_EVERY_S = 15 * 60.0
+TEST_EVERY_S = 60.0  # the same while a test of a CLI waits
 
 
 def address(home: Path) -> tuple[str, int] | None:
@@ -52,14 +53,21 @@ class Lanes:
         self.hub, self.start = hub, start
         self.local = False
         self.due: dict[str, float] = {}  # when a runner's lane starts next. Not in it: at once
+        self.tried: dict[str, float] = {}  # the same for a lane that has to test a CLI
         self.was: dict[str, str] = {}
+
+    def tests(self, name: str) -> bool:
+        """Whether the owner waits for a test of a CLI on this runner (Runner.test_clis)."""
+        kept, now = W.read_json(self.hub.state / R.CLI_TESTS_FILE) or {}, R.utcnow()
+        found = [R.cli_test(r.get(name), now) for r in kept.values() if isinstance(r, dict)]
+        return any(test and test["state"] == "waiting" for test in found)
 
     def look(self, now: float) -> None:
         local = self.hub.lane_runs("local")
         began, self.local = local and not self.local, local
         for name in self.hub.names():
             paused = (self.hub.state / f"{R.RUNNER_PAUSE}{name}").exists()
-            away = self.hub.away(name) or ("paused" if paused else "")
+            away = self.hub.away(name) or ("paused" if paused and not self.tests(name) else "")
             if away != self.was.get(name):
                 log.info("runner %s is %s", name, away or "ready")
                 self.was[name] = away
@@ -67,8 +75,8 @@ class Lanes:
                 self.due.pop(name, None)
             elif self.hub.lane_runs(name):
                 self.due[name] = now + START_EVERY_S
-            elif began or now >= self.due.get(name, now):
-                self.due[name] = now + START_EVERY_S
+            elif began or now >= self.due.get(name, now) or self.tests(name) and now >= self.tried.get(name, now):
+                self.due[name], self.tried[name] = now + START_EVERY_S, now + TEST_EVERY_S
                 try:
                     self.start(f"agentdiner-lane@{name}.service")
                 except (OSError, RuntimeError, subprocess.SubprocessError) as e:

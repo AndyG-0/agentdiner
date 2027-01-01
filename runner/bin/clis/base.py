@@ -102,6 +102,13 @@ class Cli:
         """The file or folder in `secrets` with this CLI's login: of its subscription, or its API key."""
         raise NotImplementedError
 
+    def login_changed(self, secrets: Path, api_key: bool = False) -> float:
+        """When the login was last made or renewed here, in seconds since 1970. 0 if there is none."""
+        try:
+            return self.login_file(secrets, api_key).stat().st_mtime
+        except OSError:
+            return 0
+
     def login_args(self, secrets: Path, api_key: bool = False) -> list[str]:
         """podman's options that give the container this CLI's login, and no other secret."""
         raise NotImplementedError

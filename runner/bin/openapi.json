@@ -216,7 +216,8 @@
               "enum": [
                 "pause",
                 "resume",
-                "clear-cooldown"
+                "clear-cooldown",
+                "test"
               ]
             }
           }
@@ -3129,6 +3130,13 @@
             ],
             "additionalProperties": true,
             "description": "Its usage limits, as it last reported them."
+          },
+          "tests": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/CliTest"
+            },
+            "description": "What came of its last test on each runner."
           }
         },
         "required": [
@@ -3143,7 +3151,8 @@
           "version",
           "cap",
           "spent",
-          "limits"
+          "limits",
+          "tests"
         ],
         "additionalProperties": false
       },
@@ -3183,6 +3192,13 @@
               }
             ],
             "description": "What it works on. Also while it is offline: the task goes on if it is back within 10 minutes."
+          },
+          "problems": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/RunnerProblem"
+            },
+            "description": "What the owner has to fix on that machine."
           }
         },
         "required": [
@@ -3190,7 +3206,8 @@
           "state",
           "reason",
           "seen",
-          "task"
+          "task",
+          "problems"
         ],
         "additionalProperties": false
       },
@@ -5588,6 +5605,80 @@
           "tasks",
           "stopped",
           "minutes"
+        ],
+        "additionalProperties": false
+      },
+      "RunnerProblem": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "description": "What it is about, such as login, disk or podman."
+          },
+          "cli": {
+            "type": "string",
+            "description": "The agent CLI it is about, or empty."
+          },
+          "text": {
+            "type": "string"
+          },
+          "hint": {
+            "type": "string",
+            "description": "What to do about it, or empty."
+          },
+          "command": {
+            "type": "string",
+            "description": "What to run for that, or empty. It can have several lines."
+          }
+        },
+        "required": [
+          "id",
+          "cli",
+          "text",
+          "hint",
+          "command"
+        ],
+        "additionalProperties": false
+      },
+      "CliTest": {
+        "type": "object",
+        "properties": {
+          "runner": {
+            "type": "string"
+          },
+          "state": {
+            "type": "string",
+            "enum": [
+              "works",
+              "failed",
+              "waiting",
+              "untested"
+            ]
+          },
+          "at": {
+            "type": "string",
+            "description": "ISO 8601 time when it was asked for (waiting) or done. Empty: never."
+          },
+          "text": {
+            "type": "string",
+            "description": "Why it failed, or empty."
+          },
+          "hint": {
+            "type": "string",
+            "description": "What to do about it, or empty."
+          },
+          "command": {
+            "type": "string",
+            "description": "What to run for that, or empty. It can have several lines."
+          }
+        },
+        "required": [
+          "runner",
+          "state",
+          "at",
+          "text",
+          "hint",
+          "command"
         ],
         "additionalProperties": false
       }
