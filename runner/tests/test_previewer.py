@@ -818,7 +818,7 @@ class RunnerPreviewTests(unittest.TestCase):
 
         r.gh_write = gh_write
         r.private = True
-        r.gh_json = lambda *a, **k: {"private": r.private} if a[1].count("/") == 2 else {"state": r.pr_state}
+        r.gh_json = lambda *a, **k: ({"private": r.private} if a[1].count("/") == 2 else {"state": r.pr_state})
         r.prs = []  # the bot's open PRs, for the `preview` label (sync_preview_pins)
         r.scan_prs = lambda repo: r.prs if repo == "o/app" else []
         self.r = r
