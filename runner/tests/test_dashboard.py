@@ -129,7 +129,7 @@ class Clis(Home):
         patch = mock.patch.dict(D.clis.CLIS, codex=other)
         patch.start()
         self.addCleanup(patch.stop)
-        (self.home / "secrets/claude.env").touch()
+        (self.home / "secrets/claude.env").write_text("CLAUDE_CODE_OAUTH_TOKEN=x\n")
         (self.home / "queue/config.toml").write_text(
             '[cli]\norder = ["codex", "claude"]\n[cli.claude]\nversion = "1.2.3"\nmodel = "m"\n'
             '[cli.codex]\nversion = "2.0.0"\nmodel = "n"\n'
@@ -181,7 +181,7 @@ class Clis(Home):
     def test_the_cap(self) -> None:
         config = '[cli.claude]\nversion = "1.2.3"\nmodel = "m"\nauth = "api_key"\ndaily_usd_cap = 5\n'
         (self.home / "queue/config.toml").write_text(config)
-        (self.home / "secrets/claude-api.env").touch()
+        (self.home / "secrets/claude-api.env").write_text("ANTHROPIC_API_KEY=x\n")
         (self.home / "state/spend.json").write_text(json.dumps({"claude": {"2026-12-25": 5}}))
         snap = D.Dashboard(self.home).snapshot(NOW)
         one = snap["clis"][0]

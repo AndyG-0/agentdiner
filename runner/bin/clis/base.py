@@ -19,6 +19,10 @@ An adapter does two things:
   Any message can have a "timestamp". What a CLI doesn't report is left out, never made up.
 
 Whether a task succeeded is not the CLI's to say: that is /out/result.json, which every agent has to write.
+
+A CLI that is configured works on every runner: on the server, and on each machine that joined it. So an adapter also
+says what the CLI needs there, for its settings in config.toml: reaches() and problem(). Nothing else may assume where a
+login is, or that there is one. tests/test_cli_contract.py checks this for every adapter.
 """
 
 from __future__ import annotations
@@ -29,6 +33,10 @@ import json
 import re
 from collections.abc import Iterator
 from pathlib import Path
+from typing import TYPE_CHECKING
+
+if TYPE_CHECKING:
+    from .routing import Setup
 
 OVER_BUDGET = "error_max_budget_usd"  # a result's subtype: it stopped at Launch.budget
 
@@ -67,7 +75,7 @@ class Cli:
         str, ...
     ] = ()  # environment variables with its login: never passed on, see SECRET_ENV in runner.py
     can: frozenset[str] = frozenset()  # resume, mcp, no_tools, turn_cap, limit_report, permission_rules, cost
-    hosts: tuple[str, ...] = ()  # what it has to reach for its AI service, on the list of every run (egress.py)
+    hosts: tuple[str, ...] = ()  # what it has to reach for its AI service, whatever its settings: see reaches()
     login_over: re.Pattern[str] | None = None  # what its errors say when the login has ended
     reads_pages = False  # whether pages() can tell what its reader fetches
     watched = False  # whether stuck() has to see what it writes to stderr, while it runs
@@ -76,6 +84,18 @@ class Cli:
         """The addresses of the web pages that the CLI is about to fetch itself, from one line of its output. Only what the
         CLI says of its own tool counts, never text that something else wrote."""
         return []
+
+    # ---- what it needs on each runner ----------------------------------------------------------------
+    def reaches(self, setup: Setup) -> tuple[str, ...]:
+        """The hosts that it has to reach with these settings, on the list of every run (egress.py)."""
+        return self.hosts
+
+    def problem(self, secrets: Path, setup: Setup) -> tuple[str, str] | None:
+        """Why it can't work on this machine with these settings, and how the owner fixes that. None if it is ready, as far
+        as a look at the files here can tell."""
+        key = setup.auth == "api_key"
+        why = self.login_problem(secrets, key)
+        return (why, self.login_help(secrets, key)) if why else None
 
     # ---- a launch ------------------------------------------------------------------------------------
     def login_file(self, secrets: Path, api_key: bool = False) -> Path:

@@ -10,14 +10,39 @@ from __future__ import annotations
 import json
 import re
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 from .base import Launch
 from .home import HomeCli, count, denied, ended, got, parsed, says, servers, table, tokens, tools_of, uses
 
+if TYPE_CHECKING:
+    from .routing import Setup
+
 MCP_START_MS = 60_000  # npx and uvx download a local server when it first starts
 PLAN = re.compile(
-    r"-go$|coding"
+    r"-go$|coding|code-plan"
 )  # providers whose key belongs to a plan with a fixed price, by OpenCode's name for them
+
+# Where each provider is, by the name before the / of a model. From OpenCode's own list. Another provider needs its host in
+# `[egress] allow`.
+PROVIDERS = {
+    "opencode": ("opencode.ai",),
+    "opencode-go": ("opencode.ai",),
+    "openai": ("chatgpt.com", "api.openai.com", "auth.openai.com"),
+    "github-copilot": ("api.githubcopilot.com",),
+    "zai-coding-plan": ("api.z.ai",),
+    "zhipuai-coding-plan": ("open.bigmodel.cn",),
+    "kimi-code-plan-global": ("api.kimi.ai",),
+    "kimi-code-plan-cn": ("api.kimi.com",),
+    "minimax-coding-plan": ("api.minimax.io",),
+    "minimax-cn-coding-plan": ("api.minimax.cn",),
+    "alibaba-coding-plan": ("coding-intl.dashscope.aliyuncs.com",),
+    "alibaba-coding-plan-cn": ("coding.dashscope.aliyuncs.com",),
+    "tencent-coding-plan": ("api.lkeap.cloud.tencent.com",),
+    "umans-ai-coding-plan": ("api.code.umans.ai",),
+    "volcengine-coding-plan": ("ark.cn-beijing.volces.com",),
+    "kuae-cloud-coding-plan": ("coding-plan-endpoint.kuaecloud.net",),
+}
 
 
 class OpenCode(HomeCli):
@@ -30,6 +55,11 @@ class OpenCode(HomeCli):
     login_command = ("opencode", "auth", "login")
     login_over = re.compile(r"sign(?:ing)? in again|log(?:ging)? in again|token (?:has )?expired", re.I)
     watched = True
+
+    def reaches(self, setup: Setup) -> tuple[str, ...]:
+        """It has no service of its own: each model's provider is somewhere else."""
+        names = [model.partition("/")[0] for model in (setup.model, *setup.models.values())]
+        return tuple(dict.fromkeys(host for name in names for host in PROVIDERS.get(name, ())))
 
     def wrong(self, login: dict) -> str | None:
         for name, entry in login.items():
@@ -49,6 +79,7 @@ class OpenCode(HomeCli):
             "XDG_DATA_HOME": self.at,  # where the login and the sessions are
             "OPENCODE_CONFIG": "/cfg/opencode.json",
             "OPENCODE_DISABLE_PROJECT_CONFIG": "1",
+            "OPENCODE_DISABLE_MODELS_FETCH": "1",  # the list of models that came with this version is enough
         }
         return [a for k, v in settings.items() for a in ("-e", f"{k}={v}")]
 

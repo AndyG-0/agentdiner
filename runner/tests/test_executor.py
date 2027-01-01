@@ -196,6 +196,7 @@ class PodmanCommands(unittest.TestCase):
 
     def test_what_stays_here(self) -> None:
         there = self.elsewhere()
+        (self.r.secrets / "claude.env").write_text("CLAUDE_CODE_OAUTH_TOKEN=x\n")
         self.agent("memory", "t-1")
         there.run_agent.assert_not_called()
         self.assertTrue(self.did)

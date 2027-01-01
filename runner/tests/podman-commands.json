@@ -1656,6 +1656,8 @@
      "-e",
      "OPENCODE_DISABLE_PROJECT_CONFIG=1",
      "-e",
+     "OPENCODE_DISABLE_MODELS_FETCH=1",
+     "-e",
      "MCP_TIMEOUT=60000",
      "-v",
      "HOME/work/t-opencode/empty:/work:Z",

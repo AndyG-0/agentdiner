@@ -177,8 +177,9 @@ class Several(test_burn.Burn):
             self.addCleanup(patch.stop)
         self.r.cfg.update(config(cli={"order": ["claude", "third"]}))
         del self.r.cfg["cli"]["other"]
-        for name in ("claude.env", "third.env", "other.env", "claude-api.env"):
-            (self.r.secrets / name).touch()
+        for name in ("claude.env", "third.env", "other.env"):
+            (self.r.secrets / name).write_text("CLAUDE_CODE_OAUTH_TOKEN=x\n")
+        (self.r.secrets / "claude-api.env").write_text("ANTHROPIC_API_KEY=x\n")
         self.r.repo_is_public = lambda repo: True
         del self.r.window_reason, self.r.cfg["window"]
         self.does = self.asks
@@ -312,6 +313,8 @@ class Several(test_burn.Burn):
     def test_without_a_login_it_gets_nothing(self) -> None:
         (self.r.secrets / "claude.env").unlink()
         self.assertEqual(self.r.usable(self.now), ["third"])
+        (self.r.secrets / "third.env").write_text("")  # there, but with nothing in it
+        self.assertEqual(self.r.usable(self.now), ["claude", "third"])  # so a task says what is wrong
 
     def test_a_private_repo(self) -> None:
         self.r.cfg["cli"] = {"order": ["other"], "other": {"version": "1.2.3", "model": "m"}}

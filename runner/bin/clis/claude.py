@@ -44,7 +44,7 @@ class Claude(Cli):
             else "On a computer with Claude Code and a browser, run `claude setup-token` and log in. It prints a token."
         )
         return (
-            f"{first}\nThen, in another shell on this server as this user, run this and paste it:\n"
+            f"{first}\nThen, on the machine that needs it, as the user that runs agentdiner there, run this and paste it:\n"
             f"  (umask 077; printf 'Paste it: '; read -rs t; echo \"{key}=$t\" > {file})"
         )
 
