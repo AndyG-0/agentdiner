@@ -111,8 +111,9 @@ def extras(cfg: dict) -> list[str]:
 
 
 def installs(cfg: dict, clis: Mapping[str, Cli]) -> dict[str, str]:
-    """The versions of the CLIs that the agent's image gets, but for Claude Code, which it always has."""
-    return {n: s.version for n, s in setups(cfg).items() if s.enabled and s.version and n in clis and n != CLAUDE}
+    """The versions of the CLIs that the agent's image gets, but for Claude Code, which it always has. Also of those that
+    are off: then the owner can log in to one and test it before it gets work."""
+    return {n: s.version for n, s in setups(cfg).items() if s.version and n in clis and n != CLAUDE}
 
 
 def order(cfg: dict) -> list[str]:

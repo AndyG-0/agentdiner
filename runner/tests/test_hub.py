@@ -367,6 +367,21 @@ class GoingAway(HubTest):
         thread.join()
         self.assertEqual((done.code, self.stream.read_text()), (0, "a\nb\n"))
 
+    def test_a_machine_that_can_do_no_work_says_why(self) -> None:
+        worker, ask = self.worker(), {"protocol": W.PROTOCOL, "boot": "b", "version": "v"}
+        problem = {"id": "podman-machine", "text": "It is\x1b gone", "hint": "", "command": "make it"}
+        worker.call("POST", "/health", {"system": "mac", "stuck": "Podman isn't ready\x1b[1m", "problems": [problem]})
+        seen = self.hub.seen("big-pc")
+        self.assertEqual(seen["health"]["problems"][0]["text"], "It is  gone")
+        self.assertEqual(seen["health"]["system"], "mac")
+        self.assertTrue(self.hub.away("big-pc").startswith("Podman isn't ready"))
+        self.assertNotIn("\x1b", self.hub.away("big-pc"))
+        with contextlib.suppress(W.Refused):
+            worker.call("POST", "/next", {**ask, "health": {"problems": []}, "stuck": "no"})
+        seen = self.hub.seen("big-pc")
+        self.assertFalse(seen["stuck"])
+        self.assertEqual(len(seen["health"]["problems"]), 1)  # only /health changes it
+
     def test_silence(self) -> None:
         worker = self.worker()
         with mock.patch.object(W, "LOST_S", 0.3):

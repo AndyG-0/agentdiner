@@ -236,6 +236,16 @@ class LaneStarts(Installed):
         self.ready(version="old")
         self.assertEqual(self.starts(5010), 0)
 
+    def test_a_test_of_a_cli_starts_it_also_in_a_pause(self) -> None:
+        self.ready()
+        (self.hub.state / "pause-runner-big-pc").touch()
+        self.assertEqual(self.starts(0), 0)
+        tests = self.hub.state / R.CLI_TESTS_FILE
+        W.write_json(tests, {"claude": {"big-pc": {"asked_at": R.utcnow().isoformat()}}})
+        self.assertEqual([self.starts(t) for t in (5, 10, 70)], [1, 0, 1])
+        W.write_json(tests, {"claude": {"big-pc": {"asked_at": R.utcnow().isoformat(), "state": "works"}}})
+        self.assertEqual(self.starts(5000), 0)
+
     def test_a_start_that_fails(self) -> None:
         self.ready()
         lanes = hub_service.Lanes(self.hub, mock.Mock(side_effect=RuntimeError("no systemd")))

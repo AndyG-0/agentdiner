@@ -30,7 +30,14 @@ export function Home() {
         <div className="meta"><Effort effort={b.effort} />{b.repo && <span>{b.repo}</span>}<span>blocked issue</span></div>
       </li>
     ));
-  const needs = [...waiting, ...prs("need")];
+  // A machine that is only off needs nobody. What to do about the rest is in Settings.
+  const broken = s.runners.filter((r) => r.problems.some((p) => p.id !== "offline")).map((r) => (
+    <li key={`runner ${r.name}`}>
+      <div><Link to="/settings">{r.name === "local" ? "This server" : `Runner ${r.name}`} needs you</Link></div>
+      <div className="meta"><span>{r.problems[0]?.text}</span></div>
+    </li>
+  ));
+  const needs = [...broken, ...waiting, ...prs("need")];
   const unread = s.tasks?.unread ?? [], queue = s.queue ?? [], ready = prs("ready"), testing = prs("testing");
   return (
     <>

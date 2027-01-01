@@ -142,6 +142,15 @@ export function runnerState(r: Runner): [string, Tone] {
     case "problem": return [capital(r.reason), "bad"];
   }
 }
+/** What a CLI's test on one runner came to. */
+export function testState(t: Schemas["CliTest"]): [string, Tone] {
+  switch (t.state) {
+    case "works": return [`Works, tested ${clock(t.at)}`, "good"];
+    case "failed": return [`Failed ${clock(t.at)}`, "bad"];
+    case "waiting": return ["Waits for the runner", ""];
+    case "untested": return ["Not tested", ""];
+  }
+}
 /** Why a task that only one runner may do has to wait for it, or "". */
 export function runnerWait(name: string, runners: Runner[] | undefined): string {
   if (!name || !runners) return "";

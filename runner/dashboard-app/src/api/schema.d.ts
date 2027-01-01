@@ -857,6 +857,8 @@ export interface components {
             limits: {
                 [key: string]: unknown;
             } | null;
+            /** @description What came of its last test on each runner. */
+            tests: components["schemas"]["CliTest"][];
         };
         Runner: {
             name: string;
@@ -871,6 +873,8 @@ export interface components {
             seen: string;
             /** @description What it works on. Also while it is offline: the task goes on if it is back within 10 minutes. */
             task: components["schemas"]["CurrentTask"] | null;
+            /** @description What the owner has to fix on that machine. */
+            problems: components["schemas"]["RunnerProblem"][];
         };
         CurrentTask: {
             id: string;
@@ -1512,6 +1516,30 @@ export interface components {
             /** @description From the start to the end of its tasks, with the tests. */
             minutes: number;
         };
+        RunnerProblem: {
+            /** @description What it is about, such as login, disk or podman. */
+            id: string;
+            /** @description The agent CLI it is about, or empty. */
+            cli: string;
+            text: string;
+            /** @description What to do about it, or empty. */
+            hint: string;
+            /** @description What to run for that, or empty. It can have several lines. */
+            command: string;
+        };
+        CliTest: {
+            runner: string;
+            /** @enum {string} */
+            state: "works" | "failed" | "waiting" | "untested";
+            /** @description ISO 8601 time when it was asked for (waiting) or done. Empty: never. */
+            at: string;
+            /** @description Why it failed, or empty. */
+            text: string;
+            /** @description What to do about it, or empty. */
+            hint: string;
+            /** @description What to run for that, or empty. It can have several lines. */
+            command: string;
+        };
     };
     responses: {
         /** @description It can't be done. Status 400, 401, 403, 404, 405, 409, 413, 421, 429 or 500. */
@@ -1655,7 +1683,7 @@ export interface operations {
             header?: never;
             path: {
                 name: string;
-                action: "pause" | "resume" | "clear-cooldown";
+                action: "pause" | "resume" | "clear-cooldown" | "test";
             };
             cookie?: never;
         };

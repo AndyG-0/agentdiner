@@ -590,6 +590,33 @@ describe("signed in", () => {
     expect(server.posts().map((p) => p.path)).toEqual(["/clis/codex/clear-cooldown", "/clis/claude/pause"]);
   });
 
+  test("Settings tests a CLI on every runner, and says what to do where it failed", async () => {
+    const none = {at: "", text: "", hint: "", command: ""}, at = "2026-01-05T10:00:00+00:00";
+    const off = cli({name: "codex", label: "Codex", state: "off", tests: [{...none, runner: "local", state: "works", at},
+      {runner: "big-pc", state: "failed", at, text: "Codex needs a new login.", hint: "Run this there:", command: "/home/x/app/agentdiner login codex"}]});
+    const server = serve({"GET /status": status({clis: [off], runners: [runner(), runner({name: "big-pc"})]}),
+      "POST /clis/codex/test": {message: "Each runner tries Codex."}});
+    open("#/settings");
+    const tests = within(await screen.findByRole("list", {name: "Tests of Codex"}));
+    expect(tests.getByText(/^Works, tested/)).toBeTruthy();
+    expect(tests.getByText("/home/x/app/agentdiner login codex")).toBeTruthy();
+    expect(tests.getByRole("button", {name: "Copy the command for: Codex on big-pc"})).toBeTruthy();
+    await userEvent.click(await button("Test Codex on all runners"));
+    expect(server.posts().map((p) => p.path)).toEqual(["/clis/codex/test"]);
+  });
+
+  test("a runner's problems are in Settings with the fix, and Home says that it needs you", async () => {
+    const problem = {id: "disk", cli: "", text: "1 GB free for the agent's image", hint: "Free some space", command: ""};
+    const offline = {...problem, id: "offline", text: "It doesn't answer."};
+    serve({"GET /status": status({runners: [runner({problems: [problem]}), runner({name: "mac", state: "offline", problems: [offline]})]})});
+    open("#/");
+    expect(await screen.findByRole("link", {name: "This server needs you"})).toBeTruthy();
+    expect(screen.queryByText("Runner mac needs you")).toBeNull();
+    await userEvent.click(screen.getByRole("link", {name: "This server needs you"}));
+    expect(within(await screen.findByRole("listitem", {name: "This server"})).getByText("Free some space")).toBeTruthy();
+    expect(screen.getByText("It doesn't answer.")).toBeTruthy();
+  });
+
   test("Settings lists the runners, and can pause one", async () => {
     const big = runner({name: "big-pc", state: "offline", seen: "2026-01-05T10:00:00+00:00"});
     const server = serve({"GET /status": status({runners: [big, runner({state: "paused"})]}),

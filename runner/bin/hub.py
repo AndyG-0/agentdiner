@@ -8,7 +8,7 @@ state/hub/
   cert.pem, key.pem    its own certificate, which a join code names
   runners.json         the runners and the hashes of their tokens
   joins.json           join codes that nobody has used yet
-  seen/NAME.json       the last request of a runner
+  seen/NAME.json       the last request of a runner, and its last report (health.py)
   code/                this code as a git bundle, for the workers
   jobs/NAME/KEY/       one job. `lock` is held by its lane: when that ends, the job is over, whatever its state
 """
@@ -36,6 +36,7 @@ from pathlib import Path
 from typing import IO, Any
 
 import clis
+import health
 import mcp_servers
 from runners import LOCAL, SETTINGS
 import vault
@@ -164,6 +165,8 @@ class Hub:
         seen = self.seen(name)
         if time.time() - seen["at"] > W.ONLINE_S:
             return "offline"
+        if seen.get("stuck"):
+            return str(seen["stuck"])
         if seen.get("problem"):
             return f"can't update: {seen['problem']}"
         if seen.get("protocol") != W.PROTOCOL:
@@ -349,13 +352,18 @@ class Handler(http.server.BaseHTTPRequestHandler):
             hub.saw(
                 name,
                 {k: printable(said.get(k))[:300] for k in ("version", "boot", "problem")}
-                | {"protocol": said.get("protocol")},
+                | {"protocol": said.get("protocol"), "stuck": ""},  # it asks for work, so it can do some
             )
             job = hub.next_job(name, str(said.get("boot"))) if said.get("protocol") == W.PROTOCOL else None
             if not job and hub.away(name) and not (said.get("protocol") == W.PROTOCOL and hub.lane_runs(name)):
                 # Not in the middle of a task: its next job would have to wait for the new image.
                 raise W.Refused(W.ANOTHER_VERSION, "the worker and the hub have different versions")
             return self.answer(job)
+        if (method, parts) == ("POST", ["health"]):
+            # Not a part of /next: that could give a job to a machine that has just found out that it can't do one.
+            said = self.json(W.SMALL_MAX)
+            hub.saw(name, {"health": health.clean(said, time.time()), "stuck": printable(said.get("stuck"))[:300]})
+            return self.answer({})
         hub.saw(name)
         if (method, parts) == ("GET", ["version"]):
             commit, settings = W.commit_of(hub.app), hub.settings()

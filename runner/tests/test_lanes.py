@@ -255,6 +255,93 @@ class OtherRunners(Lanes):
         self.big.fit("claude")
         self.assertEqual(self.local.away("big-pc"), "")
 
+    def test_a_new_login_counts_at_once(self):
+        now = R.utcnow().timestamp()
+        self.big.unfit(self.task(), "claude", "Claude Code needs a new login there")
+        login = {"hint": "Run this there:", "command": "log in"}
+        for changed, works in ((now - 100, False), (now + 100, True)):
+            self.big.hub.saw(
+                "big-pc", {"health": {"problems": [], "logins": {"claude": {"changed": changed, **login}}}}
+            )
+            self.assertEqual(self.local.away("big-pc") == "", works)
+            found = [(p["id"], p["cli"], p["command"]) for p in self.local.problems("big-pc")]
+            self.assertEqual(found, [] if works else [("login", "claude", "log in")])
+
+    def test_a_new_login_on_the_server_counts_at_once(self):
+        self.two_clis()
+        now = R.utcnow()
+        held = {"until": (now + dt.timedelta(hours=1)).isoformat(), "reason": R.load_clis().routing.LOGIN_ENDED}
+        for at, works in ((now + dt.timedelta(minutes=1), False), (now - dt.timedelta(minutes=1), True)):
+            self.local.write_json("cooldown.json", {**held, "at": at.isoformat()})
+            self.assertEqual(self.local.cooldown("claude", now) is None, works)
+            self.assertEqual(self.local.problems("local") == [], works)
+
+    def test_a_runner_that_is_off_says_how_to_start_it(self):
+        self.big.hub.saw("big-pc", {"health": {"restart": "start it", "log": "read it", "problems": [{"id": "disk"}]}})
+        with mock.patch.object(W, "ONLINE_S", -1):
+            self.assertEqual(
+                [(p["id"], p["command"]) for p in self.local.problems("big-pc")], [("offline", "start it\nread it")]
+            )
+
+    def test_each_new_problem_is_told_once(self):
+        disk = {"id": "disk", "cli": "", "text": "full", "hint": "", "command": ""}
+        with mock.patch("admin.keep_health"):
+            for problems, told in (
+                ([], 0),
+                ([disk], 1),
+                ([disk], 1),
+                ([disk, {**disk, "id": "git"}], 2),
+                ([], 2),
+                ([disk], 3),
+            ):
+                self.big.hub.saw("big-pc", {"health": {"problems": problems}})
+                self.local.look_at_health()
+                self.assertEqual(self.local.ntfy.call_count, told)
+
+    def try_out(self, r, run, cli="claude"):
+        """What a test of a CLI comes to. `run`: what the container does with its stream."""
+        r.write_json(R.CLI_TESTS_FILE, {cli: {r.lane: {"asked_at": R.utcnow().isoformat()}}})
+        r._executor = r._local = mock.Mock()
+        r._local.run_agent.side_effect = run
+        r.secrets, r.app, r.note_call = self.home / "secrets", Path(R.__file__).resolve().parents[2], mock.Mock()
+        r.test_clis()
+        self.assertEqual(r.tests_due(), [])
+        self.assertEqual(list(r.work.iterdir()) if r.work.exists() else [], [])
+        return R.cli_test(r.read_json(R.CLI_TESTS_FILE, {})[cli][r.lane], R.utcnow())
+
+    def test_trying_a_cli(self):
+        self.two_clis()
+        X = R.load_executor()
+
+        def answers(job, folders, stream):
+            self.assertTrue(job.read_only)
+            stream.write_text('{"type": "assistant", "message": {"content": []}}\n{"type": "result", "result": "OK"}\n')
+            return X.AgentRun(0, "", False, None)
+
+        for r in (self.local, self.big):
+            self.assertEqual(self.try_out(r, answers)["state"], "works")
+        self.big.note_unfit("claude", "x")
+        self.try_out(self.big, answers)
+        self.assertEqual(self.big.unfit_clis("big-pc"), {})
+        got = self.try_out(self.big, R.load_clis().LoginError("no login"))
+        self.assertEqual((got["state"], got["text"]), ("failed", "no login"))
+        self.assertTrue(got["command"])
+        got = self.try_out(self.big, lambda *a: X.AgentRun(3, "boom\x1b", False, None))
+        self.assertEqual((got["state"], got["text"]), ("failed", "boom"))
+        got = self.try_out(self.local, AssertionError("not reached"), "codex")  # it has no login here
+        self.assertEqual(got["state"], "failed")
+        self.local._local.run_agent.assert_not_called()
+
+    def test_a_test_waits_for_its_runner(self):
+        asked = {"asked_at": R.utcnow().isoformat()}
+        self.big.write_json(R.CLI_TESTS_FILE, {"claude": {"big-pc": asked}, "nope": {"big-pc": asked}})
+        self.big.test_cli = mock.Mock()
+        with mock.patch.object(W, "ONLINE_S", -1):
+            self.big.test_clis()
+        self.big.test_cli.assert_not_called()
+        self.assertEqual((self.big.tests_due(), self.local.tests_due()), (["claude"], []))
+        self.assertEqual(R.cli_test(asked, R.utcnow() + R.CLI_TEST_WAITS * 2)["state"], "failed")
+
     def two_clis(self):
         """Claude and Codex are on, and only Claude has a login on the server."""
         secrets = self.home / "secrets"

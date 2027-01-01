@@ -20,7 +20,9 @@ from pathlib import Path
 from typing import Any
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-import macos  # noqa: E402  (next to this file)
+import clis  # noqa: E402  (next to this file)
+import health  # noqa: E402
+import macos  # noqa: E402
 import runner as _runner  # noqa: E402
 import wire as W  # noqa: E402
 import worker as K  # noqa: E402
@@ -42,6 +44,28 @@ class Service(K.Worker):
         self.home, self.app, self.config = home, home / "app", home / "queue/config.toml"
         super().__init__(home, R.run, R.clean_env, R.SAFE_UPLOAD_PACK)  # with no version yet: see prepare()
         self.again = 0.0
+
+    def facts(self) -> object:
+        """Also the logins: a new one counts at once."""
+        secrets = self.home / "secrets"
+        changed = [cli.login_changed(secrets, key) for cli in clis.CLIS.values() for key in (False, True)]
+        return super().facts(), changed
+
+    def report(self) -> dict:
+        import admin
+
+        s, more = admin.Server(self.home), []
+        log_command = f"See: {admin.worker_log(s)}"
+        if self.problem:
+            more.append(health.problem("update", f"it can't get the hub's version: {self.problem}", log_command))
+        if self.failed:
+            doctor = f"Run: {self.app}/agentdiner doctor"
+            more.append(health.problem("job", f"the last job failed on this machine: {self.failed[-400:]}", doctor))
+        with self.staying_online():  # it starts the Podman machine if that is off
+            report = admin.health_report(s, more)
+        if self.stuck and not any(p["id"] in ("podman", "podman-machine") for p in report["problems"]):
+            report["problems"].append(health.problem("not-ready", self.stuck, log_command))
+        return report
 
     def here(self) -> str:
         """The version of what is on the disk."""
@@ -145,8 +169,9 @@ class MacService(Service):
                 macos.start_machine()
                 macos.mount_memory()
             except macos.MacError as e:
-                raise W.Down(f"this Mac isn't ready: {e}") from e
-            self.looked = time.monotonic()
+                self.stuck = f"this Mac isn't ready: {e}"
+                raise W.Down(self.stuck) from e
+            self.looked, self.stuck = time.monotonic(), ""
 
     def once(self) -> bool:
         self.get_ready()  # before it asks: a job that it can't run would be lost

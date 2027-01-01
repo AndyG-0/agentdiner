@@ -32,13 +32,14 @@ import sys
 import tempfile
 import time
 import tomllib
-from collections.abc import Callable, Iterator
+from collections.abc import Callable, Iterator, Sequence
 from functools import partial
 from pathlib import Path
 from typing import Any
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import clis  # noqa: E402  (next to this file)
+import health  # noqa: E402
 import hub as H  # noqa: E402
 import hub_service  # noqa: E402
 import macos  # noqa: E402
@@ -71,6 +72,8 @@ class Check:
     level: str  # ok, warn or fail
     text: str
     hint: str = ""  # what to do about it
+    id: str = "machine"  # what it is about, for the dashboard: see health.py
+    cli: str = ""
 
 
 def ok(text: str) -> Check:
@@ -81,8 +84,8 @@ def warn(text: str, hint: str = "") -> Check:
     return Check("warn", text, hint)
 
 
-def fail(text: str, hint: str = "") -> Check:
-    return Check("fail", text, hint)
+def fail(text: str, hint: str = "", id: str = "machine", cli: str = "") -> Check:
+    return Check("fail", text, hint, id, cli)
 
 
 def sh(*cmd: object, env: dict[str, str] | None = None, text: str | None = None) -> subprocess.CompletedProcess[str]:
@@ -128,9 +131,13 @@ def system_checks(need_gb: int, worker: bool = False) -> list[Check]:
         hint = f"The runner's user must not be able to become root. As root: gpasswd --delete {user} <group>"
         out.append(fail(f"{user} is in the group {', '.join(sorted(groups))}", hint))
     if sh("systemctl", "--user", "show-environment").returncode:
-        out.append(fail("systemd doesn't answer for this user", f"Log in with: sudo machinectl shell {user}@"))
+        out.append(
+            fail("systemd doesn't answer for this user", f"Log in with: sudo machinectl shell {user}@", "systemd")
+        )
     elif sh("loginctl", "show-user", user, "-p", "Linger", "--value").stdout.strip() != "yes":
-        out.append(fail("the user's services stop when it logs out", f"As root: loginctl enable-linger {user}"))
+        out.append(
+            fail("the user's services stop when it logs out", f"As root: loginctl enable-linger {user}", "systemd")
+        )
     else:
         run = Path(os.environ.get("XDG_RUNTIME_DIR") or f"/run/user/{os.getuid()}")
         out.append(_bus_check(run, user))
@@ -139,7 +146,7 @@ def system_checks(need_gb: int, worker: bool = False) -> list[Check]:
         hint = f"As root: usermod --add-subuids 200000-265535 --add-subgids 200000-265535 {user}"
         out.append(fail(f"{user} has no range in {' and '.join(missing)}", hint))
     if sh("git", "--version").returncode:
-        out.append(fail("git is not installed"))
+        out.append(fail("git is not installed", id="git"))
     out += [*([] if worker else [_gh_check()]), *_podman_checks(need_gb)]
     if "microsoft" in platform.release().lower():
         out.append(_wsl_check(Path("/etc/wsl.conf")))
@@ -152,23 +159,24 @@ def _mac_checks(need_gb: int, home: Path) -> list[Check]:
         return [fail("this is root", "Run it as the user that is signed in on this Mac")]
     out = [ok(f"macOS {platform.mac_ver()[0]}, Python {platform.python_version()}")]
     if sh("git", "--version").returncode:
-        out.append(fail("git is not installed", "Run: xcode-select --install"))
+        out.append(fail("git is not installed", "Run: xcode-select --install", "git"))
     if sh("podman", "--version").returncode:
-        return [*out, fail("podman is not installed", "Run: brew install podman")]
+        return [*out, fail("podman is not installed", "Run: brew install podman", "podman")]
     if not macos.machine_state():
         hint = f"Make it, with as many CPUs and MiB of memory as it may have:\n{macos.make_command(home)}"
-        return [*out, fail(f"there is no Podman machine with the name {macos.MACHINE}", hint)]
+        return [*out, fail(f"there is no Podman machine with the name {macos.MACHINE}", hint, "podman-machine")]
     try:
         macos.start_machine()
         seen = macos.shared_folders()
     except macos.MacError as e:
-        return [*out, fail(f"the Podman machine {macos.MACHINE} doesn't work: {e}")]
+        text = f"the Podman machine {macos.MACHINE} doesn't work: {e}"
+        return [*out, fail(text, f"Run: podman machine start {macos.MACHINE}", "podman-machine")]
     if seen == [str(home)]:
         out.append(ok(f"the Podman machine {macos.MACHINE} sees only {home}"))
     else:
         again = f"podman machine rm {macos.MACHINE}\n{macos.make_command(home)}"
         text = f"the Podman machine {macos.MACHINE} sees {', '.join(seen) or 'no folder'} and not just {home}"
-        out.append(fail(text, f"Make it anew:\n{again}"))
+        out.append(fail(text, f"Make it anew:\n{again}", "podman-machine"))
     return [*out, *_podman_checks(need_gb)]
 
 
@@ -199,6 +207,7 @@ def _bus_check(run: Path, user: str) -> Check:
         f"{user} has no D-Bus session, so podman can't start containers",
         "As root: install the package dbus-user-session (Debian, Ubuntu),\n"
         f"then run `systemctl restart user@{os.getuid()}` and log in again",
+        "systemd",
     )
 
 
@@ -226,13 +235,19 @@ def _gh_check() -> Check:
 def _podman_checks(need_gb: int) -> list[Check]:
     p = sh("podman", "info", "--format", "json")
     if p.returncode:
-        return [fail("podman doesn't work", p.stderr.strip()[-300:] or "Install it with your distribution's package")]
+        return [
+            fail(
+                "podman doesn't work",
+                p.stderr.strip()[-300:] or "Install it with your distribution's package",
+                "podman",
+            )
+        ]
     info = json.loads(p.stdout)
     version = str(info.get("version", {}).get("Version", ""))
     if not info.get("host", {}).get("security", {}).get("rootless"):
-        return [fail("podman isn't rootless for this user")]
+        return [fail("podman isn't rootless for this user", id="podman")]
     if _version(version) < PODMAN_MIN:
-        return [fail(f"podman is {version}; {'.'.join(map(str, PODMAN_MIN))} or newer is needed")]
+        return [fail(f"podman is {version}; {'.'.join(map(str, PODMAN_MIN))} or newer is needed", id="podman")]
     out = [ok(f"rootless podman {version}")]
     store = info.get("store", {})
     folder = Path(store.get("graphRoot") or Path.home())
@@ -243,7 +258,8 @@ def _podman_checks(need_gb: int) -> list[Check]:
             folder = folder.parent
         free = shutil.disk_usage(folder).free / 1e9
     text = f"{free:.0f} GB free for the agent's image"
-    out.append(ok(text) if free >= need_gb else fail(text, f"Free some space on {folder}: {need_gb} GB is needed"))
+    hint = f"Free some space on {folder}: {need_gb} GB is needed"
+    out.append(ok(text) if free >= need_gb else fail(text, hint, "disk"))
     return out
 
 
@@ -400,9 +416,9 @@ class Server:
 # ---- doctor ---------------------------------------------------------------------------------------------------------
 def secret_checks(s: Server) -> list[Check]:
     if not s.secrets.is_dir():
-        return [fail(f"{s.secrets} is missing", "Run: agentdiner setup")]
+        return [fail(f"{s.secrets} is missing", "Run: agentdiner setup", "secrets")]
     loose = [p for p in (s.secrets, *s.secrets.glob("*.env")) if p.stat().st_mode & 0o077]
-    out = [fail(f"others can read {p}", f"Run: chmod {700 if p.is_dir() else 600} {p}") for p in loose]
+    out = [fail(f"others can read {p}", f"Run: chmod {700 if p.is_dir() else 600} {p}", "secrets") for p in loose]
     return out or [ok("only this user can read the secrets")]
 
 
@@ -452,8 +468,64 @@ def login_checks(s: Server, cfg: dict) -> list[Check]:
             continue
         cli = clis.CLIS[name]
         problem = cli.problem(s.secrets, setup)
-        out.append(fail(*problem) if problem else ok(f"{cli.label} is ready"))
+        out.append(fail(*problem, "login", name) if problem else ok(f"{cli.label} is ready"))
     return out
+
+
+# ---- health: the same checks, for the dashboard ---------------------------------------------------------------------
+def health_report(s: Server, more: Sequence[dict[str, str]] = ()) -> dict[str, Any]:
+    """This machine's report, as health.clean() reads it: what is wrong here, and how the owner logs in to each CLI.
+    `more`: problems that the caller knows of."""
+    found: list[dict[str, str]] = []
+    try:
+        cfg = s.config()
+    except Stop as e:
+        cfg = {}
+        if not s.is_worker():  # a new worker gets them from the hub in a moment
+            found.append(health.problem("settings", str(e)))
+    parts: list[Callable[[], list[Check]]] = [
+        lambda: system_checks(LOW_DISK_GB, s.is_worker()),
+        lambda: secret_checks(s),
+        lambda: login_checks(s, cfg),
+    ]
+    for part in parts:
+        try:
+            checks = [c for c in part() if c.level == "fail"]
+        except Exception as e:  # noqa: BLE001  (one broken check must not hide the others)
+            checks = [fail(f"a check broke: {type(e).__name__}: {e}")]
+        for c in checks:
+            label = f"{clis.CLIS[c.cli].label} isn't ready: " if c.cli else ""
+            found.append(health.problem(c.id, f"{label}{c.text}", c.hint, c.cli))
+    now, logins = dt.datetime.now().timestamp(), {}
+    for name, setup in clis.routing.setups(cfg).items():
+        if name in clis.CLIS:
+            cli, key = clis.CLIS[name], setup.auth == clis.routing.API_KEY
+            hint, command = health.split(cli.login_help(s.secrets, key))
+            changed = cli.login_changed(s.secrets, key)
+            logins[name] = {"age": max(0.0, now - changed) if changed else None, "hint": hint, "command": command}
+    report: dict[str, Any] = {"problems": [*found, *more], "logins": logins}
+    report |= {"system": "mac" if macos.here() else "linux", "restart": restart_command(s), "log": log_command(s)}
+    for rec in (*report["problems"], *logins.values()):
+        # `agentdiner` is a link that the user's shell may not find
+        rec["command"] = re.sub(r"^agentdiner ", f"{s.app}/agentdiner ", str(rec["command"]))
+    return report
+
+
+def keep_health(s: Server) -> None:
+    """The server's own report, in state/. Best effort: nothing depends on it."""
+    with contextlib.suppress(OSError):
+        W.write_json(s.state / health.FILE, health.clean(health_report(s), dt.datetime.now().timestamp()))
+
+
+def restart_command(s: Server) -> str:
+    if not s.is_worker():
+        return "systemctl --user start agentdiner.service"
+    mac = f"launchctl kickstart -k gui/{os.getuid()}/{macos.LABEL}"
+    return mac if macos.here() else f"systemctl --user restart {WORKER_UNIT}"
+
+
+def log_command(s: Server) -> str:
+    return worker_log(s) if s.is_worker() else "journalctl --user -u agentdiner -n 50"
 
 
 def code_checks(s: Server, cfg: dict) -> list[Check]:
@@ -600,6 +672,8 @@ def doctor(s: Server, public: bool = False) -> int:
     except Stop as e:
         checks.append(fail(str(e)))
         parts = []
+    if parts and not s.is_worker():
+        keep_health(s)  # what the dashboard shows
     for part in parts:
         try:
             checks += part()
@@ -1077,6 +1151,8 @@ def login(s: Server, name: str) -> int:
         if json.loads(waits.read_text()).get("reason") == clis.routing.LOGIN_ENDED:
             waits.unlink()
     print(f"{cli.label} has a login.")
+    if not s.is_worker():  # a worker tells the hub by itself
+        keep_health(s)
     return 0
 
 
@@ -1163,13 +1239,33 @@ def runner_list(s: Server) -> int:
         print("There is only this server. To add another machine: agentdiner runner add <name>")
         return 0
     hub, probe = H.Hub(s.state), R.Runner.__new__(R.Runner)
-    probe.state, probe.readonly = s.state, True
+    probe.state, probe.readonly, probe.home, probe.cfg = s.state, True, s.home, s.config()
+    local = probe.problems(R.LOCAL_LANE)
+    if local:
+        print("this server needs you")
+        show_problems(local)
     for name in names:
         at, away = hub.seen(name)["at"], probe.away(name)
         state = "working on a task" if not away and hub.jobs(name).is_dir() and any(hub.jobs(name).iterdir()) else ""
         seen = f", last seen {dt.datetime.fromtimestamp(at):%Y-%m-%d %H:%M}" if away == "offline" and at else ""
         print(f"{name:<20} {away or state or 'ready'}{seen}")
+        show_problems(probe.problems(name))
     return 0
+
+
+def show_problems(found: list[dict[str, str]]) -> None:
+    for p in found:
+        print(f"  {p['text']}")
+        for line in filter(None, (p["hint"], *p["command"].splitlines())):
+            print(f"    {line}")
+
+
+def stop_command(s: Server, name: str) -> str:
+    """How its owner ends the worker on that machine, which may be a Mac."""
+    known = H.Hub(s.state).seen(name).get("health") or {} if (s.state / "hub").is_dir() else {}
+    if known.get("system") == "mac":
+        return f"launchctl bootout gui/$(id -u)/{macos.LABEL}; rm ~/Library/LaunchAgents/{macos.LABEL}.plist"
+    return f"systemctl --user disable --now {WORKER_UNIT}"
 
 
 def forget(s: Server, name: str) -> None:
@@ -1180,9 +1276,10 @@ def forget(s: Server, name: str) -> None:
 
 
 def runner_remove(s: Server, name: str) -> int:
+    stop = stop_command(s, name)
     forget(s, name)
     print(f"{name} can't connect any more. If it was working on a task, that goes back to the queue.")
-    print(f"On {name}: systemctl --user disable --now {WORKER_UNIT}")
+    print(f"On {name}: {stop}")
     return 0
 
 
@@ -1259,8 +1356,7 @@ def worker_join(s: Server, code: str) -> int:
             "This machine needs its own logins, of the same accounts. Until then the hub sends its tasks elsewhere.\n"
         )
         print("\n\n".join(later))
-        again = f"launchctl kickstart -k gui/{os.getuid()}/{macos.LABEL}" if macos.here() else ""
-        print(f"\nAfterwards: {again or f'systemctl --user restart {WORKER_UNIT}'}")
+        print("\nThe worker sees a new login by itself, within a few seconds.")
     step("The rest goes by itself")
     print("It gets the hub's version and builds the agent's image, which takes a while the first time. To watch it:")
     print(f"  {worker_log(s)} -f")

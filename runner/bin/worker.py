@@ -29,6 +29,7 @@ log = logging.getLogger("agentdiner")
 
 ASK_EVERY_S = 5.0
 TICK_S = 1.0  # how soon new output is on the hub
+HEALTH_EVERY_S = 5 * 60.0  # how often it looks for problems of this machine while nothing happens
 LABEL = "agentdiner.lane=worker"
 LOGIN_FILE = "hub.json"  # in secrets/
 
@@ -149,13 +150,15 @@ class Job:
             try:
                 self.patiently(lambda: self.call("GET", "input", save=self.folder / "input"))
                 done = self.agent() if isinstance(self.job, X.AgentJob) else self.suite(self.job)
+                self.worker.failed = ""
             except clis.LoginError as e:
+                self.worker.tell_at = 0.0
                 done = {"error": {"kind": "login", "text": str(e)}}
             except (Gone, W.Down):
                 raise
             except Exception as e:  # noqa: BLE001  (the hub has to hear of it)
                 log.warning("%s failed here: %s", self.job.id, e, exc_info=not isinstance(e, X.ExecutorError))
-                done = {"error": {"kind": "failed", "text": str(e)[-2000:] or type(e).__name__}}
+                done = {"error": {"kind": "failed", "text": self.worker.job_failed(e)}}
             self.patiently(self.send_output)
             with contextlib.suppress(W.Refused):
                 self.patiently(self.beat)  # its last second
@@ -240,6 +243,10 @@ class Worker:
         self.address = W.Address(**login)
         self.boot = secrets.token_hex(8)
         self.problem = ""  # why it can't get the hub's version, for the hub to show
+        self.stuck = ""  # why it can't even ask for work
+        self.failed = ""  # why the last job failed, if that was this machine's fault and not the agent's or the tests'
+        self.tell_at = 0.0  # when its next report is due: see tell()
+        self.told: object = None  # the facts() of the last one
         self.stop = threading.Event()
         self.local = X.LocalExecutor(self.work, home / "secrets", LABEL, run, env, lambda name: None)
 
@@ -270,9 +277,39 @@ class Worker:
             raise
         except Exception as e:  # noqa: BLE001  (without an answer, the hub would give it out again and again)
             log.exception("the job can't be done or reported")
-            error = {"kind": "failed", "text": str(e)[-2000:] or type(e).__name__}
+            error = {"kind": "failed", "text": self.job_failed(e)}
             self.call("POST", f"/jobs/{got['key']}/done", {"error": error})
         return True
+
+    def job_failed(self, e: Exception) -> str:
+        self.failed, self.tell_at = str(e)[-2000:] or type(e).__name__, 0.0
+        return self.failed
+
+    def report(self) -> dict | None:
+        """What is wrong here, for the hub to show: see worker_service.py."""
+        return None
+
+    def facts(self) -> object:
+        """What makes a new report due at once when it changes. Asked every few seconds, so only quick things."""
+        return self.stuck, self.problem, self.failed
+
+    def tell(self) -> None:
+        """Send a report if one is due: after a start, a failed job or a change, and every few minutes."""
+        facts = self.facts()
+        if time.monotonic() < self.tell_at and facts == self.told:
+            if self.stuck:  # it doesn't ask for work, and is not offline either
+                self.call("GET", "/version")
+            return
+        self.tell_at, self.told = time.monotonic() + HEALTH_EVERY_S, facts
+        if (report := self.report()) is None:
+            return
+        try:
+            self.call("POST", "/health", {**report, "stuck": self.stuck})
+        except W.Refused as e:
+            log.debug("the hub takes no report: %s", e)  # an older one. It says itself if it refuses this machine
+        except W.Down:
+            self.tell_at = time.monotonic() + W.BEAT_EVERY_S
+            raise
 
     def work_on(self, job: Job) -> None:
         job.do()
@@ -295,6 +332,7 @@ class Worker:
         while not self.stop.is_set():
             try:
                 try:
+                    self.tell()
                     busy, problem = self.once(), ""
                 except W.Refused as e:
                     if e.status != W.ANOTHER_VERSION:
