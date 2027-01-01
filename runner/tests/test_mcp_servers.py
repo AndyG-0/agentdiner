@@ -270,7 +270,7 @@ class Containers(Folders):
         self.r, self.says, self.breaks = r, "", False
         self.auth: dict[str, str] = {}  # the files in /mcp-auth
         self.cfg: dict[str, str] = {}
-        r.stream_container = self.container
+        r.local.stream_container = self.container
 
     def container(self, cmd: list, name: str, timeout: float, stdin: str, stream: Path) -> tuple:
         mounts = {m.split(":")[1]: Path(m.split(":")[0]) for m in cmd if str(m).endswith(":ro,Z")}

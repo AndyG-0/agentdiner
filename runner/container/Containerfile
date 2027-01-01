@@ -123,6 +123,6 @@ ENV DISABLE_AUTOUPDATER=1 \
 WORKDIR /work
 
 # Not root: the base image's `node` user (uid 1000, home /home/node). The runner starts every container with
-# --userns=keep-id:uid=1000,gid=1000 (AGENT_UID in runner/bin/runner.py), so files in the mounted folders stay the
+# --userns=keep-id:uid=1000,gid=1000 (AGENT_UID in runner/bin/executor.py), so files in the mounted folders stay the
 # runner user's on the host.
 USER node

@@ -338,6 +338,7 @@ class Dashboard:
                     "metrics.py",
                     "tool_problems.py",
                     "egress.py",
+                    "executor.py",
                     "dashboard_tasks.py",
                     "dashboard_metrics.py",
                     "mcp_servers.py",

@@ -81,7 +81,7 @@ README's install steps. `install-test.yml` runs it on PRs that change those, and
 - **Merging deploys.** Servers pull `main` (or the `[self] channel` tag) into `<home>/app` before every run; a change to
   `runner/container/` rebuilds the image; `runner/systemd/` needs `install.sh` again.
 - **Agent image user.** The image runs as `node` (uid 1000) and `podman_base()` passes
-  `--userns=keep-id:uid=1000,gid=1000`. Change `USER` in the Containerfile and `AGENT_UID` in `runner.py` together.
+  `--userns=keep-id:uid=1000,gid=1000`. Change `USER` in the Containerfile and `AGENT_UID` in `executor.py` together.
 - **CI doesn't build the image**: test a `Containerfile` change on the server with `build-image.sh` and a
   `--no-publish` run.
 - **Workflow changes** are held for the owner's `approve-workflows`; the runner's workflow checks expect a top-level

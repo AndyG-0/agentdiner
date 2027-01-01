@@ -45,7 +45,7 @@ class Lane(unittest.TestCase):
         r.load_config = r.gate = mock.Mock(return_value=None)
         r.code_changed = lambda: False
         r.ntfy = mock.Mock()
-        r.stream_container = self.agent
+        r.local.stream_container = self.agent
         tasks.use_store(r.state, "local")
         db = r.state / tasks.DB_FILE
         r._tasks = self.bot = tasks.LocalTasks(db, owner="owner", bot="bot", actor="bot", create=True)
@@ -174,7 +174,7 @@ class Chat(Lane):
             self.final = {"is_error": True, "num_turns": 0, "result": "gone"} if "--resume" in args[0] else {}
             return self.agent(*args)
 
-        self.does, self.r.stream_container = does, agent
+        self.does, self.r.local.stream_container = does, agent
         self.owner.ask(self.n, "And then?")
         self.run_chat()
         self.assertEqual([self.resumed(i) for i in range(3)], [False, True, False])
@@ -356,7 +356,7 @@ class UsageCheck(Lane):
         self.windows = {"five_hour": {"utilization": 0.03, "resetsAt": time.time() + 3600}}
         self.code: int | None = 0
         self.checks: list[list] = []
-        self.r.stream_container = self.check
+        self.r.local.stream_container = self.check
 
     def check(self, cmd: list, name: str, timeout: float, stdin: str, stream: Path) -> tuple[int | None, str, bool]:
         if "/work" in cmd:
@@ -401,7 +401,7 @@ class UsageCheck(Lane):
             self.assertIn(why, (self.left() or {})["error"])
         self.left()
         self.assertEqual(len(self.checks), 3)
-        self.r.stream_container = mock.Mock(side_effect=OSError("no podman"))
+        self.r.local.stream_container = mock.Mock(side_effect=OSError("no podman"))
         self.ask()
         with self.assertLogs(R.log, "ERROR"):
             self.assertEqual((self.left() or {})["error"], "no podman")
@@ -429,7 +429,7 @@ class Starts(Lane):
         super().setUp()
         self.checks: list[dict] = []
         self.verdict: Any = "now"
-        self.r.run_container = self.check
+        self.r.local.run_container = self.check
         self.does = lambda out: {"status": "done", "comment": "The run will do it.", "start": "now"}
         patch = mock.patch.object(R, "START_AFTER_S", 0)
         patch.start()

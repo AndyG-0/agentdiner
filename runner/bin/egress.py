@@ -5,9 +5,8 @@ on an ordinary network. The agent's container gets HTTP(S)_PROXY pointing there.
 run asks for, and whether the list has them. With `[egress] mode = "log"` in config.toml it refuses nothing; with "block",
 what isn't on the list, and every address on a private network. `[egress] lan` and the MCP servers are the exception to
 the second. Chat may then still read all of the internet. So may the reader of a research task (Claude's WebFetch), but
-not its commands: Runner.pages_to_read() tells the gate which pages the agent asked for. What was refused is on the task's
-page, where the owner can allow it for the task: Runner.egress_asks() passes that on, also to a gate that is already
-running.
+not its commands: executor.py tells the gate which pages the agent asked for. What was refused is on the task's page,
+where the owner can allow it for the task: executor.py passes that on, also to a gate that is already running.
 
 The list of a run: DEFAULT, what its CLI needs, the owner's MCP servers, `[egress] allow` in config.toml and the repo's
 `egress` in repos.toml. A rule is a host (`api.example.com`), a domain with its subdomains (`.example.com`), either with

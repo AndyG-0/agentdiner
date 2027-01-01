@@ -25,6 +25,7 @@ on:
       - runner/bin/admin.py
       - runner/bin/build-image.sh
       - runner/bin/egress.py
+      - runner/bin/executor.py
       - runner/bin/cq-gate.py
       - runner/bin/install.sh
       - runner/bin/install-dashboard.sh
