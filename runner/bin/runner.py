@@ -1020,7 +1020,7 @@ HOSTNAME = re.compile(r"(?=.{1,253}$)[A-Za-z0-9]([A-Za-z0-9-]{0,61}[A-Za-z0-9])?
 IPV4 = re.compile(r"(25[0-5]|2[0-4]\d|1?\d?\d)(\.(25[0-5]|2[0-4]\d|1?\d?\d)){3}")
 
 
-SELF_CHANNELS = ("main", "edge", "stable")
+SELF_CHANNELS = ("main", "edge", "test", "stable")  # run-queue.sh has them too
 
 
 def merge_local_config(cfg: dict, local_text: str | None) -> list[str]:

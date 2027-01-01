@@ -228,7 +228,9 @@ class RunQueueTests(Checkouts):
             self.commit("app", channel)
             git(self.sources["app"], "tag", channel)
         self.commit("app", "newest")
-        for channel, version in (("stable", "one"), ("test", "test"), ("edge", "edge"), ("main", "newest")):
+        versions = {"main": "newest", "edge": "edge", "test": "test", "stable": "one"}
+        self.assertEqual(tuple(versions), runner.SELF_CHANNELS)  # the settings check allows the same ones
+        for channel, version in versions.items():
             (self.home / "local.toml").write_text(f'[self]\nchannel = "{channel}"\n')
             self.start()
             self.assertEqual(self.versions()[0], version)
