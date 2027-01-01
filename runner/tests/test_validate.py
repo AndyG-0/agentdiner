@@ -1,4 +1,5 @@
 """Tests for scripts/validate.py: run with python3 -m unittest discover -s runner/tests"""
+
 import importlib.util
 import sys
 import tempfile
@@ -23,8 +24,18 @@ class RuleTests(unittest.TestCase):
         self.assertEqual(self.problems(["Bash(npm ci)", "Bash(uv *)", "Bash(ghost *)", "Read", "Bash(python3 *)"]), [])
 
     def test_dangerous_rules_fail(self):
-        for rule in ["Bash", "Bash(*)", "Bash(gh *)", "Bash(gh)", "Bash(git push origin x)", "Bash(curl*)",
-                     "Bash(wget https://x)", "Bash(git config *)", "Bash(sudo apt *)", "Bash(ssh host)"]:
+        for rule in [
+            "Bash",
+            "Bash(*)",
+            "Bash(gh *)",
+            "Bash(gh)",
+            "Bash(git push origin x)",
+            "Bash(curl*)",
+            "Bash(wget https://x)",
+            "Bash(git config *)",
+            "Bash(sudo apt *)",
+            "Bash(ssh host)",
+        ]:
             with self.subTest(rule=rule):
                 self.assertEqual(len(self.problems([rule])), 1)
 
@@ -43,7 +54,18 @@ class EgressTests(unittest.TestCase):
         good = ["api.example.com", ".example.com", "example.com:8443", r"re:cdn\d+\.example\.com"]
         good += ["example.com/path", "read:.example.com", "github:octo-owner/webapp", "read:github:octo-owner"]
         self.assertEqual(self.problems(good), [])
-        for rule in ["10.0.0.1", "Example.com", "https://example.com", "example.com/../a", "read:", "github:a/b/c", "*", "re:", "re:(", 7]:
+        for rule in [
+            "10.0.0.1",
+            "Example.com",
+            "https://example.com",
+            "example.com/../a",
+            "read:",
+            "github:a/b/c",
+            "*",
+            "re:",
+            "re:(",
+            7,
+        ]:
             with self.subTest(rule=rule):
                 self.assertEqual(len(self.problems([rule])), 1)
         self.assertEqual(len(self.problems("example.com")), 1)
@@ -102,15 +124,16 @@ pids_limit = 1024
 
     def test_mistakes(self):
         for toml, old, new, says in (
-                (self.OLD, 'reset = "Tue 23:00 UTC"\n', "", "[window] reset is missing"),
-                (self.OLD, "hours = 48", "hours = 200", "[window] hours must be between"),
-                (self.OLD, "2.1.348", "latest", "[claude] claude_code_version must be pinned"),
-                (self.OLD, 'lint-fix = "sonnet"', 'cooking = "sonnet"', "[claude.models]: unknown key"),
-                (self.NEW, 'version = "2.1.348"', 'version = "latest"', "[cli.claude] version must be pinned"),
-                (self.NEW, "Tue 23:00 UTC", "Someday", "[cli.claude] window: reset"),
-                (self.NEW, "hours = 48", "hours = 200", "[cli.claude] window: hours must be between"),
-                (self.NEW, 'lint-fix = "sonnet"', 'cooking = "sonnet"', "[cli.claude] models: unknown key"),
-                (self.NEW, 'order = ["claude"]', 'order = ["nope"]', "nope has no [cli.nope]")):
+            (self.OLD, 'reset = "Tue 23:00 UTC"\n', "", "[window] reset is missing"),
+            (self.OLD, "hours = 48", "hours = 200", "[window] hours must be between"),
+            (self.OLD, "2.1.348", "latest", "[claude] claude_code_version must be pinned"),
+            (self.OLD, 'lint-fix = "sonnet"', 'cooking = "sonnet"', "[claude.models]: unknown key"),
+            (self.NEW, 'version = "2.1.348"', 'version = "latest"', "[cli.claude] version must be pinned"),
+            (self.NEW, "Tue 23:00 UTC", "Someday", "[cli.claude] window: reset"),
+            (self.NEW, "hours = 48", "hours = 200", "[cli.claude] window: hours must be between"),
+            (self.NEW, 'lint-fix = "sonnet"', 'cooking = "sonnet"', "[cli.claude] models: unknown key"),
+            (self.NEW, 'order = ["claude"]', 'order = ["nope"]', "nope has no [cli.nope]"),
+        ):
             with self.subTest(says):
                 self.assertIn(old, toml)
                 found = self.problems(toml.replace(old, new, 1))
@@ -127,15 +150,16 @@ task_timeout_min = 120
 """
         self.assertEqual(self.problems(self.NEW + good), [])
         for old, new, says in (
-                ('"local"]', '"big-pc"]', "has a name twice"),
-                ('"local"]', '"My PC"]', "'My PC' is no name of a runner"),
-                ("research", "cooking", "unknown kind or maintenance item cooking"),
-                ("research", "chat", "chat always runs on the server"),
-                ("[runners.big-pc]", "[runners.Big]", "[runners.Big] is no name"),
-                ('"8"', "8", "cpus must be a number in quotes"),
-                ('"16g"', '"lots"', "memory must be like"),
-                ("= 120", "= 0", "task_timeout_min must be"),
-                ("task_timeout_min", "timeout", "unknown key 'timeout'")):
+            ('"local"]', '"big-pc"]', "has a name twice"),
+            ('"local"]', '"My PC"]', "'My PC' is no name of a runner"),
+            ("research", "cooking", "unknown kind or maintenance item cooking"),
+            ("research", "chat", "chat always runs on the server"),
+            ("[runners.big-pc]", "[runners.Big]", "[runners.Big] is no name"),
+            ('"8"', "8", "cpus must be a number in quotes"),
+            ('"16g"', '"lots"', "memory must be like"),
+            ("= 120", "= 0", "task_timeout_min must be"),
+            ("task_timeout_min", "timeout", "unknown key 'timeout'"),
+        ):
             with self.subTest(says):
                 found = self.problems(self.NEW + good.replace(old, new, 1))
                 self.assertTrue(any(says in p for p in found), found)
@@ -172,7 +196,10 @@ class PriorityTests(unittest.TestCase):
 
 
 class AutoMergeLevelTests(unittest.TestCase):
-    ITEMS = [validate.runner.MaintItem("deps-audit", 7, "pr", ""), validate.runner.MaintItem("code-smells", 30, "report", "")]
+    ITEMS = [
+        validate.runner.MaintItem("deps-audit", 7, "pr", ""),
+        validate.runner.MaintItem("code-smells", 30, "report", ""),
+    ]
 
     def problems(self, levels):
         validate.errors.clear()
@@ -180,11 +207,25 @@ class AutoMergeLevelTests(unittest.TestCase):
         return list(validate.errors)
 
     def test_levels(self):
-        self.assertEqual(self.problems({"features": "off", "bugs": "trivial", "proposals": "med", "maintenance": "high",
-                                        "deps-audit": "medium"}), [])
-        for bad, why in (({"feature": "low"}, "unknown key"), ({"features": "lowish"}, "must be one of"),
-                         ({"features": True}, "must be one of"), ({"features": ["low"]}, "must be one of"),
-                         ({"code-smells": "low"}, "only reports")):
+        self.assertEqual(
+            self.problems(
+                {
+                    "features": "off",
+                    "bugs": "trivial",
+                    "proposals": "med",
+                    "maintenance": "high",
+                    "deps-audit": "medium",
+                }
+            ),
+            [],
+        )
+        for bad, why in (
+            ({"feature": "low"}, "unknown key"),
+            ({"features": "lowish"}, "must be one of"),
+            ({"features": True}, "must be one of"),
+            ({"features": ["low"]}, "must be one of"),
+            ({"code-smells": "low"}, "only reports"),
+        ):
             with self.subTest(bad=bad):
                 found = self.problems(bad)
                 self.assertEqual(len(found), 1)
@@ -194,10 +235,16 @@ class AutoMergeLevelTests(unittest.TestCase):
 class ModelTests(unittest.TestCase):
     def test_models(self):
         items = AutoMergeLevelTests.ITEMS
-        for models, why in (({}, None), ({"proposal": "sonnet", "deps-audit": "claude-sonnet-5-5"}, None),
-                            ({"code": "opus[1m]"}, None), ({"deps-adit": "sonnet"}, "unknown key"),
-                            ({"code": ""}, "must be a model"), ({"code": 5}, "must be a model"),
-                            ({"code": "--verbose"}, "must be a model"), ("sonnet", "must be a table")):
+        for models, why in (
+            ({}, None),
+            ({"proposal": "sonnet", "deps-audit": "claude-sonnet-5-5"}, None),
+            ({"code": "opus[1m]"}, None),
+            ({"deps-adit": "sonnet"}, "unknown key"),
+            ({"code": ""}, "must be a model"),
+            ({"code": 5}, "must be a model"),
+            ({"code": "--verbose"}, "must be a model"),
+            ("sonnet", "must be a table"),
+        ):
             with self.subTest(models=models):
                 validate.errors.clear()
                 validate.check_models(models, items)

@@ -4,6 +4,7 @@
 Reads <repo>/.preview/preview.toml and <repo>/.preview/compose.yaml, and prints every problem the runner would
 refuse the preview for. Needs PyYAML (`pip install pyyaml`, or `uv run --with pyyaml`). Exit code 1 on problems.
 """
+
 from __future__ import annotations
 
 import importlib.util
@@ -44,9 +45,14 @@ def main(argv: list[str]) -> int:
         print(f"ERROR {p}")
     if not problems:
         expose = contract["expose"]
-        print(f"preview contract: ok (entry `{contract['entry']}`, exposes "
-              + ", ".join(f"{s}:{v['port']}" for s, v in expose.items()) + ")")
-        print("the runner sets: PREVIEW_ID, PREVIEW_PROFILE, " + ", ".join(cq_contract.preview_url_var(s) for s in expose))
+        print(
+            f"preview contract: ok (entry `{contract['entry']}`, exposes "
+            + ", ".join(f"{s}:{v['port']}" for s, v in expose.items())
+            + ")"
+        )
+        print(
+            "the runner sets: PREVIEW_ID, PREVIEW_PROFILE, " + ", ".join(cq_contract.preview_url_var(s) for s in expose)
+        )
         if contract.get("seed"):
             print(f"seed (on fresh data, and again when live keys change): {contract['seed']}")
         if contract.get("e2e"):

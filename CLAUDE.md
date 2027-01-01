@@ -62,8 +62,8 @@ README's install steps. `install-test.yml` runs it on PRs that change those, and
 - **Nothing personal.** This repo is written to be public. Accounts, repo names, addresses and logs belong in an
   instance. Tests and docs use `octo-owner`, `octo-bot` and `octo-owner/webapp`.
 - **No dependencies** in the runner, dashboard or validator: standard library only. The previewer may use PyYAML.
-- **Style:** ruff (`ruff.toml`, 120 columns) and mypy (`mypy.ini`). Files listed in their baselines aren't fully
-  checked yet; new files always are. Take a file off a baseline once it passes.
+- **Style:** ruff (`ruff.toml`, 120 columns) and mypy (`mypy.ini`). Every file is checked, except that mypy
+  still ignores the errors in `runner.py`.
 - **Errors:** the runner keeps going where a failure costs one feature, not safety: catch, `log.warning(...)` with
   the reason, and carry on (broad catches carry `# noqa: BLE001` and a comment saying why). A failure on a safety
   check stops the task instead: `blocked` with a comment, never a retry loop.
@@ -91,5 +91,3 @@ README's install steps. `install-test.yml` runs it on PRs that change those, and
 - **Committed build output**: `runner/bin/dashboard-ui/dist/` is generated; edit `runner/dashboard-app/src/`.
 - **Memory files** over 6000 bytes fail validation.
 - The test suite takes about 25 seconds; the tests that parse compose files skip without PyYAML (CI installs it).
-- `test_runner.py`, `runner.py` and `validate.py` are in the ruff format baseline, so a whitespace slip there passes
-  CI: read your diff.
