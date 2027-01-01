@@ -1,0 +1,2862 @@
+{
+ "maintenance: pushed": {
+  "returned": [
+   "review",
+   "https://github.com/o/app/pull/9"
+  ],
+  "cause": "",
+  "did": [
+   [
+    "file_proposed",
+    [
+     "p"
+    ]
+   ],
+   [
+    "propose_lessons",
+    [
+     "l"
+    ]
+   ],
+   [
+    "run_tests",
+    "<NEW>"
+   ],
+   [
+    "push",
+    "o/app",
+    "<NEW>",
+    "agent/maint-lint-fix-20261225",
+    "main"
+   ],
+   [
+    "gh_write",
+    "open PR o/app agent/maint-lint-fix-20261225",
+    "pr",
+    "create",
+    "-R",
+    "o/app",
+    "--base",
+    "main",
+    "--head",
+    "agent/maint-lint-fix-20261225",
+    "--title",
+    "Better app",
+    "--body-file",
+    "-",
+    {
+     "input": "## How to test this\n\n1. Open the page\n\n## What changed\n\nChanged a.py. Closes #12.\n\n---\n<!-- agentdiner -->\nOpened by agentdiner from maintenance `lint-fix`. Tests: passed in a clean re-run. Commits: 1. @octo-owner, please review."
+    }
+   ],
+   [
+    "request_review",
+    "o/app",
+    "https://github.com/o/app/pull/9"
+   ],
+   [
+    "label_pr",
+    "o/app",
+    9,
+    [
+     "agentdiner",
+     "cq:maint",
+     "cq:testing"
+    ],
+    []
+   ],
+   [
+    "record_gate",
+    "o/app",
+    "https://github.com/o/app/pull/9",
+    "<NEW>",
+    true,
+    "m-1"
+   ],
+   [
+    "request_preview",
+    "o/app",
+    "https://github.com/o/app/pull/9",
+    "<NEW>"
+   ]
+  ],
+  "state": {},
+  "pinned": []
+ },
+ "maintenance: pushed, no test_cmd": {
+  "returned": [
+   "review",
+   "https://github.com/o/app/pull/9"
+  ],
+  "cause": "",
+  "did": [
+   [
+    "file_proposed",
+    [
+     "p"
+    ]
+   ],
+   [
+    "propose_lessons",
+    [
+     "l"
+    ]
+   ],
+   [
+    "run_tests",
+    "<NEW>"
+   ],
+   [
+    "push",
+    "o/app",
+    "<NEW>",
+    "agent/maint-lint-fix-20261225",
+    "main"
+   ],
+   [
+    "gh_write",
+    "open PR o/app agent/maint-lint-fix-20261225",
+    "pr",
+    "create",
+    "-R",
+    "o/app",
+    "--base",
+    "main",
+    "--head",
+    "agent/maint-lint-fix-20261225",
+    "--title",
+    "Better app",
+    "--body-file",
+    "-",
+    {
+     "input": "## How to test this\n\n1. Open the page\n\n## What changed\n\nChanged a.py. Closes #12.\n\n---\n<!-- agentdiner -->\nOpened by agentdiner from maintenance `lint-fix`. Tests: **untested** (no test_cmd in repos.toml). Commits: 1. @octo-owner, please review."
+    }
+   ],
+   [
+    "request_review",
+    "o/app",
+    "https://github.com/o/app/pull/9"
+   ],
+   [
+    "label_pr",
+    "o/app",
+    9,
+    [
+     "agentdiner",
+     "cq:maint",
+     "cq:testing"
+    ],
+    []
+   ],
+   [
+    "record_gate",
+    "o/app",
+    "https://github.com/o/app/pull/9",
+    "<NEW>",
+    null,
+    "m-1"
+   ],
+   [
+    "request_preview",
+    "o/app",
+    "https://github.com/o/app/pull/9",
+    "<NEW>"
+   ]
+  ],
+  "state": {},
+  "pinned": []
+ },
+ "maintenance: pushed, runs at startup": {
+  "returned": [
+   "review",
+   "https://github.com/o/app/pull/9"
+  ],
+  "cause": "",
+  "did": [
+   [
+    "file_proposed",
+    [
+     "p"
+    ]
+   ],
+   [
+    "propose_lessons",
+    [
+     "l"
+    ]
+   ],
+   [
+    "run_tests",
+    "<NEW>"
+   ],
+   [
+    "push",
+    "o/app",
+    "<NEW>",
+    "agent/maint-lint-fix-20261225",
+    "main"
+   ],
+   [
+    "gh_write",
+    "open PR o/app agent/maint-lint-fix-20261225",
+    "pr",
+    "create",
+    "-R",
+    "o/app",
+    "--base",
+    "main",
+    "--head",
+    "agent/maint-lint-fix-20261225",
+    "--title",
+    "Better app",
+    "--body-file",
+    "-",
+    {
+     "input": "## How to test this\n\n1. Open the page\n\n## What changed\n\nChanged a.py. Closes #12.\n\n---\n<!-- agentdiner -->\nOpened by agentdiner from maintenance `lint-fix`. Tests: passed in a clean re-run. Commits: 1. @octo-owner, please review."
+    }
+   ],
+   [
+    "request_review",
+    "o/app",
+    "https://github.com/o/app/pull/9"
+   ],
+   [
+    "label_pr",
+    "o/app",
+    9,
+    [
+     "agentdiner",
+     "cq:maint",
+     "cq:testing"
+    ],
+    []
+   ],
+   [
+    "record_gate",
+    "o/app",
+    "https://github.com/o/app/pull/9",
+    "<NEW>",
+    true,
+    "m-1"
+   ],
+   [
+    "request_preview",
+    "o/app",
+    "https://github.com/o/app/pull/9",
+    "<NEW>"
+   ]
+  ],
+  "state": {},
+  "pinned": []
+ },
+ "maintenance: env file": {
+  "returned": [
+   "rejected",
+   ""
+  ],
+  "cause": "environment",
+  "did": [
+   [
+    "file_proposed",
+    [
+     "p"
+    ]
+   ],
+   [
+    "propose_lessons",
+    [
+     "l"
+    ]
+   ]
+  ],
+  "state": {},
+  "pinned": []
+ },
+ "maintenance: env file and workflow": {
+  "returned": [
+   "rejected",
+   ""
+  ],
+  "cause": "environment",
+  "did": [
+   [
+    "file_proposed",
+    [
+     "p"
+    ]
+   ],
+   [
+    "propose_lessons",
+    [
+     "l"
+    ]
+   ]
+  ],
+  "state": {},
+  "pinned": []
+ },
+ "maintenance: forced dependency": {
+  "returned": [
+   "rejected",
+   ""
+  ],
+  "cause": "dependency",
+  "did": [
+   [
+    "file_proposed",
+    [
+     "p"
+    ]
+   ],
+   [
+    "propose_lessons",
+    [
+     "l"
+    ]
+   ]
+  ],
+  "state": {},
+  "pinned": []
+ },
+ "maintenance: workflow": {
+  "returned": [
+   "rejected",
+   ""
+  ],
+  "cause": "workflows",
+  "did": [
+   [
+    "file_proposed",
+    [
+     "p"
+    ]
+   ],
+   [
+    "propose_lessons",
+    [
+     "l"
+    ]
+   ]
+  ],
+  "state": {},
+  "pinned": []
+ },
+ "maintenance: workflow, taken back": {
+  "returned": [
+   "rejected",
+   ""
+  ],
+  "cause": "workflows",
+  "did": [
+   [
+    "file_proposed",
+    [
+     "p"
+    ]
+   ],
+   [
+    "propose_lessons",
+    [
+     "l"
+    ]
+   ]
+  ],
+  "state": {},
+  "pinned": []
+ },
+ "maintenance: tests fail": {
+  "returned": [
+   "rejected",
+   ""
+  ],
+  "cause": "tests",
+  "did": [
+   [
+    "file_proposed",
+    [
+     "p"
+    ]
+   ],
+   [
+    "propose_lessons",
+    [
+     "l"
+    ]
+   ],
+   [
+    "run_tests",
+    "<NEW>"
+   ]
+  ],
+  "state": {},
+  "pinned": []
+ },
+ "maintenance: no commits": {
+  "returned": [
+   "no-op",
+   ""
+  ],
+  "cause": "",
+  "did": [
+   [
+    "file_proposed",
+    [
+     "p"
+    ]
+   ],
+   [
+    "propose_lessons",
+    [
+     "l"
+    ]
+   ]
+  ],
+  "state": {},
+  "pinned": []
+ },
+ "maintenance: needs input": {
+  "returned": [
+   "needs_input",
+   ""
+  ],
+  "cause": "",
+  "did": [
+   [
+    "file_proposed",
+    [
+     "p"
+    ]
+   ],
+   [
+    "propose_lessons",
+    [
+     "l"
+    ]
+   ]
+  ],
+  "state": {},
+  "pinned": []
+ },
+ "maintenance: failed": {
+  "returned": [
+   "failed",
+   ""
+  ],
+  "cause": "",
+  "did": [
+   [
+    "file_proposed",
+    [
+     "p"
+    ]
+   ],
+   [
+    "propose_lessons",
+    [
+     "l"
+    ]
+   ]
+  ],
+  "state": {},
+  "pinned": []
+ },
+ "maintenance: usage limit": {
+  "returned": [
+   "usage_limit",
+   ""
+  ],
+  "cause": "",
+  "did": [
+   [
+    "limit_reached",
+    "the detail"
+   ]
+  ],
+  "state": {},
+  "pinned": []
+ },
+ "issue: pushed": {
+  "returned": [
+   "review",
+   "https://github.com/o/app/pull/9"
+  ],
+  "cause": "",
+  "did": [
+   [
+    "file_proposed",
+    [
+     "p"
+    ]
+   ],
+   [
+    "propose_lessons",
+    [
+     "l"
+    ]
+   ],
+   [
+    "run_tests",
+    "<NEW>"
+   ],
+   [
+    "push",
+    "o/app",
+    "<NEW>",
+    "agent/12-better-app",
+    "main"
+   ],
+   [
+    "drop_held",
+    12,
+    "o/app"
+   ],
+   [
+    "gh_write",
+    "open PR o/app agent/12-better-app",
+    "pr",
+    "create",
+    "-R",
+    "o/app",
+    "--base",
+    "main",
+    "--head",
+    "agent/12-better-app",
+    "--title",
+    "Better app",
+    "--body-file",
+    "-",
+    {
+     "input": "## How to test this\n\n1. Open the page\n\n## What changed\n\nChanged a.py. Queue issue: octo-owner/queue#12.\n\n---\n<!-- agentdiner -->\nOpened by agentdiner from octo-owner/queue#12. Tests: passed in a clean re-run. Commits: 1. @octo-owner, please review."
+    }
+   ],
+   [
+    "request_review",
+    "o/app",
+    "https://github.com/o/app/pull/9"
+   ],
+   [
+    "label_pr",
+    "o/app",
+    9,
+    [
+     "agentdiner",
+     "cq:issue",
+     "cq:testing"
+    ],
+    []
+   ],
+   [
+    "comment",
+    12,
+    "@octo-owner PR ready for review: https://github.com/o/app/pull/9\n\nDid it."
+   ],
+   [
+    "set_state",
+    12,
+    "review"
+   ],
+   [
+    "record_gate",
+    "o/app",
+    "https://github.com/o/app/pull/9",
+    "<NEW>",
+    true,
+    "i12-1"
+   ],
+   [
+    "request_preview",
+    "o/app",
+    "https://github.com/o/app/pull/9",
+    "<NEW>"
+   ]
+  ],
+  "state": {},
+  "pinned": []
+ },
+ "issue: pushed, no test_cmd": {
+  "returned": [
+   "review",
+   "https://github.com/o/app/pull/9"
+  ],
+  "cause": "",
+  "did": [
+   [
+    "file_proposed",
+    [
+     "p"
+    ]
+   ],
+   [
+    "propose_lessons",
+    [
+     "l"
+    ]
+   ],
+   [
+    "run_tests",
+    "<NEW>"
+   ],
+   [
+    "push",
+    "o/app",
+    "<NEW>",
+    "agent/12-better-app",
+    "main"
+   ],
+   [
+    "drop_held",
+    12,
+    "o/app"
+   ],
+   [
+    "gh_write",
+    "open PR o/app agent/12-better-app",
+    "pr",
+    "create",
+    "-R",
+    "o/app",
+    "--base",
+    "main",
+    "--head",
+    "agent/12-better-app",
+    "--title",
+    "Better app",
+    "--body-file",
+    "-",
+    {
+     "input": "## How to test this\n\n1. Open the page\n\n## What changed\n\nChanged a.py. Queue issue: octo-owner/queue#12.\n\n---\n<!-- agentdiner -->\nOpened by agentdiner from octo-owner/queue#12. Tests: **untested** (no test_cmd in repos.toml). Commits: 1. @octo-owner, please review."
+    }
+   ],
+   [
+    "request_review",
+    "o/app",
+    "https://github.com/o/app/pull/9"
+   ],
+   [
+    "label_pr",
+    "o/app",
+    9,
+    [
+     "agentdiner",
+     "cq:issue",
+     "cq:testing"
+    ],
+    []
+   ],
+   [
+    "comment",
+    12,
+    "@octo-owner PR ready for review: https://github.com/o/app/pull/9\n\nDid it."
+   ],
+   [
+    "set_state",
+    12,
+    "review"
+   ],
+   [
+    "record_gate",
+    "o/app",
+    "https://github.com/o/app/pull/9",
+    "<NEW>",
+    null,
+    "i12-1"
+   ],
+   [
+    "request_preview",
+    "o/app",
+    "https://github.com/o/app/pull/9",
+    "<NEW>"
+   ]
+  ],
+  "state": {},
+  "pinned": []
+ },
+ "issue: pushed, runs at startup": {
+  "returned": [
+   "review",
+   "https://github.com/o/app/pull/9"
+  ],
+  "cause": "",
+  "did": [
+   [
+    "file_proposed",
+    [
+     "p"
+    ]
+   ],
+   [
+    "propose_lessons",
+    [
+     "l"
+    ]
+   ],
+   [
+    "run_tests",
+    "<NEW>"
+   ],
+   [
+    "push",
+    "o/app",
+    "<NEW>",
+    "agent/12-better-app",
+    "main"
+   ],
+   [
+    "drop_held",
+    12,
+    "o/app"
+   ],
+   [
+    "gh_write",
+    "open PR o/app agent/12-better-app",
+    "pr",
+    "create",
+    "-R",
+    "o/app",
+    "--base",
+    "main",
+    "--head",
+    "agent/12-better-app",
+    "--title",
+    "Better app",
+    "--body-file",
+    "-",
+    {
+     "input": "## How to test this\n\n1. Open the page\n\n## What changed\n\nChanged a.py. Queue issue: octo-owner/queue#12.\n\n---\n<!-- agentdiner -->\nOpened by agentdiner from octo-owner/queue#12. Tests: passed in a clean re-run. Commits: 1. @octo-owner, please review."
+    }
+   ],
+   [
+    "request_review",
+    "o/app",
+    "https://github.com/o/app/pull/9"
+   ],
+   [
+    "label_pr",
+    "o/app",
+    9,
+    [
+     "agentdiner",
+     "cq:issue",
+     "cq:testing"
+    ],
+    []
+   ],
+   [
+    "comment",
+    12,
+    "@octo-owner PR ready for review: https://github.com/o/app/pull/9\n\nDid it."
+   ],
+   [
+    "set_state",
+    12,
+    "review"
+   ],
+   [
+    "record_gate",
+    "o/app",
+    "https://github.com/o/app/pull/9",
+    "<NEW>",
+    true,
+    "i12-1"
+   ],
+   [
+    "request_preview",
+    "o/app",
+    "https://github.com/o/app/pull/9",
+    "<NEW>"
+   ]
+  ],
+  "state": {},
+  "pinned": []
+ },
+ "issue: env file": {
+  "returned": [
+   "blocked",
+   ""
+  ],
+  "cause": "environment",
+  "did": [
+   [
+    "file_proposed",
+    [
+     "p"
+    ]
+   ],
+   [
+    "propose_lessons",
+    [
+     "l"
+    ]
+   ],
+   [
+    "comment",
+    12,
+    "@octo-owner I made changes but did not open a PR, because of environment files:\n\n- `.env` is an environment file; only templates (.example, .sample, .template, .dist) may be committed\n\nLogs: `ROOT/logs`. Reply on this issue with guidance and I'll try again."
+   ],
+   [
+    "set_state",
+    12,
+    "blocked"
+   ]
+  ],
+  "state": {},
+  "pinned": []
+ },
+ "issue: env file and workflow": {
+  "returned": [
+   "blocked",
+   ""
+  ],
+  "cause": "environment",
+  "did": [
+   [
+    "file_proposed",
+    [
+     "p"
+    ]
+   ],
+   [
+    "propose_lessons",
+    [
+     "l"
+    ]
+   ],
+   [
+    "comment",
+    12,
+    "@octo-owner I made changes but did not open a PR, because of environment files:\n\n- `.env` is an environment file; only templates (.example, .sample, .template, .dist) may be committed\n\nLogs: `ROOT/logs`. Reply on this issue with guidance and I'll try again."
+   ],
+   [
+    "set_state",
+    12,
+    "blocked"
+   ]
+  ],
+  "state": {},
+  "pinned": []
+ },
+ "issue: forced dependency": {
+  "returned": [
+   "review",
+   "https://github.com/o/app/pull/9"
+  ],
+  "cause": "",
+  "did": [
+   [
+    "file_proposed",
+    [
+     "p"
+    ]
+   ],
+   [
+    "propose_lessons",
+    [
+     "l"
+    ]
+   ],
+   [
+    "run_tests",
+    "<NEW>"
+   ],
+   [
+    "push",
+    "o/app",
+    "<NEW>",
+    "agent/12-better-app",
+    "main"
+   ],
+   [
+    "drop_held",
+    12,
+    "o/app"
+   ],
+   [
+    "gh_write",
+    "open PR o/app agent/12-better-app",
+    "pr",
+    "create",
+    "-R",
+    "o/app",
+    "--base",
+    "main",
+    "--head",
+    "agent/12-better-app",
+    "--title",
+    "Better app",
+    "--body-file",
+    "-",
+    {
+     "input": "## How to test this\n\n1. Open the page\n\n## What changed\n\nChanged a.py. Queue issue: octo-owner/queue#12.\n\n---\n<!-- agentdiner -->\nOpened by agentdiner from octo-owner/queue#12. Tests: passed in a clean re-run. Commits: 1. @octo-owner, please review."
+    }
+   ],
+   [
+    "request_review",
+    "o/app",
+    "https://github.com/o/app/pull/9"
+   ],
+   [
+    "label_pr",
+    "o/app",
+    9,
+    [
+     "agentdiner",
+     "cq:issue",
+     "cq:testing"
+    ],
+    []
+   ],
+   [
+    "comment",
+    12,
+    "@octo-owner PR ready for review: https://github.com/o/app/pull/9\n\nDid it."
+   ],
+   [
+    "set_state",
+    12,
+    "review"
+   ],
+   [
+    "record_gate",
+    "o/app",
+    "https://github.com/o/app/pull/9",
+    "<NEW>",
+    true,
+    "i12-1"
+   ],
+   [
+    "request_preview",
+    "o/app",
+    "https://github.com/o/app/pull/9",
+    "<NEW>"
+   ]
+  ],
+  "state": {},
+  "pinned": []
+ },
+ "issue: workflow": {
+  "returned": [
+   "blocked",
+   ""
+  ],
+  "cause": "workflows",
+  "did": [
+   [
+    "file_proposed",
+    [
+     "p"
+    ]
+   ],
+   [
+    "propose_lessons",
+    [
+     "l"
+    ]
+   ],
+   [
+    "comment",
+    12,
+    "@octo-owner I made changes but did not open a PR, because the change modifies `.github/workflows/`. That needs `allow_workflows = true` for `o/app` in `repos.toml`, or the `allow-workflows` label on its queue issue, added by octo-owner.\n\nLogs: `ROOT/logs`. Reply on this issue with guidance and I'll try again."
+   ],
+   [
+    "set_state",
+    12,
+    "blocked"
+   ]
+  ],
+  "state": {},
+  "pinned": []
+ },
+ "issue: workflow, taken back": {
+  "returned": [
+   "blocked",
+   ""
+  ],
+  "cause": "workflows",
+  "did": [
+   [
+    "file_proposed",
+    [
+     "p"
+    ]
+   ],
+   [
+    "propose_lessons",
+    [
+     "l"
+    ]
+   ],
+   [
+    "comment",
+    12,
+    "@octo-owner I made changes but did not open a PR, because the change modifies `.github/workflows/`. That needs `allow_workflows = true` for `o/app` in `repos.toml`, or the `allow-workflows` label on its queue issue, added by octo-owner.\n\nLogs: `ROOT/logs`. Reply on this issue with guidance and I'll try again."
+   ],
+   [
+    "set_state",
+    12,
+    "blocked"
+   ]
+  ],
+  "state": {},
+  "pinned": []
+ },
+ "issue: workflow, allowed": {
+  "returned": [
+   "workflow-review",
+   ""
+  ],
+  "cause": "",
+  "did": [
+   [
+    "file_proposed",
+    [
+     "p"
+    ]
+   ],
+   [
+    "propose_lessons",
+    [
+     "l"
+    ]
+   ],
+   [
+    "run_tests",
+    "<NEW>"
+   ],
+   [
+    "comment",
+    12,
+    "@octo-owner This change edits `.github/workflows/`, so I have **not pushed it**. Once pushed, workflows run straight away (on `push` and on the PR), so you approve the exact commit first.\n\nCommit `<NEW>` on `o/app`, branch `agent/12-better-app`, 1 file(s):\n\n**Check these before approving.** The workflow checks flag what this change adds:\n\n- `.github/workflows/new.yml`: no top-level `permissions:` block (the default token may be read-write)\n\n~~~~\n.github/workflows/new.yml | 1 +\n 1 file changed, 1 insertion(+)\n~~~~\n\nWorkflow diff:\n\n~~~~diff\ndiff --git a/.github/workflows/new.yml b/.github/workflows/new.yml\nnew file mode 100644\nindex 0000000..b83836e\n--- /dev/null\n+++ b/.github/workflows/new.yml\n@@ -0,0 +1 @@\n+on: push\n~~~~\n\nWorkflows also run repo code (scripts, tests), so check the other files too.\n\n**To push it:** add the `approve-workflows` label. That is all it needs: the next run pushes only commit `<NEW short>` and opens the PR, without running the agent again. **To change it:** reply here, or add `ready`. The bot then works on from this commit.\n\nLogs: `ROOT/logs`"
+   ],
+   [
+    "label",
+    12,
+    {
+     "add": "workflow-review"
+    }
+   ],
+   [
+    "label",
+    12,
+    {
+     "remove": "approve-workflows",
+     "check": false
+    }
+   ],
+   [
+    "set_state",
+    12,
+    "blocked"
+   ]
+  ],
+  "state": {
+   "workflow-pending.json": {
+    "12": {
+     "repo": "o/app",
+     "sha": "<NEW>",
+     "branch": "agent/12-better-app",
+     "title": "Better app",
+     "pr_body": "## How to test this\n\n1. Open the page\n\n## What changed\n\nChanged a.py. Queue issue: octo-owner/queue#12.\n\n---\n<!-- agentdiner -->\nOpened by agentdiner from octo-owner/queue#12. Tests: passed in a clean re-run. Commits: 1. @octo-owner, please review.",
+     "summary": "Did it.",
+     "files": [
+      ".github/workflows/new.yml"
+     ],
+     "held_at": "2026-12-25T04:00:00+00:00",
+     "tests_ok": true,
+     "cli": "",
+     "coverage": {
+      "coverage": null,
+      "base_coverage": null,
+      "base_sha": ""
+     }
+    }
+   }
+  },
+  "pinned": [
+   "refs/pending/i12 <NEW>"
+  ]
+ },
+ "issue: workflow, allowed, tests fail": {
+  "returned": [
+   "blocked",
+   ""
+  ],
+  "cause": "tests",
+  "did": [
+   [
+    "file_proposed",
+    [
+     "p"
+    ]
+   ],
+   [
+    "propose_lessons",
+    [
+     "l"
+    ]
+   ],
+   [
+    "run_tests",
+    "<NEW>"
+   ],
+   [
+    "comment",
+    12,
+    "@octo-owner I made changes but did not open a PR, because the clean test re-run failed:\n\n```\n1 failed\n```\n\nLogs: `ROOT/logs`. Reply on this issue with guidance and I'll try again."
+   ],
+   [
+    "set_state",
+    12,
+    "blocked"
+   ]
+  ],
+  "state": {},
+  "pinned": []
+ },
+ "issue: tests fail": {
+  "returned": [
+   "blocked",
+   ""
+  ],
+  "cause": "tests",
+  "did": [
+   [
+    "file_proposed",
+    [
+     "p"
+    ]
+   ],
+   [
+    "propose_lessons",
+    [
+     "l"
+    ]
+   ],
+   [
+    "run_tests",
+    "<NEW>"
+   ],
+   [
+    "comment",
+    12,
+    "@octo-owner I made changes but did not open a PR, because the clean test re-run failed:\n\n```\n1 failed\n```\n\nLogs: `ROOT/logs`. Reply on this issue with guidance and I'll try again."
+   ],
+   [
+    "set_state",
+    12,
+    "blocked"
+   ]
+  ],
+  "state": {},
+  "pinned": []
+ },
+ "issue: no commits": {
+  "returned": [
+   "review",
+   "link"
+  ],
+  "cause": "",
+  "did": [
+   [
+    "file_proposed",
+    [
+     "p"
+    ]
+   ],
+   [
+    "propose_lessons",
+    [
+     "l"
+    ]
+   ],
+   [
+    "post_long_comment",
+    12,
+    "My reply."
+   ],
+   [
+    "set_state",
+    12,
+    "review"
+   ]
+  ],
+  "state": {},
+  "pinned": []
+ },
+ "issue: needs input": {
+  "returned": [
+   "blocked",
+   ""
+  ],
+  "cause": "",
+  "did": [
+   [
+    "file_proposed",
+    [
+     "p"
+    ]
+   ],
+   [
+    "propose_lessons",
+    [
+     "l"
+    ]
+   ],
+   [
+    "comment",
+    12,
+    "@octo-owner I need input before I can continue:\n\nthe detail\n\nDid it.\n\nLogs: `ROOT/logs`"
+   ],
+   [
+    "set_state",
+    12,
+    "blocked"
+   ]
+  ],
+  "state": {},
+  "pinned": []
+ },
+ "issue: failed": {
+  "returned": [
+   "blocked",
+   ""
+  ],
+  "cause": "",
+  "did": [
+   [
+    "file_proposed",
+    [
+     "p"
+    ]
+   ],
+   [
+    "propose_lessons",
+    [
+     "l"
+    ]
+   ],
+   [
+    "comment",
+    12,
+    "@octo-owner This task failed (failed): the detail\n\nDid it.\n\nReply on this issue with guidance and I'll try again.\n\nLogs: `ROOT/logs`"
+   ],
+   [
+    "set_state",
+    12,
+    "blocked"
+   ]
+  ],
+  "state": {},
+  "pinned": []
+ },
+ "issue: usage limit": {
+  "returned": [
+   "usage_limit",
+   ""
+  ],
+  "cause": "",
+  "did": [
+   [
+    "limit_reached",
+    "the detail"
+   ]
+  ],
+  "state": {},
+  "pinned": []
+ },
+ "follow-up: pushed": {
+  "returned": [
+   "review",
+   "https://github.com/o/app/pull/7"
+  ],
+  "cause": "",
+  "did": [
+   [
+    "file_proposed",
+    [
+     "p"
+    ]
+   ],
+   [
+    "propose_lessons",
+    [
+     "l"
+    ]
+   ],
+   [
+    "run_tests",
+    "<NEW>"
+   ],
+   [
+    "push",
+    "o/app",
+    "<NEW>",
+    "agent/12-t",
+    "main"
+   ],
+   [
+    "answer_review"
+   ],
+   [
+    "record_gate",
+    "o/app",
+    "https://github.com/o/app/pull/7",
+    "<NEW>",
+    true,
+    "f-1"
+   ],
+   [
+    "request_preview",
+    "o/app",
+    "https://github.com/o/app/pull/7",
+    "<NEW>"
+   ],
+   [
+    "pr_comment",
+    "o/app",
+    7,
+    "@octo-owner I pushed 1 commit(s) for your feedback and the CI failure. Tests: passed in a clean re-run.\n\nMy reply.\n\nANSWERS\n\n### Updated test plan\n\n1. Open the page"
+   ],
+   [
+    "request_review",
+    "o/app",
+    "https://github.com/o/app/pull/7"
+   ],
+   [
+    "comment",
+    12,
+    "I pushed 1 commit(s) to the PR for your comment. See my reply on the PR: https://github.com/o/app/pull/7"
+   ],
+   [
+    "set_state",
+    12,
+    "review"
+   ]
+  ],
+  "state": {
+   "followups.json": {
+    "o/app#7": {
+     "ci_sha": "before",
+     "fixes_used": 1,
+     "feedback_at": "2026-12-25T03:00:00+00:00"
+    }
+   }
+  },
+  "pinned": []
+ },
+ "follow-up: pushed, no test_cmd": {
+  "returned": [
+   "review",
+   "https://github.com/o/app/pull/7"
+  ],
+  "cause": "",
+  "did": [
+   [
+    "file_proposed",
+    [
+     "p"
+    ]
+   ],
+   [
+    "propose_lessons",
+    [
+     "l"
+    ]
+   ],
+   [
+    "run_tests",
+    "<NEW>"
+   ],
+   [
+    "push",
+    "o/app",
+    "<NEW>",
+    "agent/12-t",
+    "main"
+   ],
+   [
+    "answer_review"
+   ],
+   [
+    "record_gate",
+    "o/app",
+    "https://github.com/o/app/pull/7",
+    "<NEW>",
+    null,
+    "f-1"
+   ],
+   [
+    "request_preview",
+    "o/app",
+    "https://github.com/o/app/pull/7",
+    "<NEW>"
+   ],
+   [
+    "pr_comment",
+    "o/app",
+    7,
+    "@octo-owner I pushed 1 commit(s) for your feedback and the CI failure. Tests: **untested** (no test_cmd in repos.toml).\n\nMy reply.\n\nANSWERS\n\n### Updated test plan\n\n1. Open the page"
+   ],
+   [
+    "request_review",
+    "o/app",
+    "https://github.com/o/app/pull/7"
+   ],
+   [
+    "comment",
+    12,
+    "I pushed 1 commit(s) to the PR for your comment. See my reply on the PR: https://github.com/o/app/pull/7"
+   ],
+   [
+    "set_state",
+    12,
+    "review"
+   ]
+  ],
+  "state": {
+   "followups.json": {
+    "o/app#7": {
+     "ci_sha": "before",
+     "fixes_used": 1,
+     "feedback_at": "2026-12-25T03:00:00+00:00"
+    }
+   }
+  },
+  "pinned": []
+ },
+ "follow-up: pushed, runs at startup": {
+  "returned": [
+   "review",
+   "https://github.com/o/app/pull/7"
+  ],
+  "cause": "",
+  "did": [
+   [
+    "file_proposed",
+    [
+     "p"
+    ]
+   ],
+   [
+    "propose_lessons",
+    [
+     "l"
+    ]
+   ],
+   [
+    "run_tests",
+    "<NEW>"
+   ],
+   [
+    "push",
+    "o/app",
+    "<NEW>",
+    "agent/12-t",
+    "main"
+   ],
+   [
+    "answer_review"
+   ],
+   [
+    "record_gate",
+    "o/app",
+    "https://github.com/o/app/pull/7",
+    "<NEW>",
+    true,
+    "f-1"
+   ],
+   [
+    "request_preview",
+    "o/app",
+    "https://github.com/o/app/pull/7",
+    "<NEW>"
+   ],
+   [
+    "pr_comment",
+    "o/app",
+    7,
+    "@octo-owner I pushed 1 commit(s) for your feedback and the CI failure. Tests: passed in a clean re-run.\n\nMy reply.\n\nANSWERS\n\n### Updated test plan\n\n1. Open the page"
+   ],
+   [
+    "request_review",
+    "o/app",
+    "https://github.com/o/app/pull/7"
+   ],
+   [
+    "comment",
+    12,
+    "I pushed 1 commit(s) to the PR for your comment. See my reply on the PR: https://github.com/o/app/pull/7"
+   ],
+   [
+    "set_state",
+    12,
+    "review"
+   ]
+  ],
+  "state": {
+   "followups.json": {
+    "o/app#7": {
+     "ci_sha": "before",
+     "fixes_used": 1,
+     "feedback_at": "2026-12-25T03:00:00+00:00"
+    }
+   }
+  },
+  "pinned": []
+ },
+ "follow-up: env file": {
+  "returned": [
+   "blocked",
+   "https://github.com/o/app/pull/7"
+  ],
+  "cause": "environment",
+  "did": [
+   [
+    "file_proposed",
+    [
+     "p"
+    ]
+   ],
+   [
+    "propose_lessons",
+    [
+     "l"
+    ]
+   ],
+   [
+    "stop_review_fixes"
+   ],
+   [
+    "pr_comment",
+    "o/app",
+    7,
+    "@octo-owner I made changes but did not push them, because of environment files:\n\n- `.env` is an environment file; only templates (.example, .sample, .template, .dist) may be committed\n\nLogs: `ROOT/logs` on the server. Reply on this PR with guidance and I'll try again."
+   ],
+   [
+    "comment",
+    12,
+    "I couldn't finish acting on your comment. See my reply on the PR: https://github.com/o/app/pull/7"
+   ],
+   [
+    "set_state",
+    12,
+    "blocked"
+   ]
+  ],
+  "state": {
+   "followups.json": {
+    "o/app#7": {
+     "ci_sha": "before",
+     "fixes_used": 1,
+     "feedback_at": "2026-12-25T03:00:00+00:00"
+    }
+   }
+  },
+  "pinned": []
+ },
+ "follow-up: env file and workflow": {
+  "returned": [
+   "blocked",
+   "https://github.com/o/app/pull/7"
+  ],
+  "cause": "environment",
+  "did": [
+   [
+    "file_proposed",
+    [
+     "p"
+    ]
+   ],
+   [
+    "propose_lessons",
+    [
+     "l"
+    ]
+   ],
+   [
+    "stop_review_fixes"
+   ],
+   [
+    "pr_comment",
+    "o/app",
+    7,
+    "@octo-owner I made changes but did not push them, because of environment files:\n\n- `.env` is an environment file; only templates (.example, .sample, .template, .dist) may be committed\n\nLogs: `ROOT/logs` on the server. Reply on this PR with guidance and I'll try again."
+   ],
+   [
+    "comment",
+    12,
+    "I couldn't finish acting on your comment. See my reply on the PR: https://github.com/o/app/pull/7"
+   ],
+   [
+    "set_state",
+    12,
+    "blocked"
+   ]
+  ],
+  "state": {
+   "followups.json": {
+    "o/app#7": {
+     "ci_sha": "before",
+     "fixes_used": 1,
+     "feedback_at": "2026-12-25T03:00:00+00:00"
+    }
+   }
+  },
+  "pinned": []
+ },
+ "follow-up: forced dependency": {
+  "returned": [
+   "review",
+   "https://github.com/o/app/pull/7"
+  ],
+  "cause": "",
+  "did": [
+   [
+    "file_proposed",
+    [
+     "p"
+    ]
+   ],
+   [
+    "propose_lessons",
+    [
+     "l"
+    ]
+   ],
+   [
+    "run_tests",
+    "<NEW>"
+   ],
+   [
+    "push",
+    "o/app",
+    "<NEW>",
+    "agent/12-t",
+    "main"
+   ],
+   [
+    "answer_review"
+   ],
+   [
+    "record_gate",
+    "o/app",
+    "https://github.com/o/app/pull/7",
+    "<NEW>",
+    true,
+    "f-1"
+   ],
+   [
+    "request_preview",
+    "o/app",
+    "https://github.com/o/app/pull/7",
+    "<NEW>"
+   ],
+   [
+    "pr_comment",
+    "o/app",
+    7,
+    "@octo-owner I pushed 1 commit(s) for your feedback and the CI failure. Tests: passed in a clean re-run.\n\nMy reply.\n\nANSWERS\n\n### Updated test plan\n\n1. Open the page"
+   ],
+   [
+    "request_review",
+    "o/app",
+    "https://github.com/o/app/pull/7"
+   ],
+   [
+    "comment",
+    12,
+    "I pushed 1 commit(s) to the PR for your comment. See my reply on the PR: https://github.com/o/app/pull/7"
+   ],
+   [
+    "set_state",
+    12,
+    "review"
+   ]
+  ],
+  "state": {
+   "followups.json": {
+    "o/app#7": {
+     "ci_sha": "before",
+     "fixes_used": 1,
+     "feedback_at": "2026-12-25T03:00:00+00:00"
+    }
+   }
+  },
+  "pinned": []
+ },
+ "follow-up: workflow": {
+  "returned": [
+   "blocked",
+   "https://github.com/o/app/pull/7"
+  ],
+  "cause": "workflows",
+  "did": [
+   [
+    "file_proposed",
+    [
+     "p"
+    ]
+   ],
+   [
+    "propose_lessons",
+    [
+     "l"
+    ]
+   ],
+   [
+    "stop_review_fixes"
+   ],
+   [
+    "pr_comment",
+    "o/app",
+    7,
+    "@octo-owner I made changes but did not push them, because it changes `.github/workflows/`. That needs `allow_workflows = true` for `o/app` in `repos.toml`, or the `allow-workflows` label on octo-owner/queue#12, added by octo-owner.\n\nLogs: `ROOT/logs` on the server. Reply on this PR with guidance and I'll try again."
+   ],
+   [
+    "comment",
+    12,
+    "I couldn't finish acting on your comment. See my reply on the PR: https://github.com/o/app/pull/7"
+   ],
+   [
+    "set_state",
+    12,
+    "blocked"
+   ]
+  ],
+  "state": {
+   "followups.json": {
+    "o/app#7": {
+     "ci_sha": "before",
+     "fixes_used": 1,
+     "feedback_at": "2026-12-25T03:00:00+00:00"
+    }
+   }
+  },
+  "pinned": []
+ },
+ "follow-up: workflow, taken back": {
+  "returned": [
+   "blocked",
+   "https://github.com/o/app/pull/7"
+  ],
+  "cause": "workflows",
+  "did": [
+   [
+    "file_proposed",
+    [
+     "p"
+    ]
+   ],
+   [
+    "propose_lessons",
+    [
+     "l"
+    ]
+   ],
+   [
+    "stop_review_fixes"
+   ],
+   [
+    "pr_comment",
+    "o/app",
+    7,
+    "@octo-owner I made changes but did not push them, because it changes `.github/workflows/`. That needs `allow_workflows = true` for `o/app` in `repos.toml`, or the `allow-workflows` label on octo-owner/queue#12, added by octo-owner.\n\nLogs: `ROOT/logs` on the server. Reply on this PR with guidance and I'll try again."
+   ],
+   [
+    "comment",
+    12,
+    "I couldn't finish acting on your comment. See my reply on the PR: https://github.com/o/app/pull/7"
+   ],
+   [
+    "set_state",
+    12,
+    "blocked"
+   ]
+  ],
+  "state": {
+   "followups.json": {
+    "o/app#7": {
+     "ci_sha": "before",
+     "fixes_used": 1,
+     "feedback_at": "2026-12-25T03:00:00+00:00"
+    }
+   }
+  },
+  "pinned": []
+ },
+ "follow-up: workflow, allowed": {
+  "returned": [
+   "workflow-review",
+   ""
+  ],
+  "cause": "",
+  "did": [
+   [
+    "file_proposed",
+    [
+     "p"
+    ]
+   ],
+   [
+    "propose_lessons",
+    [
+     "l"
+    ]
+   ],
+   [
+    "run_tests",
+    "<NEW>"
+   ],
+   [
+    "comment",
+    12,
+    "@octo-owner This change edits `.github/workflows/`, so I have **not pushed it**. Once pushed, workflows run straight away (on `push` and on the PR), so you approve the exact commit first.\n\nCommit `<NEW>` on `o/app`, PR https://github.com/o/app/pull/7, 1 file(s):\n\n**Check these before approving.** The workflow checks flag what this change adds:\n\n- `.github/workflows/new.yml`: no top-level `permissions:` block (the default token may be read-write)\n\n~~~~\n.github/workflows/new.yml | 1 +\n 1 file changed, 1 insertion(+)\n~~~~\n\nWorkflow diff:\n\n~~~~diff\ndiff --git a/.github/workflows/new.yml b/.github/workflows/new.yml\nnew file mode 100644\nindex 0000000..b83836e\n--- /dev/null\n+++ b/.github/workflows/new.yml\n@@ -0,0 +1 @@\n+on: push\n~~~~\n\nWorkflows also run repo code (scripts, tests), so check the other files too.\n\n**To push it:** add the `approve-workflows` label. That is all it needs: the next run pushes only commit `<NEW short>` to the PR, without running the agent again. **To change it:** reply here, or add `ready`. The bot then works on from this commit.\n\nLogs: `ROOT/logs`"
+   ],
+   [
+    "label",
+    12,
+    {
+     "add": "workflow-review"
+    }
+   ],
+   [
+    "label",
+    12,
+    {
+     "remove": "approve-workflows",
+     "check": false
+    }
+   ],
+   [
+    "set_state",
+    12,
+    "blocked"
+   ],
+   [
+    "answer_review"
+   ],
+   [
+    "pr_comment",
+    "o/app",
+    7,
+    "@octo-owner I have 1 commit(s) for this PR that change `.github/workflows/`, so they are **not pushed yet**. Review the diff and add `approve-workflows` on octo-owner/queue#12.\n\nMy reply.\n\nANSWERS"
+   ]
+  ],
+  "state": {
+   "followups.json": {
+    "o/app#7": {
+     "ci_sha": "before",
+     "fixes_used": 1,
+     "feedback_at": "2026-12-25T03:00:00+00:00"
+    }
+   },
+   "workflow-pending.json": {
+    "12": {
+     "repo": "o/app",
+     "sha": "<NEW>",
+     "branch": "agent/12-t",
+     "title": "Better app",
+     "pr_body": "",
+     "summary": "Did it.",
+     "files": [
+      ".github/workflows/new.yml"
+     ],
+     "held_at": "2026-12-25T04:00:00+00:00",
+     "tests_ok": true,
+     "cli": "",
+     "coverage": {
+      "coverage": null,
+      "base_coverage": null,
+      "base_sha": ""
+     },
+     "pr": {
+      "number": 7,
+      "url": "https://github.com/o/app/pull/7",
+      "head": "<HEAD>",
+      "note": "@octo-owner I pushed 1 commit(s) for your feedback and the CI failure. Tests: passed in a clean re-run. You approved the workflow change on octo-owner/queue#12.\n\n### Updated test plan\n\n1. Open the page"
+     }
+    }
+   }
+  },
+  "pinned": [
+   "refs/pending/i12 <NEW>"
+  ]
+ },
+ "follow-up: workflow, allowed, tests fail": {
+  "returned": [
+   "blocked",
+   "https://github.com/o/app/pull/7"
+  ],
+  "cause": "tests",
+  "did": [
+   [
+    "file_proposed",
+    [
+     "p"
+    ]
+   ],
+   [
+    "propose_lessons",
+    [
+     "l"
+    ]
+   ],
+   [
+    "run_tests",
+    "<NEW>"
+   ],
+   [
+    "stop_review_fixes"
+   ],
+   [
+    "pr_comment",
+    "o/app",
+    7,
+    "@octo-owner I made changes but did not push them, because the clean test re-run failed:\n\n```\n1 failed\n```\n\nLogs: `ROOT/logs` on the server. Reply on this PR with guidance and I'll try again."
+   ],
+   [
+    "comment",
+    12,
+    "I couldn't finish acting on your comment. See my reply on the PR: https://github.com/o/app/pull/7"
+   ],
+   [
+    "set_state",
+    12,
+    "blocked"
+   ]
+  ],
+  "state": {
+   "followups.json": {
+    "o/app#7": {
+     "ci_sha": "before",
+     "fixes_used": 1,
+     "feedback_at": "2026-12-25T03:00:00+00:00"
+    }
+   }
+  },
+  "pinned": []
+ },
+ "follow-up: tests fail": {
+  "returned": [
+   "blocked",
+   "https://github.com/o/app/pull/7"
+  ],
+  "cause": "tests",
+  "did": [
+   [
+    "file_proposed",
+    [
+     "p"
+    ]
+   ],
+   [
+    "propose_lessons",
+    [
+     "l"
+    ]
+   ],
+   [
+    "run_tests",
+    "<NEW>"
+   ],
+   [
+    "stop_review_fixes"
+   ],
+   [
+    "pr_comment",
+    "o/app",
+    7,
+    "@octo-owner I made changes but did not push them, because the clean test re-run failed:\n\n```\n1 failed\n```\n\nLogs: `ROOT/logs` on the server. Reply on this PR with guidance and I'll try again."
+   ],
+   [
+    "comment",
+    12,
+    "I couldn't finish acting on your comment. See my reply on the PR: https://github.com/o/app/pull/7"
+   ],
+   [
+    "set_state",
+    12,
+    "blocked"
+   ]
+  ],
+  "state": {
+   "followups.json": {
+    "o/app#7": {
+     "ci_sha": "before",
+     "fixes_used": 1,
+     "feedback_at": "2026-12-25T03:00:00+00:00"
+    }
+   }
+  },
+  "pinned": []
+ },
+ "follow-up: no commits": {
+  "returned": [
+   "no-op",
+   "https://github.com/o/app/pull/7"
+  ],
+  "cause": "",
+  "did": [
+   [
+    "file_proposed",
+    [
+     "p"
+    ]
+   ],
+   [
+    "propose_lessons",
+    [
+     "l"
+    ]
+   ],
+   [
+    "answer_review"
+   ],
+   [
+    "pr_comment",
+    "o/app",
+    7,
+    "My reply.\n\nANSWERS"
+   ],
+   [
+    "comment",
+    12,
+    "No code change for your comment. See my reply on the PR: https://github.com/o/app/pull/7"
+   ],
+   [
+    "set_state",
+    12,
+    "review"
+   ]
+  ],
+  "state": {
+   "followups.json": {
+    "o/app#7": {
+     "ci_sha": "before",
+     "fixes_used": 1,
+     "feedback_at": "2026-12-25T03:00:00+00:00"
+    }
+   }
+  },
+  "pinned": []
+ },
+ "follow-up: needs input": {
+  "returned": [
+   "blocked",
+   "https://github.com/o/app/pull/7"
+  ],
+  "cause": "",
+  "did": [
+   [
+    "file_proposed",
+    [
+     "p"
+    ]
+   ],
+   [
+    "propose_lessons",
+    [
+     "l"
+    ]
+   ],
+   [
+    "stop_review_fixes"
+   ],
+   [
+    "pr_comment",
+    "o/app",
+    7,
+    "@octo-owner I need input before I can continue:\n\nthe detail\n\nMy reply.\n\nLogs: `ROOT/logs` on the server. Reply on this PR with guidance and I'll try again."
+   ],
+   [
+    "comment",
+    12,
+    "I couldn't finish acting on your comment. See my reply on the PR: https://github.com/o/app/pull/7"
+   ],
+   [
+    "set_state",
+    12,
+    "blocked"
+   ]
+  ],
+  "state": {
+   "followups.json": {
+    "o/app#7": {
+     "ci_sha": "before",
+     "fixes_used": 1,
+     "feedback_at": "2026-12-25T03:00:00+00:00"
+    }
+   }
+  },
+  "pinned": []
+ },
+ "follow-up: failed": {
+  "returned": [
+   "blocked",
+   "https://github.com/o/app/pull/7"
+  ],
+  "cause": "",
+  "did": [
+   [
+    "file_proposed",
+    [
+     "p"
+    ]
+   ],
+   [
+    "propose_lessons",
+    [
+     "l"
+    ]
+   ],
+   [
+    "stop_review_fixes"
+   ],
+   [
+    "pr_comment",
+    "o/app",
+    7,
+    "@octo-owner This follow-up failed (failed): the detail\n\nMy reply.\n\nLogs: `ROOT/logs` on the server. Reply on this PR with guidance and I'll try again."
+   ],
+   [
+    "comment",
+    12,
+    "I couldn't finish acting on your comment. See my reply on the PR: https://github.com/o/app/pull/7"
+   ],
+   [
+    "set_state",
+    12,
+    "blocked"
+   ]
+  ],
+  "state": {
+   "followups.json": {
+    "o/app#7": {
+     "ci_sha": "before",
+     "fixes_used": 1,
+     "feedback_at": "2026-12-25T03:00:00+00:00"
+    }
+   }
+  },
+  "pinned": []
+ },
+ "follow-up: usage limit": {
+  "returned": [
+   "usage_limit",
+   ""
+  ],
+  "cause": "",
+  "did": [
+   [
+    "limit_reached",
+    "the detail"
+   ]
+  ],
+  "state": {},
+  "pinned": []
+ },
+ "follow-up without an issue: pushed": {
+  "returned": [
+   "review",
+   "https://github.com/o/app/pull/7"
+  ],
+  "cause": "",
+  "did": [
+   [
+    "file_proposed",
+    [
+     "p"
+    ]
+   ],
+   [
+    "propose_lessons",
+    [
+     "l"
+    ]
+   ],
+   [
+    "run_tests",
+    "<NEW>"
+   ],
+   [
+    "push",
+    "o/app",
+    "<NEW>",
+    "agent/12-t",
+    "main"
+   ],
+   [
+    "answer_review"
+   ],
+   [
+    "record_gate",
+    "o/app",
+    "https://github.com/o/app/pull/7",
+    "<NEW>",
+    true,
+    "f-1"
+   ],
+   [
+    "request_preview",
+    "o/app",
+    "https://github.com/o/app/pull/7",
+    "<NEW>"
+   ],
+   [
+    "pr_comment",
+    "o/app",
+    7,
+    "@octo-owner I pushed 1 commit(s) for your feedback and the CI failure. Tests: passed in a clean re-run.\n\nMy reply.\n\nANSWERS\n\n### Updated test plan\n\n1. Open the page"
+   ],
+   [
+    "request_review",
+    "o/app",
+    "https://github.com/o/app/pull/7"
+   ]
+  ],
+  "state": {
+   "followups.json": {
+    "o/app#7": {
+     "ci_sha": "before",
+     "fixes_used": 1,
+     "feedback_at": "2026-12-25T03:00:00+00:00"
+    }
+   }
+  },
+  "pinned": []
+ },
+ "follow-up without an issue: pushed, no test_cmd": {
+  "returned": [
+   "review",
+   "https://github.com/o/app/pull/7"
+  ],
+  "cause": "",
+  "did": [
+   [
+    "file_proposed",
+    [
+     "p"
+    ]
+   ],
+   [
+    "propose_lessons",
+    [
+     "l"
+    ]
+   ],
+   [
+    "run_tests",
+    "<NEW>"
+   ],
+   [
+    "push",
+    "o/app",
+    "<NEW>",
+    "agent/12-t",
+    "main"
+   ],
+   [
+    "answer_review"
+   ],
+   [
+    "record_gate",
+    "o/app",
+    "https://github.com/o/app/pull/7",
+    "<NEW>",
+    null,
+    "f-1"
+   ],
+   [
+    "request_preview",
+    "o/app",
+    "https://github.com/o/app/pull/7",
+    "<NEW>"
+   ],
+   [
+    "pr_comment",
+    "o/app",
+    7,
+    "@octo-owner I pushed 1 commit(s) for your feedback and the CI failure. Tests: **untested** (no test_cmd in repos.toml).\n\nMy reply.\n\nANSWERS\n\n### Updated test plan\n\n1. Open the page"
+   ],
+   [
+    "request_review",
+    "o/app",
+    "https://github.com/o/app/pull/7"
+   ]
+  ],
+  "state": {
+   "followups.json": {
+    "o/app#7": {
+     "ci_sha": "before",
+     "fixes_used": 1,
+     "feedback_at": "2026-12-25T03:00:00+00:00"
+    }
+   }
+  },
+  "pinned": []
+ },
+ "follow-up without an issue: pushed, runs at startup": {
+  "returned": [
+   "review",
+   "https://github.com/o/app/pull/7"
+  ],
+  "cause": "",
+  "did": [
+   [
+    "file_proposed",
+    [
+     "p"
+    ]
+   ],
+   [
+    "propose_lessons",
+    [
+     "l"
+    ]
+   ],
+   [
+    "run_tests",
+    "<NEW>"
+   ],
+   [
+    "push",
+    "o/app",
+    "<NEW>",
+    "agent/12-t",
+    "main"
+   ],
+   [
+    "answer_review"
+   ],
+   [
+    "record_gate",
+    "o/app",
+    "https://github.com/o/app/pull/7",
+    "<NEW>",
+    true,
+    "f-1"
+   ],
+   [
+    "request_preview",
+    "o/app",
+    "https://github.com/o/app/pull/7",
+    "<NEW>"
+   ],
+   [
+    "pr_comment",
+    "o/app",
+    7,
+    "@octo-owner I pushed 1 commit(s) for your feedback and the CI failure. Tests: passed in a clean re-run.\n\nMy reply.\n\nANSWERS\n\n### Updated test plan\n\n1. Open the page"
+   ],
+   [
+    "request_review",
+    "o/app",
+    "https://github.com/o/app/pull/7"
+   ]
+  ],
+  "state": {
+   "followups.json": {
+    "o/app#7": {
+     "ci_sha": "before",
+     "fixes_used": 1,
+     "feedback_at": "2026-12-25T03:00:00+00:00"
+    }
+   }
+  },
+  "pinned": []
+ },
+ "follow-up without an issue: env file": {
+  "returned": [
+   "blocked",
+   "https://github.com/o/app/pull/7"
+  ],
+  "cause": "environment",
+  "did": [
+   [
+    "file_proposed",
+    [
+     "p"
+    ]
+   ],
+   [
+    "propose_lessons",
+    [
+     "l"
+    ]
+   ],
+   [
+    "stop_review_fixes"
+   ],
+   [
+    "pr_comment",
+    "o/app",
+    7,
+    "@octo-owner I made changes but did not push them, because of environment files:\n\n- `.env` is an environment file; only templates (.example, .sample, .template, .dist) may be committed\n\nLogs: `ROOT/logs` on the server. Reply on this PR with guidance and I'll try again."
+   ]
+  ],
+  "state": {
+   "followups.json": {
+    "o/app#7": {
+     "ci_sha": "before",
+     "fixes_used": 1,
+     "feedback_at": "2026-12-25T03:00:00+00:00"
+    }
+   }
+  },
+  "pinned": []
+ },
+ "follow-up without an issue: env file and workflow": {
+  "returned": [
+   "blocked",
+   "https://github.com/o/app/pull/7"
+  ],
+  "cause": "environment",
+  "did": [
+   [
+    "file_proposed",
+    [
+     "p"
+    ]
+   ],
+   [
+    "propose_lessons",
+    [
+     "l"
+    ]
+   ],
+   [
+    "stop_review_fixes"
+   ],
+   [
+    "pr_comment",
+    "o/app",
+    7,
+    "@octo-owner I made changes but did not push them, because of environment files:\n\n- `.env` is an environment file; only templates (.example, .sample, .template, .dist) may be committed\n\nLogs: `ROOT/logs` on the server. Reply on this PR with guidance and I'll try again."
+   ]
+  ],
+  "state": {
+   "followups.json": {
+    "o/app#7": {
+     "ci_sha": "before",
+     "fixes_used": 1,
+     "feedback_at": "2026-12-25T03:00:00+00:00"
+    }
+   }
+  },
+  "pinned": []
+ },
+ "follow-up without an issue: forced dependency": {
+  "returned": [
+   "review",
+   "https://github.com/o/app/pull/7"
+  ],
+  "cause": "",
+  "did": [
+   [
+    "file_proposed",
+    [
+     "p"
+    ]
+   ],
+   [
+    "propose_lessons",
+    [
+     "l"
+    ]
+   ],
+   [
+    "run_tests",
+    "<NEW>"
+   ],
+   [
+    "push",
+    "o/app",
+    "<NEW>",
+    "agent/12-t",
+    "main"
+   ],
+   [
+    "answer_review"
+   ],
+   [
+    "record_gate",
+    "o/app",
+    "https://github.com/o/app/pull/7",
+    "<NEW>",
+    true,
+    "f-1"
+   ],
+   [
+    "request_preview",
+    "o/app",
+    "https://github.com/o/app/pull/7",
+    "<NEW>"
+   ],
+   [
+    "pr_comment",
+    "o/app",
+    7,
+    "@octo-owner I pushed 1 commit(s) for your feedback and the CI failure. Tests: passed in a clean re-run.\n\nMy reply.\n\nANSWERS\n\n### Updated test plan\n\n1. Open the page"
+   ],
+   [
+    "request_review",
+    "o/app",
+    "https://github.com/o/app/pull/7"
+   ]
+  ],
+  "state": {
+   "followups.json": {
+    "o/app#7": {
+     "ci_sha": "before",
+     "fixes_used": 1,
+     "feedback_at": "2026-12-25T03:00:00+00:00"
+    }
+   }
+  },
+  "pinned": []
+ },
+ "follow-up without an issue: workflow": {
+  "returned": [
+   "blocked",
+   "https://github.com/o/app/pull/7"
+  ],
+  "cause": "workflows",
+  "did": [
+   [
+    "file_proposed",
+    [
+     "p"
+    ]
+   ],
+   [
+    "propose_lessons",
+    [
+     "l"
+    ]
+   ],
+   [
+    "stop_review_fixes"
+   ],
+   [
+    "pr_comment",
+    "o/app",
+    7,
+    "@octo-owner I made changes but did not push them, because it changes `.github/workflows/`. This PR has no open queue issue to hold the commit on for your approval: open a queue issue for it.\n\nLogs: `ROOT/logs` on the server. Reply on this PR with guidance and I'll try again."
+   ]
+  ],
+  "state": {
+   "followups.json": {
+    "o/app#7": {
+     "ci_sha": "before",
+     "fixes_used": 1,
+     "feedback_at": "2026-12-25T03:00:00+00:00"
+    }
+   }
+  },
+  "pinned": []
+ },
+ "follow-up without an issue: workflow, taken back": {
+  "returned": [
+   "blocked",
+   "https://github.com/o/app/pull/7"
+  ],
+  "cause": "workflows",
+  "did": [
+   [
+    "file_proposed",
+    [
+     "p"
+    ]
+   ],
+   [
+    "propose_lessons",
+    [
+     "l"
+    ]
+   ],
+   [
+    "stop_review_fixes"
+   ],
+   [
+    "pr_comment",
+    "o/app",
+    7,
+    "@octo-owner I made changes but did not push them, because it changes `.github/workflows/`. This PR has no open queue issue to hold the commit on for your approval: open a queue issue for it.\n\nLogs: `ROOT/logs` on the server. Reply on this PR with guidance and I'll try again."
+   ]
+  ],
+  "state": {
+   "followups.json": {
+    "o/app#7": {
+     "ci_sha": "before",
+     "fixes_used": 1,
+     "feedback_at": "2026-12-25T03:00:00+00:00"
+    }
+   }
+  },
+  "pinned": []
+ },
+ "follow-up without an issue: tests fail": {
+  "returned": [
+   "blocked",
+   "https://github.com/o/app/pull/7"
+  ],
+  "cause": "tests",
+  "did": [
+   [
+    "file_proposed",
+    [
+     "p"
+    ]
+   ],
+   [
+    "propose_lessons",
+    [
+     "l"
+    ]
+   ],
+   [
+    "run_tests",
+    "<NEW>"
+   ],
+   [
+    "stop_review_fixes"
+   ],
+   [
+    "pr_comment",
+    "o/app",
+    7,
+    "@octo-owner I made changes but did not push them, because the clean test re-run failed:\n\n```\n1 failed\n```\n\nLogs: `ROOT/logs` on the server. Reply on this PR with guidance and I'll try again."
+   ]
+  ],
+  "state": {
+   "followups.json": {
+    "o/app#7": {
+     "ci_sha": "before",
+     "fixes_used": 1,
+     "feedback_at": "2026-12-25T03:00:00+00:00"
+    }
+   }
+  },
+  "pinned": []
+ },
+ "follow-up without an issue: no commits": {
+  "returned": [
+   "no-op",
+   "https://github.com/o/app/pull/7"
+  ],
+  "cause": "",
+  "did": [
+   [
+    "file_proposed",
+    [
+     "p"
+    ]
+   ],
+   [
+    "propose_lessons",
+    [
+     "l"
+    ]
+   ],
+   [
+    "answer_review"
+   ],
+   [
+    "pr_comment",
+    "o/app",
+    7,
+    "My reply.\n\nANSWERS"
+   ]
+  ],
+  "state": {
+   "followups.json": {
+    "o/app#7": {
+     "ci_sha": "before",
+     "fixes_used": 1,
+     "feedback_at": "2026-12-25T03:00:00+00:00"
+    }
+   }
+  },
+  "pinned": []
+ },
+ "follow-up without an issue: needs input": {
+  "returned": [
+   "blocked",
+   "https://github.com/o/app/pull/7"
+  ],
+  "cause": "",
+  "did": [
+   [
+    "file_proposed",
+    [
+     "p"
+    ]
+   ],
+   [
+    "propose_lessons",
+    [
+     "l"
+    ]
+   ],
+   [
+    "stop_review_fixes"
+   ],
+   [
+    "pr_comment",
+    "o/app",
+    7,
+    "@octo-owner I need input before I can continue:\n\nthe detail\n\nMy reply.\n\nLogs: `ROOT/logs` on the server. Reply on this PR with guidance and I'll try again."
+   ]
+  ],
+  "state": {
+   "followups.json": {
+    "o/app#7": {
+     "ci_sha": "before",
+     "fixes_used": 1,
+     "feedback_at": "2026-12-25T03:00:00+00:00"
+    }
+   }
+  },
+  "pinned": []
+ },
+ "follow-up without an issue: failed": {
+  "returned": [
+   "blocked",
+   "https://github.com/o/app/pull/7"
+  ],
+  "cause": "",
+  "did": [
+   [
+    "file_proposed",
+    [
+     "p"
+    ]
+   ],
+   [
+    "propose_lessons",
+    [
+     "l"
+    ]
+   ],
+   [
+    "stop_review_fixes"
+   ],
+   [
+    "pr_comment",
+    "o/app",
+    7,
+    "@octo-owner This follow-up failed (failed): the detail\n\nMy reply.\n\nLogs: `ROOT/logs` on the server. Reply on this PR with guidance and I'll try again."
+   ]
+  ],
+  "state": {
+   "followups.json": {
+    "o/app#7": {
+     "ci_sha": "before",
+     "fixes_used": 1,
+     "feedback_at": "2026-12-25T03:00:00+00:00"
+    }
+   }
+  },
+  "pinned": []
+ },
+ "follow-up without an issue: usage limit": {
+  "returned": [
+   "usage_limit",
+   ""
+  ],
+  "cause": "",
+  "did": [
+   [
+    "limit_reached",
+    "the detail"
+   ]
+  ],
+  "state": {},
+  "pinned": []
+ },
+ "follow-up: rewritten history": {
+  "returned": [
+   "blocked",
+   "https://github.com/o/app/pull/7"
+  ],
+  "cause": "history",
+  "did": [
+   [
+    "file_proposed",
+    [
+     "p"
+    ]
+   ],
+   [
+    "propose_lessons",
+    [
+     "l"
+    ]
+   ],
+   [
+    "stop_review_fixes"
+   ],
+   [
+    "pr_comment",
+    "o/app",
+    7,
+    "@octo-owner I made changes but did not push them, because the branch history was rewritten; only new commits on top of the PR can be pushed (never a force push).\n\nLogs: `ROOT/logs` on the server. Reply on this PR with guidance and I'll try again."
+   ],
+   [
+    "comment",
+    12,
+    "I couldn't finish acting on your comment. See my reply on the PR: https://github.com/o/app/pull/7"
+   ],
+   [
+    "set_state",
+    12,
+    "blocked"
+   ]
+  ],
+  "state": {
+   "followups.json": {
+    "o/app#7": {
+     "ci_sha": "before",
+     "fixes_used": 1,
+     "feedback_at": "2026-12-25T03:00:00+00:00"
+    }
+   }
+  },
+  "pinned": []
+ },
+ "issue: workflow in a shared run": {
+  "returned": [
+   "unbundled",
+   ""
+  ],
+  "cause": "",
+  "did": [
+   [
+    "file_proposed",
+    [
+     "p"
+    ]
+   ],
+   [
+    "propose_lessons",
+    [
+     "l"
+    ]
+   ],
+   [
+    "comment",
+    12,
+    "This run was shared with other issues and changed `.github/workflows/`, which only a run for a single issue may do. Nothing was pushed. This is back in the queue and runs on its own next time."
+   ],
+   [
+    "set_state",
+    12,
+    "ready"
+   ]
+  ],
+  "state": {
+   "no-bundle.json": {
+    "12": "2026-12-25T04:00:00+00:00"
+   }
+  },
+  "pinned": []
+ }
+}
