@@ -81,7 +81,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Pause, stop everything, resume, start a run, update, clear a cooldown, burn the current session of every CLI with a plan, or refresh the Claude usage */
+        /** Pause everything (stop-everything is the older name of it), resume, start a run, update, clear a cooldown, burn the current session of every CLI with a plan, or refresh the Claude usage */
         post: operations["runnerAction"];
         delete?: never;
         options?: never;
@@ -893,6 +893,8 @@ export interface components {
             } | null;
             /** @description Whether burn would be accepted. */
             can_burn: boolean;
+            /** @description Why burn would be refused, or empty. */
+            cannot_burn: string;
         };
         Runner: {
             name: string;

@@ -588,7 +588,7 @@ class Dashboard:
         stopped = self.probe.stopped(now)
         if stopped and (work and not burning or not work and todo.get("merge") and not pr["hold"]):
             until = "you press Resume" if self.local_stop(now) else "you remove the PAUSE file on GitHub"
-            return f"Everything is stopped, so nothing happens here. {what} waits until {until}."
+            return f"Everything is paused, so nothing happens here. {what} waits until {until}."
         if not work:
             return str(todo.get("help") or "")  # no more automatic fixes: what the user can do
         if cooling := self.probe.cooling_down(now):
@@ -628,7 +628,7 @@ class Dashboard:
         return [n for n, setup in clis.routing.setups(self.cfg).items() if setup.enabled and n in clis.CLIS]
 
     def own_servers(self) -> str:
-        """The CLIs that work with the owner's own model server, for a sentence. Their work goes on during a pause."""
+        """The CLIs that work with the owner's own model server, for a sentence. Only `mode: stop` holds them."""
         return names_text(n for n in self.clis_on() if self.probe.setup(n).server)
 
     def paused(self, now: dt.datetime) -> str | None:
@@ -659,8 +659,11 @@ class Dashboard:
             return f"{label}'s session is burned already."
         if not probe.logged_in(name):
             return f"{label} has no login on this server."
-        if probe.blocked(name, now):
-            return f"{label} is paused or at a usage limit, so there is nothing to burn."
+        if why := probe.blocked(name, now):
+            held = self.cli_held(name, now)
+            if held and held[0] == "paused":
+                return f"{label} is paused. Resume it first."
+            return f"{label} has nothing to burn now: {held[2] if held else why}."
         if reserve := probe.reserve_of(name, now):
             return f"The usage reserve is reached: {reserve}."
         if problem := self.store_problem():
@@ -956,7 +959,8 @@ class Dashboard:
                     "refresh": "none" if setup.server else self.refreshes(name),
                     "usage_check": self.usage_check(now, name, used),
                     "burn": (rec := burns.get(name)) and {"phase": rec["phase"], "until": rec["resets_at"]},
-                    "can_burn": self.burn_refused(name, ui, now) is None,
+                    "can_burn": (refused := self.burn_refused(name, ui, now)) is None,
+                    "cannot_burn": refused or "",
                     "tests": self.cli_tests(name, now),
                 }
             )
@@ -1034,6 +1038,7 @@ class Dashboard:
         label, path = clis.CLIS[name].label, self.state / f"{R.CLI_PAUSE}{name}"
         if action == "pause":
             path.write_text(f"Paused from the dashboard, {now:%Y-%m-%d %H:%M} UTC\n")
+            R.change_burn(self.state, lambda old: None, name)
             return f"{label} is paused. A task that it is working on finishes first."
         if action == "resume":
             path.unlink(missing_ok=True)
@@ -1208,24 +1213,15 @@ class Dashboard:
         """Do one of the page's buttons; returns what to tell the user. ValueError: no such button."""
         running = pid_is_runner((self.probe.read_json(R.UI_FILE, {}).get("run") or {}).get("pid"))
         after = " The current task finishes first." if running else ""
-        if action == "pause":
-            if not self.local_pause(now):
-                (self.home / "PAUSE").write_text(f"Paused from the dashboard, {now:%Y-%m-%d %H:%M} UTC\n")
-            self.end_burns()
-            if self.probe.stopped(now):
-                return f"Everything is stopped already, so open PRs wait too.{after}"
-            own = self.own_servers()
-            rest = f"{own} keeps working too, as your own model server costs no tokens. No other" if own else "No"
-            return f"Paused. Open PRs are still finished. {rest} new task starts.{after}"
-        if action == "stop_everything":
+        if action in ("pause", "stop_everything"):  # one and the same; the second is the older name of it
             if not self.local_stop(now):
                 path = self.home / "PAUSE"
                 old = path.read_text().splitlines() if self.local_pause(now) else []
                 until = [line for line in old if re.match(r"\s*until:", line)]  # a pause's end date stays
-                lines = [f"Stopped from the dashboard, {now:%Y-%m-%d %H:%M} UTC", "mode: stop", *until]
+                lines = [f"Paused from the dashboard, {now:%Y-%m-%d %H:%M} UTC", "mode: stop", *until]
                 path.write_text("\n".join(lines) + "\n")
             self.end_burns()
-            return f"Everything is stopped, also the work on open PRs.{after}"
+            return f"Everything is paused, also the work on open PRs.{after}"
         if action == "burn_session":
             return self.burn_all(now)
         if action == "refresh_usage":

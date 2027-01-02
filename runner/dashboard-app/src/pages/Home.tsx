@@ -6,9 +6,9 @@ import {Activity} from "../components/Activity";
 import {Count, Effort, List, Note, Tone} from "../components/bits";
 import {PrItem, QueueItem, RunItem, TaskItem} from "../components/items";
 import {SafeLink} from "../components/SafeLink";
-import {Usage} from "../components/Usage";
+import {Burn, Usage, burnEnds} from "../components/Usage";
 import {useSend, useTitle} from "../lib/hooks";
-import {describe, madeWith, runnerButtons, runnerName, runnerState, usageLimits} from "../lib/labels";
+import {capital, cliState, describe, madeWith, runnerButtons, runnerName, runnerState, usageLimits} from "../lib/labels";
 import {clock} from "../lib/time";
 
 const Part = ({title, count = 0, half, children}: {title: string; count?: number; half?: boolean; children: ReactNode}) =>
@@ -76,7 +76,7 @@ export function Home() {
         </Part>
         {testing.length > 0 && <Part title="Still testing" count={testing.length}><List items={testing} limit={Infinity} /></Part>}
         {plans.length > 0 && <Part title="Usage">
-          {plans.map((c) => <Usage key={c.name} cli={c} named burns={plans.length > 1} />)}
+          {plans.map((c) => <Usage key={c.name} cli={c} named />)}
           <p><Link to="/metrics">Metrics</Link></p>
         </Part>}
         <Version version={s.version} />
@@ -99,7 +99,35 @@ function RunnerState({status: s}: {status: Schemas["Status"]}) {
         ))}
       </div>
       <Note said={said} />
+      <Clis status={s} />
     </section>
+  );
+}
+
+/** Each CLI's own pause and burn. Settings has the rest. */
+function Clis({status: s}: {status: Schemas["Status"]}) {
+  const {busy, said, send} = useSend();
+  return (
+    <>
+      <ul className="list clis" aria-label="Agent CLIs">{s.clis.map((c) => {
+        const waits = s.stopped && ["ready", "window"].includes(c.state);
+        const [text, tone] = c.burn ? [burnEnds(c.burn), "good" as const] : waits ? ["Waits until you resume", "" as const] : cliState(c);
+        const act = (action: "pause" | "resume" | "burn" | "stop-burn") =>
+          void send(() => request("post", "/clis/{name}/{action}", {params: {name: c.name, action}}));
+        const hold = c.state === "paused" ? "resume" : "pause", word = capital(hold);
+        return (
+          <li key={c.name} aria-label={c.label}>
+            <div>{c.label}<div className="meta"><Tone tone={tone}>{text}</Tone></div></div>
+            <div className="bar">
+              {c.state === "off" ? <Link to="/settings">Turn on in Settings</Link>
+                : <button type="button" disabled={busy} aria-label={`${word} ${c.label}`} onClick={() => act(hold)}>{word}</button>}
+              <Burn cli={c} busy={busy} act={act} />
+            </div>
+          </li>
+        );
+      })}</ul>
+      <Note said={said} />
+    </>
   );
 }
 

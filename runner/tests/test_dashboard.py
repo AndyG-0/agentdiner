@@ -202,6 +202,19 @@ class Clis(Home):
         self.dash.act("pause", NOW)
         self.assertIsNone(self.dash.snapshot(NOW)["burn"])
 
+    def test_why_one_cannot_be_burned(self) -> None:
+        def why() -> dict:
+            return {c["name"]: c["cannot_burn"] for c in self.dash.snapshot(NOW)["clis"]}
+
+        self.dash.cli_act("claude", "burn", NOW)
+        self.dash.cli_act("claude", "pause", NOW)  # this ends its burn
+        self.assertEqual(self.dash.burns(NOW), {})
+        self.cool("cooldown-codex.json", 5)
+        self.assertEqual(why()["claude"], "Claude is paused. Resume it first.")
+        self.assertIn("Codex has nothing to burn now: ", why()["codex"])
+        self.dash.cli_act("claude", "resume", NOW)
+        self.assertEqual(why()["claude"], "")
+
     def test_a_cooldown_keeps_one_out_of_burn_all(self) -> None:
         self.cool("cooldown-codex.json", 5)
         self.dash.act("pause", NOW)
@@ -213,7 +226,11 @@ class Clis(Home):
         with mock.patch.object(type(D.clis.CLIS["codex"]), "problem", return_value=None):
             self.dash.load_config()
             self.assertEqual(self.burns()["codex"], (None, False))
-            self.assertIn("Codex keeps working", self.dash.act("pause", NOW))
+            self.assertIn("Everything is paused", self.dash.act("pause", NOW))
+            self.assertTrue(self.dash.probe.stopped(NOW))  # its work waits too
+            shown = {c["name"]: c["cannot_burn"] for c in self.dash.snapshot(NOW)["clis"]}
+            self.assertIn("no session to use up", shown["codex"])
+            self.assertEqual(shown["claude"], "")
             with self.assertRaises(D.T.Refused):
                 self.dash.cli_act("codex", "burn", NOW)
             self.assertIn("Claude session", self.dash.act("burn_session", NOW))
@@ -266,7 +283,8 @@ class Clis(Home):
 
 class Buttons(Home):
     def test_pause_and_resume(self) -> None:
-        self.assertIn("Paused. Open PRs are still finished", self.dash.act("pause", NOW))
+        self.assertIn("Everything is paused, also the work on open PRs", self.dash.act("pause", NOW))
+        self.assertTrue(self.dash.snapshot(NOW)["stopped"])
         self.assertTrue(self.dash.snapshot(NOW)["local_pause"])
         self.assertIn("Resumed", self.dash.act("resume", NOW))
         self.assertFalse((self.home / "PAUSE").exists())
@@ -275,25 +293,25 @@ class Buttons(Home):
         (self.home / "PAUSE").write_text("until: 2026-12-01")
         self.dash.act("pause", NOW)
         self.assertTrue(self.dash.local_pause(NOW))
-        (self.home / "PAUSE").write_text("until: 2026-12-30")
+        text = "mode: stop\nuntil: 2026-12-30"
+        (self.home / "PAUSE").write_text(text)
         self.dash.act("pause", NOW)
-        self.assertEqual((self.home / "PAUSE").read_text(), "until: 2026-12-30")
+        self.assertEqual((self.home / "PAUSE").read_text(), text)
 
-    def test_stop_everything(self) -> None:
+    def test_pause_also_holds_what_a_softer_one_lets_through(self) -> None:
         path = self.home / "PAUSE"
         path.write_text("until: 2026-12-30")
         self.assertFalse(self.dash.snapshot(NOW)["stopped"])
-        self.assertIn("Everything is stopped", self.dash.act("stop_everything", NOW))
+        self.assertIn("Everything is paused", self.dash.act("pause", NOW))
         self.assertTrue(self.dash.snapshot(NOW)["stopped"])
         text = path.read_text()
         self.assertIn("until: 2026-12-30", text)
-        self.assertIn("stopped already", self.dash.act("pause", NOW))  # Pause doesn't loosen it
-        self.dash.act("stop_everything", NOW)
+        self.dash.act("stop_everything", NOW)  # the older name of it
         self.assertEqual(path.read_text(), text)
         self.dash.act("resume", NOW)
         self.assertFalse(self.dash.snapshot(NOW)["stopped"])
         path.write_text("until: 2026-12-01")  # expired: its date must not end the new stop
-        self.dash.act("stop_everything", NOW)
+        self.dash.act("pause", NOW)
         self.assertTrue(self.dash.snapshot(NOW)["stopped"])
 
     def test_resume_leaves_the_repo_pause(self) -> None:

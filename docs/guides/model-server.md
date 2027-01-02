@@ -28,15 +28,15 @@ task_timeout_min = 360
 
 A model of your own costs only electricity, so it doesn't wait for anything that is there to save a plan:
 
-- **A pause doesn't hold it.** It goes on with maintenance that is due and with issues that it is the first choice for. What
-  it opens then is reviewed by the other CLIs as usual, as open PRs are still finished during a pause.
+- **A [`PAUSE` file without `mode: stop`](pausing.md#what-a-pause-still-does) doesn't hold it.** It goes on with maintenance that is due and with issues that it is the first choice for. What
+  it opens then is reviewed by the other CLIs as usual, as open PRs are still finished then.
 - The burn window, limits and reserve of other CLIs don't hold it, nor does a burn of their sessions.
 - With [more than one runner](more-runners.md), its work goes before the queue, as another runner can go on with that.
 - It has nothing to do when no maintenance is due and no issue is for it. To keep it busier, give it more
   [`work`](../reference/agent-clis.md#which-work-a-cli-gets).
 
-To stop it: **Stop everything**, or pause it or turn it off under **Settings → Agent CLIs**. While it works on a repo, other
-runners take no task of that repo.
+To stop it: **Pause** on the dashboard, which holds everything, or **Pause** next to this CLI. To turn it
+off: **Settings → Agent CLIs**. While it works on a repo, other runners take no task of that repo.
 
 ## What is different from a CLI with a plan
 
