@@ -125,6 +125,10 @@ summary { cursor: pointer; min-height: 44px; padding: 10px 0; }
   .dot.working { animation: pulse 2s ease-in-out infinite; }
   @keyframes pulse { 50% { opacity: .35; } }
 }
+.clis { margin-top: 18px; padding-top: 10px; border-top: 1px solid var(--line); }
+.list.clis > li { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 16px; padding: 10px 0; }
+.clis .bar { margin: 0; }
+.clis .bar .quiet { order: -1; font-size: 13px; } /* so that the buttons of all CLIs line up */
 .detail { margin-top: 6px; color: var(--quiet); max-width: 70ch; }
 .limits { display: flex; flex-wrap: wrap; gap: 10px 32px; }
 .limits + p { margin-top: 10px; }

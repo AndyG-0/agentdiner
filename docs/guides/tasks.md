@@ -44,7 +44,7 @@ the work.
 | `runner:<name>` | The only runner that may work on this issue, such as `runner:big-pc`, or `runner:local` for the server itself (only if you add it). The issue waits while that runner is away: see [More runners](more-runners.md). |
 | `model:opus` / `model:sonnet` | The model for this issue's runs, instead of the configured one (only if you add it): see [Which model runs what](../reference/configuration.md#which-model-runs-what). |
 | `workflow-review` | Set by the runner: a workflow change is held, not pushed. Review the diff in the last comment. |
-| `approve-workflows` | You add it to push exactly the held commit. Nothing else is needed. The agent does not run again, so this also works outside the burn window and during a usage-limit cooldown. During a pause, only a commit for a PR that is already open is pushed, and with `mode: stop` none. |
+| `approve-workflows` | You add it to push exactly the held commit. Nothing else is needed. The agent does not run again, so this also works outside the burn window and during a usage-limit cooldown. While everything is [paused](pausing.md#what-a-pause-still-does), none is pushed. With a `PAUSE` file without `mode: stop`, only one for a PR that is already open. |
 | `approve-plan` | You add it to a finished plan: the runner files and queues a code task with it. See [Plans](#plans). |
 | `proposed` | Filed by the bot (from maintenance or the dream). Comment on it to ask questions: the bot answers within about 15 minutes, even outside the burn window, without starting the work. To approve it, add `ready` (runs in the window) or `run-now` (runs now). Or close it. Low-risk ones get `ready` by themselves: see [Proposals](#proposals). |
 | `needs-user` | A proposal only you can carry out (a GitHub setting, deleting branches, a key). It says what to do. Close it when it's done. |
@@ -222,5 +222,5 @@ act on older comments again).
 
 If a file in `state/` is damaged, for example after a full disk, the runner goes on as if it were empty. `runner.log` then
 says `state/<name> is damaged`, and the old content is kept next to it as `<name>.corrupt`. For `followups.json` the
-runner may act on older comments again: press **Stop everything** on the dashboard, wait until the current task is done,
+runner may act on older comments again: press **Pause** on the dashboard, wait until the current task is done,
 repair the copy, put it back as `followups.json` and press **Resume**.

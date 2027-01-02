@@ -384,7 +384,7 @@ class Runner(V1):
             self.assertEqual(self.ask("GET", f"/metrics?days={days}")[0], 400)
 
     def test_buttons(self) -> None:
-        self.assertIn("Paused.", self.ask("POST", "/runner/pause")[1]["message"])
+        self.assertIn("Everything is paused", self.ask("POST", "/runner/pause")[1]["message"])
         self.assertTrue((self.home / "PAUSE").exists())
         self.assertEqual(self.ask("POST", "/runner/resume", {})[0], 200)
         (self.home / "state/cooldown.json").write_text("{}")

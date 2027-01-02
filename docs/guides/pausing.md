@@ -4,17 +4,20 @@
 
 | What | Effect |
 |---|---|
-| **Pause** on the [dashboard](dashboard.md) | Same as the local `PAUSE` file below. Also ends every [session burn](#burning-one-session). **Resume** removes the file. |
-| **Stop everything** on the dashboard | Same, with `mode: stop` in the file: open PRs wait too. |
+| **Pause** on the [dashboard](dashboard.md) | Everything waits: new tasks, the work on open PRs and [your own model server](model-server.md). The current task finishes. It writes the local `PAUSE` file below with the line `mode: stop`, and ends every [session burn](#burning-one-session). **Resume** removes the file. |
+| **Pause** next to one CLI on the dashboard | Only [that CLI](../reference/agent-clis.md) gets no work, and its session burn ends. The others go on. |
 | Commit a `PAUSE` file to `main` (works from the phone; see `PAUSE.example`) | No new task starts, except one you [start with `run-now`](#run-one-task-during-a-pause), and the current one finishes. Open PRs [are still finished](#what-a-pause-still-does), unless the file has the line `mode: stop`. `until: YYYY-MM-DD` makes it expire by itself, e.g. to skip a heavy week. A session burn goes on: press **Stop burn**. |
 | `touch /srv/claude-runner/PAUSE` on the server | Same, local. |
-| **Stop burn** on the dashboard | Ends every session burn. The current tasks finish. |
+| **Stop burn** / **Stop all burns** on the dashboard | Ends one CLI's session burn, or all of them. The current tasks finish. |
 | `systemctl --user stop agentdiner` (as `claude-runner`) | Kills the run **and** the agent container immediately. That issue is marked `blocked` on the next run. |
 | `systemctl --user disable --now agentdiner.timer` | Turns it off entirely. |
 
 ## What a pause still does
 
-| | Pause | Stop everything (`mode: stop`) |
+**Pause** on the dashboard is the strict one, with `mode: stop`. A `PAUSE` file that you make yourself without that line is
+softer: it starts nothing new, and finishes what is open. **Pause everything** on the dashboard then makes it strict.
+
+| | `PAUSE` file without `mode: stop` | Pause on the dashboard (`mode: stop`) |
 |---|---|---|
 | New tasks, maintenance, re-runs, answers on proposals, chat replies | wait | wait |
 | Automatic fixes, your PR comments and independent reviews, on the bot's open PRs | go on | wait |
@@ -34,7 +37,7 @@ its issue. That task runs and the rest of the queue stays paused.
 
 - Only `run-now` that you added after the pause began counts. On an issue that already has the label, press the button
   again, or remove the label and add it again.
-- On a task with an open PR, it continues that PR. If everything is stopped, other follow-ups wait, also on the new PR:
+- On a task with an open PR, it continues that PR. If everything is paused, other follow-ups wait, also on the new PR:
   failed CI, conflicts, independent reviews and auto-merge.
 - It waits for a running task and for a usage-limit cooldown. After a usage limit cuts the task off, it goes on when the
   cooldown ends, even if the queue is still paused.
@@ -45,10 +48,11 @@ its issue. That task runs and the rest of the queue stays paused.
 A burn uses up what is left of a CLI's current session (Claude's are 5 hours) and starts no other, for example before a
 night away or while the queue is paused. Each CLI with a plan has its own sessions, so each has its own burn:
 
-- **One CLI:** **Burn the … session** next to its usage on the [dashboard](dashboard.md), or under **Settings → Agent CLIs**.
-  With several CLIs on, it is there at any time: that CLI then gets the tasks that it may do before the others.
-- **All of them:** **Burn all sessions** on the home page (**Burn this session** if there is only one to burn). It is shown
-  while the queue is paused or a burn window is closed.
+- **One CLI:** **Burn this session** next to it on the home page of the [dashboard](dashboard.md), or under **Settings →
+  Agent CLIs**. With several CLIs on, that works at any time: that CLI then gets the tasks that it may do before the others.
+  If it can't be burned, the button is grey and the reason is next to it, such as a usage limit and when that ends.
+- **All of them:** **Burn all sessions** on the home page. It is shown while the queue is paused or a burn window is closed,
+  if there is more than one to burn.
 
 A CLI that is paid by use, or that works with [your own model server](model-server.md), has no session to burn.
 
@@ -65,7 +69,7 @@ A CLI that is paid by use, or that works with [your own model server](model-serv
   of a CLI other than Claude, as agentdiner can't continue their sessions: their burn ends at the limit.
 - **When the weekly limit or the reserve is hit**, that CLI's burn is over.
 - If the queue is empty, the burn stays on until the reset, for follow-ups that come up meanwhile.
-- **Stop the … burn** ends one burn after the current task. **Stop burn** or **Stop all burns**, **Pause** and **Stop
-  everything** end all of them, and turning a CLI off ends its own. A pause from before the burn applies again afterwards.
+- **Stop burn** next to a CLI ends its burn after the current task, and so does pausing that CLI or turning it off. **Stop
+  all burns** and **Pause** end all of them. A pause from before the burn applies again afterwards.
 - If no session is active, the first task starts one, and that is the one it burns.
 - If a CLI doesn't say when its session resets, the burn ends five hours after you began it.

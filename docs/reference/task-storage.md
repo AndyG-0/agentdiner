@@ -27,5 +27,5 @@ PR names one as "queue task 10001", without a link, because project repos can be
 | `migrate-to-github.sh` | Backs up the database, updates the issues that came from GitHub and files the other open tasks as new `proposed` issues. Tasks that were filed and closed on the server stay in its database only. The bot can't approve, so it lists the ones you had approved, and you add `ready` again. It refuses while a task is in progress, or a task filed on the server has an open PR or a held workflow commit, or a PR button you pressed isn't done yet. |
 
 **Backups** (local only): a daily copy in `state/backups/` (14 kept), and all tasks as text in `tasks.jsonl` on the
-`runner-data` branch. To restore, press **Stop everything** and don't press **Run now**, wait until no task runs, delete
+`runner-data` branch. To restore, press **Pause** and don't press **Run now**, wait until no task runs, delete
 `state/tasks.db-wal` and `state/tasks.db-shm`, and copy a backup over `state/tasks.db`.

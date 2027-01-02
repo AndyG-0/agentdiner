@@ -153,7 +153,7 @@
     "/runner/{action}": {
       "post": {
         "operationId": "runnerAction",
-        "summary": "Pause, stop everything, resume, start a run, update, clear a cooldown, burn the current session of every CLI with a plan, or refresh the Claude usage",
+        "summary": "Pause everything (stop-everything is the older name of it), resume, start a run, update, clear a cooldown, burn the current session of every CLI with a plan, or refresh the Claude usage",
         "x-scope": "owner",
         "parameters": [
           {
@@ -3248,6 +3248,10 @@
           "can_burn": {
             "type": "boolean",
             "description": "Whether burn would be accepted."
+          },
+          "cannot_burn": {
+            "type": "string",
+            "description": "Why burn would be refused, or empty."
           }
         },
         "required": [
@@ -3270,7 +3274,8 @@
           "usage_check",
           "tests",
           "burn",
-          "can_burn"
+          "can_burn",
+          "cannot_burn"
         ],
         "additionalProperties": false
       },

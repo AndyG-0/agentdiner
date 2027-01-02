@@ -13123,7 +13123,7 @@ class Runner:
         except BlockingIOError:
             if switch:
                 raise RunnerError(
-                    "a run is in progress, so tasks can't move now. Stop everything, wait for the task "
+                    "a run is in progress, so tasks can't move now. Press Pause, wait for the task "
                     "to finish, then try again"
                 ) from None
             log.info("another run holds the lock; exiting")

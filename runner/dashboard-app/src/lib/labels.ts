@@ -60,7 +60,8 @@ const ownServers = (s: Status) => both(s.clis.filter((c) => c.state !== "off" &&
 
 /** The headline and the sentence under it, on Home. */
 export function describe(s: Status): [string, string] {
-  const next: string[] = [], others = s.runners.filter((r) => r.name !== "local" && r.state === "working").map((r) => r.name);
+  const next: string[] = [];
+  const others = s.runners.filter((r) => r.name !== "local" && (r.state === "working" || r.task)).map((r) => r.name); // also one that waits to update
   const burned = s.burn?.clis ?? [], several = burned.length > 1;
   const until = s.burn?.until ? `until ${clock(s.burn.until)}` : several ? "until they reset" : "until it resets";
   const burning = several ? `Burning the ${both(burned)} sessions ${until}` : s.clis.filter(hasPlan).length > 1
@@ -79,7 +80,7 @@ export function describe(s: Status): [string, string] {
     case "checking": return ["Checking for work", ["Syncing with GitHub and choosing the next task.", ...next].join(" ")];
     case "paused": {
       const end = s.local_pause ? "Press Resume to end this." : `${s.paused}. Remove the PAUSE file on GitHub to resume.`;
-      if (s.stopped) return ["Stopped", `Open PRs wait too. Only tasks you start with Run now run. ${end}`];
+      if (s.stopped) return ["Paused", `${others.length ? `${both(others)} ${others.length > 1 ? "finish their current tasks" : "finishes its current task"} first. ` : ""}Nothing else starts, also not for open PRs, but what you start yourself: Run now on a task, or a session burn. ${end}`];
       const own = ownServers(s), goes = own && !s.cooldown ? `${own} keeps working, as your own model server costs no tokens. ` : "";
       const prs = s.cooldown ? `Open PRs wait ${s.cooldown.until ? `for a ${s.cooldown.cli} usage limit until ${clock(s.cooldown.until)}` : `until you resume ${s.cooldown.cli} in Settings`}. `
         : s.window.closed && !s.window.closed.startsWith("outside burn window") ? `Open PRs wait too: ${s.window.closed}. ` : "";
@@ -92,19 +93,21 @@ export function describe(s: Status): [string, string] {
       ? `Opens ${clock(s.window.opens)}. Until then only run-now issues and work on open PRs run.`
       : s.window.closed?.startsWith("outside burn window") ? `${s.window.closed}. Until then only run-now issues and work on open PRs run.`
         : `${s.window.closed}. Until then only run-now issues run.`];
-    case "idle": if (others.length) return [`Working on ${others.join(" and ")}`, "This server has nothing to do right now."];
+    case "idle": if (others.length) return [`Working on ${both(others)}`, "This server has nothing to do right now."];
       return ["Idle", "Nothing to do right now. The runner looks for work every 15 minutes."];
   }
 }
 
-export type RunnerAction = "pause" | "stop-everything" | "resume" | "run" | "update" | "clear-cooldown" | "burn-session" | "stop-burn" | "refresh-usage";
+export type RunnerAction = "pause" | "resume" | "run" | "update" | "clear-cooldown" | "burn-session" | "stop-burn" | "refresh-usage";
 export function runnerButtons(s: Status): {action: RunnerAction; text: string; primary?: boolean}[] {
   const running = s.mode === "working" || s.mode === "checking";
   return [
-    s.local_pause ? {action: "resume" as const, text: "Resume", primary: true} : {action: "pause" as const, text: "Pause"},
-    ...(!s.stopped ? [{action: "stop-everything" as const, text: "Stop everything"}] : []),
-    ...(s.can_burn ? [{action: "burn-session" as const, text: s.clis.filter((c) => c.can_burn).length > 1 ? "Burn all sessions" : "Burn this session"}] : []),
-    ...(s.burn ? [{action: "stop-burn" as const, text: s.burn.clis.length > 1 ? "Stop all burns" : "Stop burn"}] : []),
+    ...(s.local_pause ? [{action: "resume" as const, text: "Resume", primary: true}] : []),
+    // A PAUSE file without `mode: stop` holds only new tasks: Pause then holds the rest too.
+    ...(!s.local_pause || !s.stopped ? [{action: "pause" as const, text: s.paused && !s.stopped ? "Pause everything" : "Pause"}] : []),
+    // Each CLI's own are below these (Clis in Home.tsx).
+    ...(s.can_burn && s.clis.filter((c) => c.can_burn).length > 1 ? [{action: "burn-session" as const, text: "Burn all sessions"}] : []),
+    ...(s.burn && s.burn.clis.length > 1 ? [{action: "stop-burn" as const, text: "Stop all burns"}] : []),
     ...(!running && !(s.stopped && pauseHolds(s)) ? [{action: "run" as const, text: "Check for work"}] : []),
     ...(s.cooldown?.until ? [{action: "clear-cooldown" as const, text: "Clear cooldown"}] : []),
     ...(!s.version.stop_requested ? [{action: "update" as const, text: "Update now", primary: Boolean(s.version.waiting)}] : []),
