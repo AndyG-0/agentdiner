@@ -450,7 +450,8 @@ class Dashboard:
         names = entry.get("clis")
         if names is None or entry.get("held") or set(names) & set(self.burning(now)):
             return shown
-        if self.probe.may_use(names, 1 if entry.get("run_now") else 3, now):
+        resumed = self.probe.resumed(now)  # then the others wait
+        if self.probe.may_use([n for n in names if not resumed or n in resumed], 1 if entry.get("run_now") else 3, now):
             return shown
         labels = [clis.CLIS[n].label for n in names if n in clis.CLIS]
         return {**shown, "held": f"waits for {' or '.join(labels)}" if labels else "none of the CLIs may work on it"}
@@ -588,6 +589,9 @@ class Dashboard:
         stopped = self.probe.stopped(now)
         if stopped and (work and not burning or not work and todo.get("merge") and not pr["hold"]):
             until = "you press Resume" if self.local_stop(now) else "you remove the PAUSE file on GitHub"
+            if (resumed := self.probe.resumed(now)) and work:
+                goes = " or ".join(clis.CLIS[n].label for n in resumed)
+                return f"Everything but {names_text(resumed)} is paused. {what} waits until {until}, unless {goes} may do it."
             return f"Everything is paused, so nothing happens here. {what} waits until {until}."
         if not work:
             return str(todo.get("help") or "")  # no more automatic fixes: what the user can do
@@ -632,8 +636,9 @@ class Dashboard:
         return names_text(n for n in self.clis_on() if self.probe.setup(n).server)
 
     def paused(self, now: dt.datetime) -> str | None:
-        """Why the runner takes no task, or None: a session burn overrides a pause until that session resets."""
-        return None if self.burning(now) else self.probe.paused(now)
+        """Why the runner takes no task, or None: a session burn overrides a pause until that session resets, and a CLI that
+        was resumed works despite it."""
+        return None if self.burning(now) or self.probe.resumed(now) else self.probe.paused(now)
 
     def window(self, ui: dict, now: dt.datetime) -> tuple[str | None, dt.datetime | None]:
         """(why the burn window is closed, when it opens), as the runner last saw it."""
@@ -961,6 +966,7 @@ class Dashboard:
                     "burn": (rec := burns.get(name)) and {"phase": rec["phase"], "until": rec["resets_at"]},
                     "can_burn": (refused := self.burn_refused(name, ui, now)) is None,
                     "cannot_burn": refused or "",
+                    "resumed": setup.enabled and self.probe.goes_on(name, now),
                     "tests": self.cli_tests(name, now),
                 }
             )
@@ -1036,13 +1042,24 @@ class Dashboard:
         if name not in clis.CLIS or name not in clis.routing.setups(self.cfg):
             raise ValueError(name)
         label, path = clis.CLIS[name].label, self.state / f"{R.CLI_PAUSE}{name}"
+        again = self.state / f"{R.CLI_RESUME}{name}"
+        if action == "pause" and self.probe.goes_on(
+            name, now
+        ):  # back to what holds the others, and no longer than that
+            again.unlink(missing_ok=True)
+            R.change_burn(self.state, lambda old: None, name)
+            return f"{label} is paused with the rest. A task that it is working on finishes first."
         if action == "pause":
             path.write_text(f"Paused from the dashboard, {now:%Y-%m-%d %H:%M} UTC\n")
             R.change_burn(self.state, lambda old: None, name)
             return f"{label} is paused. A task that it is working on finishes first."
         if action == "resume":
             path.unlink(missing_ok=True)
-            return f"{label} is resumed."
+            if not self.probe.stopped(now):
+                return f"{label} is resumed."
+            again.write_text(f"Resumed from the dashboard, {now:%Y-%m-%d %H:%M} UTC\n")
+            starts = self.start_now(now) if name in self.probe.resumed(now) else ""
+            return f"{label} is resumed. The rest stays paused.{starts}"
         if action == "clear_cooldown":
             (self.state / self.probe.state_file(R.COOLDOWN_FILE, name)).unlink(missing_ok=True)
             return "Cooldown cleared. If the limit still applies, the next task sets it again."
@@ -1221,6 +1238,8 @@ class Dashboard:
                 lines = [f"Paused from the dashboard, {now:%Y-%m-%d %H:%M} UTC", "mode: stop", *until]
                 path.write_text("\n".join(lines) + "\n")
             self.end_burns()
+            for name in clis.CLIS:
+                (self.state / f"{R.CLI_RESUME}{name}").unlink(missing_ok=True)
             return f"Everything is paused, also the work on open PRs.{after}"
         if action == "burn_session":
             return self.burn_all(now)

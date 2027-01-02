@@ -3252,6 +3252,10 @@
           "cannot_burn": {
             "type": "string",
             "description": "Why burn would be refused, or empty."
+          },
+          "resumed": {
+            "type": "boolean",
+            "description": "Whether it takes tasks although everything is stopped (`stopped` in Status), as it was resumed since then."
           }
         },
         "required": [
@@ -3275,7 +3279,8 @@
           "tests",
           "burn",
           "can_burn",
-          "cannot_burn"
+          "cannot_burn",
+          "resumed"
         ],
         "additionalProperties": false
       },

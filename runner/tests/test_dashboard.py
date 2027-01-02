@@ -215,6 +215,33 @@ class Clis(Home):
         self.dash.cli_act("claude", "resume", NOW)
         self.assertEqual(why()["claude"], "")
 
+    def test_resume_one_while_everything_is_paused(self) -> None:
+        def resumed() -> dict:
+            return {c["name"]: c["resumed"] for c in self.dash.snapshot(NOW)["clis"]}
+
+        act, state = self.dash.cli_act, self.home / "state"
+        act("codex", "pause", NOW)
+        self.assertEqual(act("codex", "resume", NOW), "Codex is resumed.")  # nothing else is paused
+        self.assertFalse((state / "resume-codex").exists())
+        act("codex", "pause", NOW)
+        self.dash.act("pause", NOW)
+        with mock.patch.object(self.dash, "start_service") as start:
+            self.assertIn("The rest stays paused. A run is starting", act("codex", "resume", NOW))
+        start.assert_called_once()
+        self.assertEqual(resumed(), {"codex": True, "claude": False})
+        self.assertEqual(self.dash.snapshot(NOW)["mode"], "paused")
+        self.ui(queue=[{"number": n, "held": "", "clis": names} for n, names in ((1, ["claude"]), (2, ["codex"]))])
+        self.assertEqual([q["held"] for q in self.dash.snapshot(NOW)["queue"]], ["waits for Claude", ""])
+        self.assertIn("paused with the rest", act("codex", "pause", NOW))
+        self.assertEqual(resumed(), {"codex": False, "claude": False})
+        self.dash.act("resume", NOW)
+        self.assertEqual(self.states(), {"codex": "ready", "claude": "ready"})  # it had no pause of its own
+        self.dash.act("pause", NOW)
+        self.cool("cooldown-codex.json", 5)
+        self.assertEqual(act("codex", "resume", NOW), "Codex is resumed. The rest stays paused.")
+        self.dash.act("pause", NOW)  # holds that one again
+        self.assertEqual(resumed(), {"codex": False, "claude": False})
+
     def test_a_cooldown_keeps_one_out_of_burn_all(self) -> None:
         self.cool("cooldown-codex.json", 5)
         self.dash.act("pause", NOW)

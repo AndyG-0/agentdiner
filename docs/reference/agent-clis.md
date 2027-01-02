@@ -63,7 +63,8 @@ A CLI can also use another model for some work, with `models`: see [Which model 
 **Limits.** Each CLI has its own usage limit, burn window and reserve. When one reaches its limit in the middle of a task,
 only that one cools down, and the next one on the list continues from the commits made so far. Other failures don't move a
 task to another CLI. To hold one CLI back for a while, use **Pause** next to it on the home page of the
-dashboard, or create `state/pause-<name>`; delete the file to go on. Its current task finishes first. A CLI without a
+dashboard, or create `state/pause-<name>`; delete the file to go on. Its current task finishes first. While
+everything is paused, you can [resume one CLI](../guides/pausing.md#resume-one-cli-while-everything-is-paused). A CLI without a
 `window` may work at any time. [Burning a session](../guides/pausing.md#burning-one-session) is per CLI: one
 that is burned gets tasks first.
 

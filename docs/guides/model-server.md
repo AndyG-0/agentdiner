@@ -35,7 +35,8 @@ A model of your own costs only electricity, so it doesn't wait for anything that
 - It has nothing to do when no maintenance is due and no issue is for it. To keep it busier, give it more
   [`work`](../reference/agent-clis.md#which-work-a-cli-gets).
 
-To stop it: **Pause** on the dashboard, which holds everything, or **Pause** next to this CLI. To turn it
+To stop it: **Pause** on the dashboard, which holds everything, or **Pause** next to this CLI. To have it work on while
+everything else is paused, press [**Resume** next to it](pausing.md#resume-one-cli-while-everything-is-paused). To turn it
 off: **Settings → Agent CLIs**. While it works on a repo, other runners take no task of that repo.
 
 ## What is different from a CLI with a plan

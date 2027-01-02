@@ -58,6 +58,9 @@ const hasPlan = (c: Schemas["Cli"]) => c.state !== "off" && c.auth === "subscrip
 /** The CLIs that work with your own model server. A pause doesn't hold them. */
 const ownServers = (s: Status) => both(s.clis.filter((c) => c.state !== "off" && c.auth === "none").map((c) => c.label));
 
+/** The CLIs that you resumed while everything is paused. */
+const goesOn = (s: Status) => both(s.clis.filter((c) => c.resumed).map((c) => c.label));
+
 /** The headline and the sentence under it, on Home. */
 export function describe(s: Status): [string, string] {
   const next: string[] = [];
@@ -68,7 +71,7 @@ export function describe(s: Status): [string, string] {
     ? `Burning the ${burned[0]} session ${until}` : `Burning this session ${until}`;
   if (s.version.stop_requested) next.push("Stops after this task to update.");
   else if (s.burn?.phase === "active") next.push(`${burning}.`);
-  else if (s.paused) next.push(s.stopped ? "Stops after this task." : `Paused: after this, only work on open PRs${ownServers(s) && ` and for ${ownServers(s)}`}.`);
+  else if (s.paused) next.push(goesOn(s) ? `Everything but ${goesOn(s)} is paused.` : s.stopped ? "Stops after this task." : `Paused: after this, only work on open PRs${ownServers(s) && ` and for ${ownServers(s)}`}.`);
   if (s.burn && s.mode !== "working" && s.mode !== "checking") {
     if (s.burn.phase === "finishing") return ["Finishing one task after the reset",
       `The session is used up${s.cooldown?.until ? `. The interrupted task goes on after ${clock(s.cooldown.until)}` : ""}. Nothing else starts for this burn.`];
@@ -80,7 +83,9 @@ export function describe(s: Status): [string, string] {
     case "checking": return ["Checking for work", ["Syncing with GitHub and choosing the next task.", ...next].join(" ")];
     case "paused": {
       const end = s.local_pause ? "Press Resume to end this." : `${s.paused}. Remove the PAUSE file on GitHub to resume.`;
-      if (s.stopped) return ["Paused", `${others.length ? `${both(others)} ${others.length > 1 ? "finish their current tasks" : "finishes its current task"} first. ` : ""}Nothing else starts, also not for open PRs, but what you start yourself: Run now on a task, or a session burn. ${end}`];
+      const but = "Nothing else starts, also not for open PRs, but what you start yourself: Run now on a task, or a session burn.";
+      if (goesOn(s)) return [`Paused, except ${goesOn(s)}`, `${goesOn(s)} ${s.clis.filter((c) => c.resumed).length > 1 ? "take the tasks that they" : "takes the tasks that it"} may do. ${but} ${end}`];
+      if (s.stopped) return ["Paused", `${others.length ? `${both(others)} ${others.length > 1 ? "finish their current tasks" : "finishes its current task"} first. ` : ""}${but} ${end}`];
       const own = ownServers(s), goes = own && !s.cooldown ? `${own} keeps working, as your own model server costs no tokens. ` : "";
       const prs = s.cooldown ? `Open PRs wait ${s.cooldown.until ? `for a ${s.cooldown.cli} usage limit until ${clock(s.cooldown.until)}` : `until you resume ${s.cooldown.cli} in Settings`}. `
         : s.window.closed && !s.window.closed.startsWith("outside burn window") ? `Open PRs wait too: ${s.window.closed}. ` : "";
@@ -104,11 +109,12 @@ export function runnerButtons(s: Status): {action: RunnerAction; text: string; p
   return [
     ...(s.local_pause ? [{action: "resume" as const, text: "Resume", primary: true}] : []),
     // A PAUSE file without `mode: stop` holds only new tasks: Pause then holds the rest too.
-    ...(!s.local_pause || !s.stopped ? [{action: "pause" as const, text: s.paused && !s.stopped ? "Pause everything" : "Pause"}] : []),
+    // While a CLI goes on that you resumed, it holds that one again.
+    ...(!s.local_pause || !s.stopped || goesOn(s) ? [{action: "pause" as const, text: s.paused && (!s.stopped || goesOn(s)) ? "Pause everything" : "Pause"}] : []),
     // Each CLI's own are below these (Clis in Home.tsx).
     ...(s.can_burn && s.clis.filter((c) => c.can_burn).length > 1 ? [{action: "burn-session" as const, text: "Burn all sessions"}] : []),
     ...(s.burn && s.burn.clis.length > 1 ? [{action: "stop-burn" as const, text: "Stop all burns"}] : []),
-    ...(!running && !(s.stopped && pauseHolds(s)) ? [{action: "run" as const, text: "Check for work"}] : []),
+    ...(!running && !(s.stopped && pauseHolds(s) && !goesOn(s)) ? [{action: "run" as const, text: "Check for work"}] : []),
     ...(s.cooldown?.until ? [{action: "clear-cooldown" as const, text: "Clear cooldown"}] : []),
     ...(!s.version.stop_requested ? [{action: "update" as const, text: "Update now", primary: Boolean(s.version.waiting)}] : []),
   ];
@@ -140,6 +146,14 @@ export function cliState(c: Cli): [string, Tone] {
     case "server": return ["Its model server doesn't answer", "bad"];
     case "off": return [c.switched ? "Off" : "Off in config.toml", ""];
   }
+}
+/** What a CLI is doing, and which of its two buttons fits. While everything is paused, each one can be resumed alone. */
+export function cliNow(c: Cli, s: Status): {text: string; tone: Tone; hold: "pause" | "resume"} {
+  const [text, tone] = cliState(c), free = ["ready", "window"].includes(c.state);
+  if (c.state === "paused") return {text, tone, hold: "resume"};
+  if (!s.stopped || c.burn) return {text, tone, hold: "pause"};
+  if (!c.resumed) return free ? {text: "Waits until you resume", tone: "", hold: "resume"} : {text, tone, hold: "resume"};
+  return c.state === "ready" ? {text: "Ready, despite the pause", tone, hold: "pause"} : {text, tone, hold: "pause"};
 }
 type Runner = Schemas["Runner"];
 export const runnerName = (name: string) => (name === "local" ? "This server" : name);

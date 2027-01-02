@@ -6,7 +6,7 @@ import {Fix} from "../components/Fix";
 import {SafeLink} from "../components/SafeLink";
 import {Burn, Usage} from "../components/Usage";
 import {useSend, useTitle} from "../lib/hooks";
-import {cliState, runnerName, runnerState, testState} from "../lib/labels";
+import {capital, cliNow, runnerName, runnerState, testState} from "../lib/labels";
 import {signOut} from "../lib/session";
 import {clock} from "../lib/time";
 import {McpServers} from "./McpServers";
@@ -50,7 +50,7 @@ function Clis() {
       </p>
       {nothing(query) ? <Pending query={query} /> : <ul className="list">
         {query.data?.clis.map((c) => {
-          const [text, tone] = cliState(c);
+          const {text, tone, hold} = cliNow(c, query.data);
           return (
             <li key={c.name} aria-label={c.label}>
               <div>{c.label} {!c.tested && <span className="tag">Experimental</span>}</div>
@@ -64,8 +64,7 @@ function Clis() {
               <Usage cli={c} />
               <div className="bar">
                 {c.state !== "off" && <>
-                  {c.state === "paused" ? <button type="button" disabled={busy} onClick={() => act(c.name, "resume")}>Resume {c.label}</button>
-                    : <button type="button" disabled={busy} onClick={() => act(c.name, "pause")}>Pause {c.label}</button>}
+                  <button type="button" disabled={busy} onClick={() => act(c.name, hold)}>{capital(hold)} {c.label}</button>
                   {c.state === "cooldown" && <button type="button" disabled={busy}
                     onClick={() => act(c.name, "clear-cooldown")}>Clear cooldown</button>}
                   <Burn cli={c} busy={busy} act={(action) => act(c.name, action)} />
