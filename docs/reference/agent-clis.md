@@ -1,7 +1,7 @@
 # Several agent CLIs
 
-The queue can spread its work over several agent CLIs, each with its own plan. Claude Code is the one that is tested.
-[Codex, OpenCode and agy](#codex-opencode-and-agy) are experimental, and off until you [add them](../guides/add-a-cli.md).
+The queue can spread its work over several agent CLIs, each with its own plan. Claude Code and agy are tested,
+Codex and OpenCode are experimental. [All but Claude Code](#codex-opencode-and-agy) are off until you [add them](../guides/add-a-cli.md).
 
 ```toml
 [cli]
@@ -98,7 +98,11 @@ plan. agentdiner starts the makers' own unmodified programs, for one person, wit
 | agy | Headless use of the unmodified program is allowed. Using its login token in other software isn't, and neither is sharing a plan. [Terms](https://antigravity.google/terms), section 6. agentdiner keeps agy's login file between runs and gives it only to agy. Whether Google accepts that isn't settled |
 | OpenCode | It has no plan of its own: the terms of the provider you log in to count |
 
-**These three are experimental.** They were tried with the real programs (Codex 0.180.0, OpenCode 1.19.6, agy 1.6.6), but
+**agy is tested.** It has done tasks and reviews here with a real plan. So once it is on, it also gets the code of private
+repos that don't name their CLIs, and its review counts for merging a PR automatically, also when it wrote the PR itself
+(`[review] cli = "same"`). To keep it away from a private repo, give that repo a `cli` list without it.
+
+**Codex and OpenCode are experimental.** They were tried with the real programs (Codex 0.180.0, OpenCode 1.19.6), but
 against a server that only pretends to be a model. Nobody has used them here with a real plan yet. OpenCode also did a
 small job with a real model on Ollama. Start with one unimportant repo that the terms above allow.
 

@@ -59,8 +59,8 @@ stale-branches = "sonnet"
 proposal = "sonnet"              # answers to your comments on a proposal
 memory = "sonnet"                # condensing a memory file that got too long
 
-# Other CLIs, experimental so far (manual, "Codex, OpenCode and agy"). To use one: take the # away, and go
-# on as in the guide "Add a CLI" (docs/guides/add-a-cli.md). The versions are the ones it was tried with.
+# Other CLIs (manual, "Codex, OpenCode and agy"). Codex and OpenCode are experimental so far. To use one: take the # away,
+# and go on as in the guide "Add a CLI" (docs/guides/add-a-cli.md). The versions are the ones it was tried with.
 # [cli.codex]
 # enabled = false                # turn it on here, or in the dashboard under Settings
 # version = "0.180.0"

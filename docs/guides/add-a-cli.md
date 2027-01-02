@@ -53,20 +53,23 @@ stop working.
 
 ## 4. Say which repos may use it
 
-Without more settings, a CLI that is on works on your public repos, in the place it has in the order:
+Without more settings, a CLI that is on works on your public repos, in the place it has in the order. agy, which is no longer
+experimental, then works on your private repos too:
 
 ```toml
 [cli]
 order = ["claude", "agy"]    # first choice first
 ```
 
-**A private repo has to name an experimental CLI**, because another company gets to see the code. In `repos.toml`:
+**A private repo has to name an experimental CLI** (Codex or OpenCode), because another company gets to see the code. In `repos.toml`:
 
 ```toml
-[repos."octo-owner/webapp"]
-cli = ["claude", "agy"]              # instead of the order above, for this repo
-cli_kinds = { research = ["agy"] }   # only for one kind of work
+[repo."octo-owner/webapp"]
+cli = ["claude", "codex"]              # instead of the order above, for this repo
+cli_kinds = { research = ["codex"] }   # only for one kind of work
 ```
+
+The same list keeps a CLI away: with `cli = ["claude"]`, agy never gets that repo's code.
 
 If its model is only good enough for some work, say so with [`work`](../reference/agent-clis.md#which-work-a-cli-gets).
 
