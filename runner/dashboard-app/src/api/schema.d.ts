@@ -81,7 +81,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Pause, stop everything, resume, start a run, update, clear a cooldown, burn the current Claude session, or refresh the Claude usage */
+        /** Pause, stop everything, resume, start a run, update, clear a cooldown, burn the current session of every CLI with a plan, or refresh the Claude usage */
         post: operations["runnerAction"];
         delete?: never;
         options?: never;
@@ -98,7 +98,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Turn one agent CLI on or off, pause, resume or test it, clear its cooldown, or ask for its usage */
+        /** Turn one agent CLI on or off, pause, resume or test it, clear its cooldown, burn its current session, or ask for its usage */
         post: operations["cliAction"];
         delete?: never;
         options?: never;
@@ -779,8 +779,10 @@ export interface components {
                  * @enum {string}
                  */
                 phase: "active" | "finishing";
-                /** @description When the Claude session resets, as an ISO 8601 time; null until the first task has reported it. */
+                /** @description When the last of these sessions resets, as an ISO 8601 time; null until each has reported it. */
                 until: string | null;
+                /** @description The labels of the CLIs whose sessions are burned. */
+                clis: string[];
             } | null;
             /** @description Whether burn-session would be accepted. */
             can_burn: boolean;
@@ -880,6 +882,17 @@ export interface components {
             } | null;
             /** @description What came of its last test on each runner. */
             tests: components["schemas"]["CliTest"][];
+            burn: {
+                /**
+                 * @description active: tasks run, whatever the pause and the window say. finishing: only the task that the usage limit cut off still runs, after the reset.
+                 * @enum {string}
+                 */
+                phase: "active" | "finishing";
+                /** @description When its session resets, as an ISO 8601 time; null until the first task has reported it. */
+                until: string | null;
+            } | null;
+            /** @description Whether burn would be accepted. */
+            can_burn: boolean;
         };
         Runner: {
             name: string;
@@ -1297,11 +1310,13 @@ export interface components {
             cost: number | null;
         };
         MetricsBurn: {
+            /** @description Whose session it was: its name for people. */
+            cli: string;
             start: string;
             /** @description null: it is still going. */
             end: string | null;
             tasks: number;
-            /** @description The 5-hour limit when it began, 0 to 1 */
+            /** @description The 5-hour limit when it began, 0 to 1. null for other CLIs than Claude, and if it isn't known */
             used_from: number | null;
             /** @description The same at its end */
             used_to: number | null;
@@ -1710,7 +1725,7 @@ export interface operations {
             header?: never;
             path: {
                 name: string;
-                action: "pause" | "resume" | "clear-cooldown" | "test" | "turn-on" | "turn-off" | "use-config" | "refresh-usage";
+                action: "pause" | "resume" | "clear-cooldown" | "test" | "turn-on" | "turn-off" | "use-config" | "refresh-usage" | "burn" | "stop-burn";
             };
             cookie?: never;
         };

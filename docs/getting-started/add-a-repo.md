@@ -27,7 +27,8 @@ File a **New project** issue. The repo you name decides who creates it:
 
 Why this is safe enough: the bot's token can create repos only in its own account and can't delete anything,
 and only issues you wrote (or relabelled `ready`) can trigger it. Repos in the bot's account need no
-`repos.toml` entry; they use the `[new_repos]` settings in `config.toml`. Their PRs are marked "untested" until
+`repos.toml` entry; they use the `[new_repos]` settings in `config.toml`, with `cli` for which
+[agent CLIs](../reference/agent-clis.md) work on them. They are private, so an experimental CLI has to be named there. Their PRs are marked "untested" until
 you add the repo to `repos.toml` with a `test_cmd`. Maintenance never runs on them.
 
 **Keeping one** (moving it to your account): sign in as octo-bot → the repo's Settings → Transfer ownership →

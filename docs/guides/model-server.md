@@ -24,7 +24,21 @@ task_timeout_min = 360
 4. [Say which repos may use it, and turn it on](add-a-cli.md#4-say-which-repos-may-use-it). A private repo has to name it here
    too.
 
-What is different from a CLI with a plan:
+## It works whenever it can
+
+A model of your own costs only electricity, so it doesn't wait for anything that is there to save a plan:
+
+- **A pause doesn't hold it.** It goes on with maintenance that is due and with issues that it is the first choice for. What
+  it opens then is reviewed by the other CLIs as usual, as open PRs are still finished during a pause.
+- The burn window, limits and reserve of other CLIs don't hold it, nor does a burn of their sessions.
+- With [more than one runner](more-runners.md), its work goes before the queue, as another runner can go on with that.
+- It has nothing to do when no maintenance is due and no issue is for it. To keep it busier, give it more
+  [`work`](../reference/agent-clis.md#which-work-a-cli-gets).
+
+To stop it: **Stop everything**, or pause it or turn it off under **Settings → Agent CLIs**. While it works on a repo, other
+runners take no task of that repo.
+
+## What is different from a CLI with a plan
 
 - **It gets only routine maintenance**, as a model at home is usually much smaller than the one of a plan. To have it do that
   work before the others, put it first in `[cli] order` or in the repo's `cli`. For more, or other work, set

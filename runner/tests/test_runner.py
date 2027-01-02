@@ -3199,7 +3199,7 @@ class DefaultBranchTests(unittest.TestCase):
         r.state_lock = lambda name, wait=True: contextlib.nullcontext(True)
         r.open_bot_prs = lambda repo: []
         r.proposal_cap = lambda: 0
-        r.routed = lambda task, now: True
+        r.routed = lambda task, now, only="": True
         r.default_branch = lambda repo: "main"
         r.mirror = self.fetch
         r.comment = mock.Mock()

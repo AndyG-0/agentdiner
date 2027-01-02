@@ -141,7 +141,7 @@ class Table(V1):
         setup = D.clis.routing.Setup("claude", work=("lint-fix",))
         with mock.patch.object(D.clis.routing, "setups", return_value={"claude": setup}):
             self.assertIn("some tasks may wait", self.dash.cli_note("claude"))
-        for path in ("/clis/nope/pause", "/clis/claude/burn"):
+        for path in ("/clis/nope/pause", "/clis/claude/boil"):
             self.assertEqual(self.ask("POST", path)[0], 404)
 
     def test_runners_are_added_ordered_and_removed(self) -> None:
@@ -398,7 +398,9 @@ class Runner(V1):
             for action in actions:
                 self.assertEqual(self.ask("POST", f"/runner/{action}")[0], 200, action)
                 if action == "burn-session":
-                    self.assertEqual(self.ask("GET", "/status")[1]["burn"], {"phase": "active", "until": None})
+                    self.assertEqual(
+                        self.ask("GET", "/status")[1]["burn"], {"phase": "active", "until": None, "clis": ["Claude"]}
+                    )
                     self.assertEqual(self.ask("POST", "/runner/burn-session")[0], 409)
 
     def test_activity(self) -> None:

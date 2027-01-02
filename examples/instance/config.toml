@@ -255,6 +255,9 @@ lookback_days = 14
 # The bot's classic `repo` token can create repos in its own account but cannot delete any.
 bot_namespace = true
 visibility = "private"
+# Which agent CLIs work on them, as `cli` in repos.toml. An experimental CLI must be named here, as these repos are
+# private: its provider then gets to see their code. Without this line: [cli] order.
+# cli = ["claude", "codex"]
 # Settings for repos in the bot's namespace (they don't need a repos.toml entry; maintenance never runs on them).
 allowed_tools = ["Bash(cd *)", "Bash(uv *)", "Bash(uvx *)", "Bash(.venv/bin/*)", "Bash(python3 *)", "Bash(npm ci)", "Bash(npm install *)", "Bash(npm run *)", "Bash(npm test *)", "Bash(npx *)"]
 test_cmd = ""   # unknown until scaffolded; such PRs are marked "untested". Add the repo to repos.toml once it has tests.

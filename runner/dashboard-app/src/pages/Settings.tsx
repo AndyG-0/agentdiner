@@ -4,7 +4,7 @@ import {useStatus, useTokens} from "../api/queries";
 import {Field, Note, Pending, Tone, nothing} from "../components/bits";
 import {Fix} from "../components/Fix";
 import {SafeLink} from "../components/SafeLink";
-import {Usage} from "../components/Usage";
+import {Burn, Usage} from "../components/Usage";
 import {useSend, useTitle} from "../lib/hooks";
 import {cliState, runnerName, runnerState, testState} from "../lib/labels";
 import {signOut} from "../lib/session";
@@ -35,7 +35,7 @@ export function Settings() {
 function Clis() {
   const query = useStatus();
   const {busy, said, send} = useSend();
-  const act = (name: string, action: "pause" | "resume" | "clear-cooldown" | "test" | "turn-on" | "turn-off" | "use-config") =>
+  const act = (name: string, action: "pause" | "resume" | "clear-cooldown" | "test" | "turn-on" | "turn-off" | "use-config" | "burn" | "stop-burn") =>
     void send(() => request("post", "/clis/{name}/{action}", {params: {name, action}}));
   /** A runner that is offline can keep its test waiting for hours. That doesn't hold up a new one for the others. */
   const testing = (c: Schemas["Cli"]) => c.tests.some((t) => t.state === "waiting"
@@ -68,6 +68,7 @@ function Clis() {
                     : <button type="button" disabled={busy} onClick={() => act(c.name, "pause")}>Pause {c.label}</button>}
                   {c.state === "cooldown" && <button type="button" disabled={busy}
                     onClick={() => act(c.name, "clear-cooldown")}>Clear cooldown</button>}
+                  <Burn cli={c} busy={busy} act={(action) => act(c.name, action)} />
                 </>}
                 <button type="button" disabled={busy} onClick={() => act(c.name, c.state === "off" ? "turn-on" : "turn-off")}>
                   Turn {c.label} {c.state === "off" ? "on" : "off"}

@@ -64,8 +64,8 @@ A CLI can also use another model for some work, with `models`: see [Which model 
 only that one cools down, and the next one on the list continues from the commits made so far. Other failures don't move a
 task to another CLI. To hold one CLI back for a while, use **Pause** under **Settings → Agent CLIs** in the
 dashboard, or create `state/pause-<name>`; delete the file to go on. Its current task finishes first. A CLI without a
-`window` may work at any time. [Burning a session](../guides/pausing.md#burning-one-session) is about Claude's session, so only Claude runs
-during one.
+`window` may work at any time. [Burning a session](../guides/pausing.md#burning-one-session) is per CLI: one
+that is burned gets tasks first.
 
 **In the dashboard**, **Settings** lists the CLIs in the order they get tasks, each with its login, model, version, limits
 and what holds it back. The order, logins and models are only changed in the files. With several CLIs, the current task

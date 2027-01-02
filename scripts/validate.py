@@ -156,6 +156,8 @@ def check_config() -> dict:
     nr = cfg.get("new_repos", {})
     if nr.get("visibility", "private") != "private":
         err("config.toml", "[new_repos] visibility must be private")
+    for problem in routing.check_new_repos(cfg):
+        err("config.toml", problem)
     if "allowed_tools" in nr:
         check_rules("config.toml [new_repos]", nr["allowed_tools"])
     fu = cfg.get("followup", {})

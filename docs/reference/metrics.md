@@ -48,7 +48,7 @@ The dashboard's **Metrics** page (the chart icon at the top) shows the last 7, 3
 | `run_hosts` | One address that a run asked for: host, port, whether its list had it, how many times, and how many of those failed |
 | `causes` | Why the runner refused what a task made, or couldn't clone its repo |
 | `limits` | How much of a usage limit was used, each time a run reported a change |
-| `burns` | One [session burn](../guides/pausing.md#burning-one-session) |
+| `burns`, `burn_clis` | One [session burn](../guides/pausing.md#burning-one-session); and whose session it was, if not Claude's |
 | `prs`, `proposals` | One PR of the bot, or one task it proposed, and how it ended. The runner reads them from GitHub and the task list at most once an hour: all of them the first time, then those that changed. |
 
 - The first run with this version reads the older runs from `logs/` and `RUN_LOG.md`. Limits are there for the last 30

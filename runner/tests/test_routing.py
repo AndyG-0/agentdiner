@@ -246,6 +246,14 @@ class Config(unittest.TestCase):
         for entry in ({"cli": ["nope"]}, {"cli_kinds": {"cooking": "claude"}}, {"review": {"who": "claude"}}):
             self.assertEqual(len(check(entry)), 1, entry)
 
+    def test_new_repos(self) -> None:
+        def check(cli: object) -> list[str]:
+            with mock.patch.dict(clis.CLIS, CLIS, clear=True):
+                return routing.check_new_repos(config(new_repos={"cli": cli}))
+
+        self.assertEqual(check(["claude", "other"]), [])
+        self.assertEqual(len(check(["nope"])), 1)
+
     def test_the_example(self) -> None:
         text = (test_burn.ROOT / "examples/instance/config.toml").read_text()
         self.assertEqual(routing.setups(tomllib.loads(text))["claude"].window["hours"], 48)
@@ -288,6 +296,112 @@ class Several(test_burn.Burn):
         self.assertEqual(self.logins(), ["claude"])
         cmd = self.calls[0]["cmd"]
         self.assertEqual(cmd[cmd.index("--model") + 1], "claude-model")
+
+    def burn_of(self, cli: str) -> dict | None:
+        return self.r.read_json(R.cli_file(R.BURN_FILE, cli), None)
+
+    def burn_on(self, cli: str) -> None:
+        record = {"id": f"b-{cli}", "asked_at": self.now.isoformat(), "phase": "active", "resets_at": None}
+        R.change_burn(self.r.state, lambda old: record, cli)
+
+    def test_a_burn_while_paused_is_for_its_own_cli(self) -> None:
+        (self.r.home / "PAUSE").write_text("")
+        self.add()
+        self.r.run_loop()
+        self.assertEqual(self.logins(), [])
+        self.burn_on("third")
+        self.r.run_loop()
+        self.assertEqual(self.logins(), ["third"])
+        self.assertEqual([self.r.cli_level(c, self.now) for c in ("claude", "third")], [0, 3])
+        self.add(labels="code,ready,cli:claude")
+        self.r.run_loop()
+        self.assertEqual(self.logins(), ["third"])
+
+    def test_burned_sessions_go_first_and_each_has_its_own_end(self) -> None:
+        self.burn_on("third")
+        self.add()
+        self.r.run_loop()
+        self.assertEqual(self.logins(), ["third"])  # Claude comes first in the order
+        ends = (self.burn_of("third") or {})["resets_at"]
+        self.assertEqual(R.parse_time(ends), self.reset)
+        self.burn_on("claude")
+        self.assertEqual(sorted(self.r.burning(self.now)), ["claude", "third"])
+        self.now = self.reset + dt.timedelta(minutes=1)
+        self.assertEqual(self.r.burning(self.now), ["claude"])
+
+    def test_the_reserve_ends_only_its_own_burn(self) -> None:
+        self.burn_on("claude")
+        self.burn_on("third")
+        with mock.patch.object(
+            self.r, "reserve_of", side_effect=lambda c, now: "weekly usage 90%" if c == "third" else ""
+        ):
+            self.r.choose_task()
+        self.assertEqual([bool(self.burn_of(c)) for c in ("claude", "third")], [True, False])
+
+    def test_the_burn_that_cut_a_task_off_finishes_it(self) -> None:
+        self.burn_on("third")
+        self.does = self.half_done
+        self.add()
+        self.r.run_loop()
+        rec = self.burn_of("third") or {}
+        self.assertEqual((rec["phase"], rec["resume"]["cli"]), ("finishing", "third"))
+        self.assertEqual(self.logins(), ["third"])  # Claude is free, but doesn't start it again
+        self.now = self.reset + dt.timedelta(minutes=1)
+        self.does = self.asks
+        self.r.run_loop()
+        self.assertEqual(self.logins(), ["third", "third"])
+        self.assertEqual(self.calls[1]["flag"], "--resume")
+        self.assertIsNone(self.burn_of("third"))
+
+    def test_a_burn_of_one_that_keeps_no_session_ends_at_its_limit(self) -> None:
+        with mock.patch.object(Third, "can", Third.can - {"resume"}):
+            self.burn_on("third")
+            self.does = self.half_done
+            self.add(labels="code,ready,cli:third")
+            self.r.run_loop()
+        self.assertIsNone(self.calls[0]["flag"])
+        self.assertIsNone(self.burn_of("third"))
+
+    def own_server(self) -> None:
+        """Third works with the owner's own model server, and does only lint-fix without being asked by name."""
+        self.r.cfg["cli"]["third"].update(
+            auth="none", server={"url": "http://model.example.lan:1/v1"}, work=["lint-fix"]
+        )
+        for patch in (
+            mock.patch.object(Third, "problem", return_value=None),
+            mock.patch.object(clis.server, "write"),
+            mock.patch.object(self.r, "server_taken", return_value=False),
+        ):
+            patch.start()
+            self.addCleanup(patch.stop)
+
+    def test_the_own_server_works_during_a_pause(self) -> None:
+        self.own_server()
+        self.add()
+        mine = self.add(labels="code,ready,cli:third")
+        (self.r.home / "PAUSE").write_text("mode: stop\n")
+        self.assertIsNone(self.r.choose_task())
+        (self.r.home / "PAUSE").write_text("")
+        task = self.r.choose_task()
+        assert task is not None
+        self.assertEqual((task.cli, task.issue["number"]), ("third", mine))
+        self.burn_on("claude")
+        self.assertEqual(self.r.cli_level("third", self.now), 3)  # nor does another CLI's burn hold it
+
+    def test_the_own_server_has_work_first_if_others_go_on(self) -> None:
+        self.own_server()
+        self.add(labels="code,ready,cli:third")
+        self.add()
+        for others, wanted in ((False, "claude"), (True, "third")):
+            with self.subTest(others=others), mock.patch.object(self.r, "others_work", return_value=others):
+                task = self.r.choose_task()
+                self.assertEqual(task and task.cli, wanted)
+
+    def test_the_own_server_takes_maintenance_that_it_may_do(self) -> None:
+        self.own_server()
+        with mock.patch.object(self.r, "pick_maintenance", return_value=None) as pick:
+            self.assertIsNone(self.r.pick_own_server(self.now))
+        pick.assert_called_once_with(self.now, cli="third")
 
     def test_a_cooldown_or_pause_moves_the_work(self) -> None:
         self.cool("claude")

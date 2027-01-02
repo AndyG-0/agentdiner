@@ -120,7 +120,7 @@ describe("signed in", () => {
     const server = serve({
       "GET /status": status({mode: "paused", paused: "PAUSE", local_pause: true, can_burn: true}),
       "POST /runner/burn-session": () => {
-        server.routes["GET /status"] = status({paused: "PAUSE", local_pause: true, burn: {phase: "active", until}});
+        server.routes["GET /status"] = status({paused: "PAUSE", local_pause: true, burn: {phase: "active", until, clis: ["Claude"]}});
         return {data: {message: "Burning this session."}};
       },
       "POST /runner/stop-burn": {message: "Session burn stopped."},
@@ -131,6 +131,41 @@ describe("signed in", () => {
     expect(screen.queryByRole("button", {name: "Burn this session"})).toBeNull();
     await userEvent.click(await button("Stop burn"));
     expect(await screen.findByText("Session burn stopped.")).toBeTruthy();
+  });
+
+  test("one CLI's session can be burned, or all of them", async () => {
+    const paused = {mode: "paused" as const, paused: "PAUSE", local_pause: true}, until = new Date(Date.now() + 3_600_000).toISOString();
+    const claude = cli({can_burn: true}), agy = cli({name: "agy", label: "Antigravity", refresh: "free", can_burn: true});
+    const burned = {phase: "active" as const, until};
+    const server = serve({
+      "GET /status": status({...paused, can_burn: true, clis: [claude, agy]}),
+      "POST /clis/agy/burn": () => {
+        server.routes["GET /status"] = status({...paused, can_burn: true, burn: {...burned, clis: ["Antigravity"]}, clis: [claude, {...agy, burn: burned, can_burn: false}]});
+        return {data: {message: "Burning the Antigravity session."}};
+      },
+      "POST /runner/burn-session": () => {
+        server.routes["GET /status"] = status({...paused, burn: {...burned, clis: ["Claude", "Antigravity"]},
+          clis: [{...claude, burn: burned, can_burn: false}, {...agy, burn: burned, can_burn: false}]});
+        return {data: {message: "Burning both."}};
+      },
+      "POST /clis/agy/stop-burn": {message: "Stopped that one."},
+    });
+    open("#/");
+    expect(await button("Burn all sessions")).toBeTruthy();
+    await userEvent.click(await button("Burn the Antigravity session"));
+    expect(await button("Stop the Antigravity burn")).toBeTruthy();
+    expect(await button("Stop burn")).toBeTruthy();
+    await userEvent.click(await button("Burn this session"));
+    expect(await button("Stop all burns")).toBeTruthy();
+    await userEvent.click(await button("Stop the Antigravity burn"));
+    expect(await screen.findByText("Stopped that one.")).toBeTruthy();
+  });
+
+  test("a pause says that your own model server keeps working", async () => {
+    serve({"GET /status": status({mode: "paused", paused: "PAUSE", local_pause: true,
+      clis: [cli(), cli({name: "opencode", label: "OpenCode", auth: "none", refresh: "none"})]})});
+    open("#/");
+    expect(await screen.findByText(/OpenCode keeps working/)).toBeTruthy();
   });
 
   test("Stop everything also holds open PRs", async () => {
@@ -209,14 +244,14 @@ describe("signed in", () => {
     const form = open("#/new");
     expect(await button("Run now despite the pause")).toBeTruthy();
     form.unmount();
-    server.routes["GET /status"] = status({...paused, burn: {phase: "active", until: new Date(Date.now() + 3_600_000).toISOString()}});
+    server.routes["GET /status"] = status({...paused, burn: {phase: "active", until: new Date(Date.now() + 3_600_000).toISOString(), clis: ["Claude"]}});
     open("#/task/5");
     expect(await button("Run now")).toBeTruthy();
   });
 
   test("a burn waits for the reset to finish its last task", async () => {
     const until = new Date(Date.now() + 3_600_000).toISOString();
-    serve({"GET /status": status({mode: "cooldown", cooldown: {cli: "Claude", until, reason: "session usage limit"}, burn: {phase: "finishing", until}})});
+    serve({"GET /status": status({mode: "cooldown", cooldown: {cli: "Claude", until, reason: "session usage limit"}, burn: {phase: "finishing", until, clis: ["Claude"]}})});
     open("#/");
     expect(await screen.findByRole("heading", {name: "Finishing one task after the reset"})).toBeTruthy();
   });
