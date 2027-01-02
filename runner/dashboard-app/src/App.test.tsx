@@ -141,6 +141,16 @@ describe("signed in", () => {
     expect(await screen.findByText("The automatic fix is queued.")).toBeTruthy();
   });
 
+  test("a PR lists its runs, with the CLI and the model", async () => {
+    const run = (label: string, model: string) => ({label, model, cli: "codex", runner: "local", at: "2026-01-05T10:00:00Z", outcome: "review", minutes: 5,
+      has_log: false, log: null, link: "", needs_you: false});
+    serve({"GET /status": status({clis: [cli(), cli({name: "codex", label: "Codex"})]}),
+      "GET /prs/me/app/7": pr({runs: [run("review me/app#7", "gpt-y"), run("Fix it", "gpt-x")]})});
+    open("#/pr/me/app/7");
+    expect(await screen.findByText("Codex · gpt-x")).toBeTruthy();
+    expect(screen.getByText("Codex · gpt-y")).toBeTruthy();
+  });
+
   test("PRs you haven't opened are marked", async () => {
     const listed = (number: number, seen: Schemas["PrSeen"]): Schemas["Pr"] => ({key: `me/app#${number}`, repo: "me/app", number, seen,
       url: `https://github.com/me/app/pull/${number}`, title: `PR ${number}`, effort: "bug", group: "ready", risk: "low", summary: "",
@@ -203,7 +213,7 @@ describe("signed in", () => {
     let asked = 0;
     const server = serve({
       "GET /status": status({mode: "working", task: {id: "a", task_kind: "issue", effort: "maintenance", label: "me/app#5", repo: "me/app", url: "#/task/5",
-        started: new Date().toISOString(), log, cli: "claude", runner: "local"}}),
+        started: new Date().toISOString(), log, cli: "claude", model: "opus", runner: "local"}}),
       [`GET /runs/${log}/activity`]: () => ({data: {id: "x", offset: ++asked, fresh: false, cut: false, items: [line(`step ${asked}`)]}}),
     });
     open("#/");
@@ -416,7 +426,7 @@ describe("signed in", () => {
     const timeline = [say("c1", 1, "You", "Why two?"), say("c2", 5, "You", "Still there?")];
     const chat = {enabled: true, state: "waiting" as const, log: "", wait: "", offer: "" as const, start: ""};
     const some = {status: "review" as const, actions: ["queue" as const, "run_now" as const, "comment" as const], timeline, runs: [
-      {at: "2026-01-05T10:03:00+00:00", label: "First run", outcome: "report", minutes: 2, has_log: true, log: "2026-01-05/i5-1", link: null, needs_you: false, cli: "claude", runner: "local"}]};
+      {at: "2026-01-05T10:03:00+00:00", label: "First run", outcome: "report", minutes: 2, has_log: true, log: "2026-01-05/i5-1", link: null, needs_you: false, cli: "claude", model: "opus", runner: "local"}]};
     const server = serve({"GET /status": status(), "GET /tasks/5": detail({...some, chat: {...chat, wait: "Everything is paused: lunch."}}),
       "POST /tasks/5/actions": {number: 5, message: "Queued to run now."},
       "GET /runs/2026-01-05/c5-1/activity": {id: "a", offset: 1, cut: false, fresh: true, items: [{at: null, kind: "text", text: "Reading app.py", tool: ""}]}});
@@ -695,10 +705,10 @@ describe("signed in", () => {
   });
 
   test("Home shows what each runner works on, and which did a task", async () => {
-    const at = {number: 7, effort: "bug" as const, url: "#/task/7", repo: "me/app", started: new Date().toISOString(), cli: "", runner: "big-pc"};
+    const at = {number: 7, effort: "bug" as const, url: "#/task/7", repo: "me/app", started: new Date().toISOString(), cli: "", model: "", runner: "big-pc"};
     const big = runner({name: "big-pc", state: "working", task: {...at, id: "i7", task_kind: "code", label: "#7 Speed it up", log: "2026-01-05/i7"}});
     const recent = [{id: "i1", task_kind: "code", effort: "bug" as const, label: "Fix it", repo: "me/app", url: "", log: "2026-01-05/i1",
-      at: "2026-01-05T10:00:00Z", kind: "task_finished" as const, outcome: "review", minutes: 5, link: "", has_log: false, needs_you: false, cli: "", runner: "local"}];
+      at: "2026-01-05T10:00:00Z", kind: "task_finished" as const, outcome: "review", minutes: 5, link: "", has_log: false, needs_you: false, cli: "", model: "", runner: "local"}];
     serve({"GET /status": status({runners: [big, runner()], recent})});
     open("#/");
     expect(await screen.findByRole("heading", {name: "Working on big-pc"})).toBeTruthy();
@@ -720,17 +730,17 @@ describe("signed in", () => {
     expect(server.posts().at(-1)?.body).toEqual({action: "set_runner", runner: "local"});
   });
 
-  test("Home names the CLI only if there are several", async () => {
+  test("Home names the CLI and the model, also if there is only one CLI", async () => {
     const recent = [{id: "i1", task_kind: "code", effort: "bug" as const, label: "Fix it", repo: "me/app", url: "", log: "2026-01-05/i1",
-      at: "2026-01-05T10:00:00Z", kind: "task_finished" as const, outcome: "review", minutes: 5, link: "", has_log: false, needs_you: false, cli: "codex", runner: "local"}];
+      at: "2026-01-05T10:00:00Z", kind: "task_finished" as const, outcome: "review", minutes: 5, link: "", has_log: false, needs_you: false, cli: "codex", model: "gpt-x", runner: "local"}];
     const server = serve({"GET /status": status({recent, clis: [cli(), cli({name: "codex", label: "Codex"})]})});
     const first = open("#/");
-    expect(await screen.findByText("Codex")).toBeTruthy();
+    expect(await screen.findByText("Codex · gpt-x")).toBeTruthy();
     first.unmount();
     server.routes["GET /status"] = status({recent, mode: "cooldown", cooldown: {cli: "Claude", until: "", reason: "paused"}, clis: [cli({state: "paused"})]});
     open("#/");
     expect(await screen.findByText("Claude is paused")).toBeTruthy();
-    expect(screen.queryByText("codex")).toBeNull();
+    expect(screen.getByText("codex · gpt-x")).toBeTruthy();
     expect(screen.queryByRole("button", {name: "Clear cooldown"})).toBeNull();
   });
 

@@ -41,9 +41,9 @@ the rules under [Labels](tasks.md#labels) apply unchanged.
 | Tasks | Search, and filter by status, repo and type. In sections: what needs you, what runs, the queue in the order it runs, results to review, and what isn't queued. Finished tasks are there when you filter for them. |
 | Proposals | Queue or close several at once. Medium and high risk are marked. |
 | New task | The same forms as on GitHub. **Queue** adds `ready`; **Run now** adds `run-now` too and starts a run, [even during a pause](pausing.md#run-one-task-during-a-pause). For a code task you also choose the kind of work, which adds the label `bug`, `security` or `chore` (a feature needs none). **Model** adds `model:opus` or `model:sonnet`. |
-| A task | [Talk with the agent](#talking-about-a-task), see each run and its activity, **Continue** (a new `ready`), **Run now** ([even during a pause](pausing.md#run-one-task-during-a-pause)), edit, close, reopen, allow workflow changes, choose the model (both under **More**), and approve a held commit. |
+| A task | [Talk with the agent](#talking-about-a-task), see each run with its CLI, model and activity, **Continue** (a new `ready`), **Run now** ([even during a pause](pausing.md#run-one-task-during-a-pause)), edit, close, reopen, allow workflow changes, choose the model (both under **More**), and approve a held commit. |
 | PRs | See the bot's open PRs: which need you, which are ready, and which are still being tested. A dot marks those you haven't opened, here and on Home; **Updated** means new commits since you did. |
-| A PR | See the risk, checks, review, files and comments, and open the preview. **Comment**, **Hold** (adds `cq:hold`) and **Merge**. Diffs are read on GitHub. |
+| A PR | See the risk, checks, review, files and comments, which CLI and model each run on it used, and open the preview. **Comment**, **Hold** (adds `cq:hold`) and **Merge**. Diffs are read on GitHub. |
 
 - Tasks, runs and PRs are marked with the sort of work: standards uplift, security fix, bug fix, feature, maintenance,
   research, plan, new project or release. A code task without a type label counts as a feature.

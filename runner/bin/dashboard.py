@@ -77,6 +77,7 @@ SESSION_DAYS = 30
 LOGIN_TRIES, LOGIN_WINDOW_S = 5, 900
 EXIT_CONFIG = 78  # the unit doesn't restart on this: a missing password or address needs a person
 
+RUN_FIELDS = ("at", "label", "outcome", "minutes", "has_log", "log", "link", "needs_you", "cli", "model", "runner")
 LOG_ID = re.compile(r"\d{4}-\d{2}-\d{2}/[A-Za-z0-9][A-Za-z0-9._-]{0,150}")
 MORE_SECRETS = re.compile(
     r"-----BEGIN [A-Z ]*PRIVATE KEY-----.*?(?:-----END [A-Z ]*PRIVATE KEY-----|\Z)"
@@ -392,7 +393,8 @@ class Dashboard:
                 event.setdefault("effort", "")  # events from before there was one
                 event.setdefault("cli", "")
                 event.setdefault("runner", "")
-                event.pop("used", None)  # model and tokens: only for comparing models in the file
+                used = event.pop("used", None) or {}  # with its tokens: only for comparing models in the file
+                event.setdefault("model", str(used.get("model") or ""))  # older events have it only there
                 event["has_log"] = self.log_path(str(event.get("log"))) is not None
                 event["needs_you"] = str(event.get("outcome")).startswith(("blocked", "gave up", "runner-error"))
                 out.append(event)
@@ -488,13 +490,7 @@ class Dashboard:
             20, lambda e: bool(mine.match(str(e.get("id")))) or e.get("url") in links or e.get("link") in links
         )
         shown = mask(view)
-        shown["runs"] = [
-            {
-                k: mask(e.get(k))
-                for k in ("at", "label", "outcome", "minutes", "has_log", "log", "link", "needs_you", "cli", "runner")
-            }
-            for e in runs
-        ]
+        shown["runs"] = [{k: mask(e.get(k)) for k in RUN_FIELDS} for e in runs]
         # Saving a masked text would destroy the original.
         shown["masked"] = (shown["title"], shown["body"]) != (view["title"], view["body"])
         if shown["masked"]:
@@ -561,7 +557,13 @@ class Dashboard:
     def pr(self, desk: T.Desk, repo: str, number: int) -> dict:
         view = desk.pr(repo, number)
         waiting = self.pr_waits(view, view.pop("todo", None) or {}, dt.datetime.now(dt.UTC))
-        return {**mask(view), "waiting": mask(waiting), "preview": self.preview_link(view["key"])}
+        runs = self.events(20, lambda e: view["url"] in (e.get("url"), e.get("link")))
+        return {
+            **mask(view),
+            "waiting": mask(waiting),
+            "preview": self.preview_link(view["key"]),
+            "runs": [{k: mask(e.get(k)) for k in RUN_FIELDS} for e in runs],
+        }
 
     def pr_waits(self, pr: dict, todo: dict, now: dt.datetime) -> str:
         """What this PR still waits for, and why it doesn't happen yet. `todo` is from Runner.sync_confidence()."""
@@ -972,7 +974,7 @@ class Dashboard:
                     "reason": away if known == "problem" else "",
                     "seen": dt.datetime.fromtimestamp(at, dt.UTC).isoformat() if at else "",
                     # also while it is away: the task goes on if it is soon back
-                    "task": working and task and {"effort": "", "cli": "", "runner": name, **task} or None,
+                    "task": working and task and {"effort": "", "cli": "", "model": "", "runner": name, **task} or None,
                     "problems": self.probe.problems(name),
                 }
             )
@@ -1075,7 +1077,7 @@ class Dashboard:
                 "at": ui.get("at"),
                 "synced_at": ui.get("synced_at"),
                 "mode": mode,
-                "task": task and {"effort": "", "cli": "", "runner": "", **task},
+                "task": task and {"effort": "", "cli": "", "model": "", "runner": "", **task},
                 "crashed": bool(run and not running),
                 "paused": paused,
                 "stopped": self.probe.stopped(now) is not None,

@@ -1134,14 +1134,16 @@ def review_body(
     private_link: str = "",
     dismissed: list[dict] | None = None,
     settled: list[dict] | None = None,
+    by: str = "",
 ) -> str:
     """The PR review the runner posts for the reviewer's findings, and the earlier ones it settled. On a public repo,
-    security findings show only their severity: the details go to the private queue repo."""
+    security findings show only their severity: the details go to the private queue repo. `by`: from made_by()."""
     lines = [
         MARKER,
         f"### Independent review of `{sha[:7]}`",
         "",
-        "A separate Claude run read the issue, the diff and the repo's rules, with no part in writing the change.",
+        f"A separate run{f' of {by}' if by else ''} read the issue, the diff and the repo's rules, with no part in "
+        "writing the change.",
     ]
     hidden = 0
     for sev in REVIEW_SEVERITIES:
@@ -4279,6 +4281,7 @@ class Followups:
 
 class Runner:
     lane = LOCAL_LANE
+    shown: dict | None = None  # the task that the dashboard shows as running, from task_started()
     app = APP_DIR  # code, prompts and container files: only ever from here, never from the instance
     app_repos: frozenset[str] = frozenset()  # the app's GitHub repos, in lower case (load_config)
 
@@ -6091,6 +6094,15 @@ class Runner:
             or clis.routing.model(self.setup(name), task.kind, item)
         )
 
+    def made_by(self, task: Task) -> str:
+        """The CLI and the model of a task's agent run, for people to read. "" before there was one."""
+        return f"{load_clis().get(task.cli).label} (`{task.model}`)" if task.model else ""
+
+    def signed(self, task: Task) -> str:
+        """The last line of a PR comment: who did the work."""
+        by = self.made_by(task)
+        return f"\n\n_Done by {by}._" if by else ""
+
     def continue_requested(self, issue: dict) -> dt.datetime | None:
         """When the owner asked for more work on an issue in `review` or `blocked`, by adding `ready` after that label;
         else None. An older `ready` doesn't count: it was added during the run that has ended since."""
@@ -7735,6 +7747,8 @@ class Runner:
         (cfgdir / "system.md").write_text(system)
         (logdir / "prompt.md").write_text(system + "\n\n---\n\n" + prompt)
         task.model = self.model_for(task)
+        if self.shown and self.shown["id"] == task.id:
+            self.ui(task={**self.shown, "cli": task.cli, "model": task.model})
         # A task that may have to go on in a later session gets a CLI home of its own, to keep its transcript from.
         home, session = self.work / task.id / "home", ""
         where = self.local if task.kind == "memory" else self.executor  # that one is about a file, not commits
@@ -8472,8 +8486,9 @@ class Runner:
         if issue:  # "Closes #N" would point at issue N of the target repo, not the queue issue
             pr_body = neutralize_closing_refs(pr_body, issue["number"], self.queue_repo, self.tasks.ref)
         src = self.tasks.source(issue["number"]) if issue else f"maintenance `{task.item.id}`"
+        by = f", made by {self.made_by(task)}" if task.model else ""
         pr_body += (
-            f"\n\n---\n{MARKER}\nOpened by agentdiner from {src}. Tests: {TESTED[tests_ok]}. "
+            f"\n\n---\n{MARKER}\nOpened by agentdiner from {src}{by}. Tests: {TESTED[tests_ok]}. "
             f"Commits: {commits}. @{self.owner}, please review."
         )
         pr_body = startup_note(files) + test_plan_section(result.get("test_plan")) + "## What changed\n\n" + pr_body
@@ -9083,7 +9098,9 @@ class Runner:
         ref, commits, files = self.collect_agent_branch(task, mirror, clone, branch, default, base=old)
         if commits == 0:  # findings it refused: the next review judges the reasons, on this same commit
             answers = self.answer_review(task, result)
-            self.pr_comment(repo, number, (reply or "I looked at this and found no change to make.") + answers)
+            self.pr_comment(
+                repo, number, (reply or "I looked at this and found no change to make.") + answers + self.signed(task)
+            )
             self.note_on_issue(task, "No code change for your comment.")
             if task.issue:
                 self.set_state(task.issue, "review")
@@ -9141,6 +9158,7 @@ class Runner:
             "review": "the review findings",
             "coverage": "the coverage drop",
         }
+        done = self.signed(task)
         extra = startup_note(files)
         if result.get("test_plan"):
             extra += test_plan_section(result["test_plan"]).replace("## How to test this", "### Updated test plan", 1)
@@ -9165,7 +9183,7 @@ class Runner:
                 summary,
                 tests_ok,
                 old,
-                f"{pushed} You approved the workflow change on {self.tasks.ref(task.issue['number'])}.{extra}",
+                f"{pushed} You approved the workflow change on {self.tasks.ref(task.issue['number'])}.{extra}{done}",
             )
             if out[0] == "workflow-review":
                 answers = self.answer_review(task, result)
@@ -9174,7 +9192,7 @@ class Runner:
                     number,
                     f"@{self.owner} I have {commits} commit(s) for this PR that change "
                     "`.github/workflows/`, so they are **not pushed yet**. Review the diff and add "
-                    f"`{APPROVE_WORKFLOWS}` on {self.tasks.ref(task.issue['number'])}.\n\n{reply}{answers}",
+                    f"`{APPROVE_WORKFLOWS}` on {self.tasks.ref(task.issue['number'])}.\n\n{reply}{answers}{done}",
                 )
             return out
         answers = ""
@@ -9187,7 +9205,7 @@ class Runner:
         self.publish(task, mirror, ref, branch, default, tests_ok, after_push)
         if held:  # this push went past the held commit
             self.drop_held(held[0], repo)
-        self.pr_comment(repo, number, f"{pushed}\n\n{reply}{answers}{extra}")
+        self.pr_comment(repo, number, f"{pushed}\n\n{reply}{answers}{extra}{done}")
         if {"asked", "feedback"} & set(task.reasons):
             self.request_review(repo, pr["url"])
         self.note_on_issue(task, f"I pushed {commits} commit(s) to the PR for your comment.")
@@ -9211,7 +9229,7 @@ class Runner:
             task.repo,
             task.pr["number"],
             f"@{self.owner} {msg}\n\nLogs: `{logdir}` on the server. "
-            "Reply on this PR with guidance and I'll try again.",
+            f"Reply on this PR with guidance and I'll try again.{self.signed(task)}",
         )
         self.note_on_issue(task, "I couldn't finish acting on your comment.")
         if task.issue:
@@ -9446,7 +9464,7 @@ class Runner:
         if hide and secret:
             private_link = self.post_private_findings(task, secret, head)
         if findings or dismissed or settled:
-            body = review_body(findings, head, hide, private_link, dismissed, settled)
+            body = review_body(findings, head, hide, private_link, dismissed, settled, self.made_by(task))
             self.gh_write(
                 f"review on {key}",
                 "api",
@@ -12680,6 +12698,7 @@ class Runner:
             "url": url,
             "effort": effort,
             "cli": task.cli,
+            "model": task.model,
             "runner": LOCAL_LANE if task.kind == "memory" or task.kind in NO_AGENT else self.lane,
         }
 
@@ -12693,6 +12712,7 @@ class Runner:
         except Exception as e:  # noqa: BLE001
             log.warning("dashboard task info failed: %s", str(e)[-300:])
             return
+        self.shown = info
         self.ui(task=info)
         self.emit("task_started", **info)
 

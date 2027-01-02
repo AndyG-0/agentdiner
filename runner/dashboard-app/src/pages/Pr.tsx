@@ -5,6 +5,7 @@ import {type Schemas, request} from "../api/client";
 import {usePr} from "../api/queries";
 import {Count, Effort, Note, Pending, Risk, Tone, nothing} from "../components/bits";
 import {CommentForm} from "../components/CommentForm";
+import {RunItem} from "../components/items";
 import {Markdown} from "../components/Markdown";
 import {SafeLink} from "../components/SafeLink";
 import {useSend, useTitle, useVisible} from "../lib/hooks";
@@ -103,6 +104,11 @@ export function PrPage({owner, repo, n}: {owner: string; repo: string; n: number
           {!p.rows?.length && <li className="empty">No checks yet.</li>}
         </ul>
       </section>
+
+      {p.runs.length > 0 && <section className="card">
+        <h2>Runs <Count n={p.runs.length} /></h2>
+        <ul className="list">{p.runs.map((r, i) => <RunItem key={r.log ?? i} run={r} effort={p.effort || undefined} />)}</ul>
+      </section>}
 
       {findings.length > 0 && <section className="card">
         <h2>Review findings <Count n={findings.length} /></h2>

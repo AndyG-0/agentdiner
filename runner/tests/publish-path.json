@@ -45,7 +45,7 @@
     "--body-file",
     "-",
     {
-     "input": "## How to test this\n\n1. Open the page\n\n## What changed\n\nChanged a.py. Closes #12.\n\n---\n<!-- agentdiner -->\nOpened by agentdiner from maintenance `lint-fix`. Tests: passed in a clean re-run. Commits: 1. @octo-owner, please review."
+     "input": "## How to test this\n\n1. Open the page\n\n## What changed\n\nChanged a.py. Closes #12.\n\n---\n<!-- agentdiner -->\nOpened by agentdiner from maintenance `lint-fix`, made by Claude (`some-model`). Tests: passed in a clean re-run. Commits: 1. @octo-owner, please review."
     }
    ],
    [
@@ -128,7 +128,7 @@
     "--body-file",
     "-",
     {
-     "input": "## How to test this\n\n1. Open the page\n\n## What changed\n\nChanged a.py. Closes #12.\n\n---\n<!-- agentdiner -->\nOpened by agentdiner from maintenance `lint-fix`. Tests: **untested** (no test_cmd in repos.toml). Commits: 1. @octo-owner, please review."
+     "input": "## How to test this\n\n1. Open the page\n\n## What changed\n\nChanged a.py. Closes #12.\n\n---\n<!-- agentdiner -->\nOpened by agentdiner from maintenance `lint-fix`, made by Claude (`some-model`). Tests: **untested** (no test_cmd in repos.toml). Commits: 1. @octo-owner, please review."
     }
    ],
    [
@@ -211,7 +211,7 @@
     "--body-file",
     "-",
     {
-     "input": "## How to test this\n\n1. Open the page\n\n## What changed\n\nChanged a.py. Closes #12.\n\n---\n<!-- agentdiner -->\nOpened by agentdiner from maintenance `lint-fix`. Tests: passed in a clean re-run. Commits: 1. @octo-owner, please review."
+     "input": "## How to test this\n\n1. Open the page\n\n## What changed\n\nChanged a.py. Closes #12.\n\n---\n<!-- agentdiner -->\nOpened by agentdiner from maintenance `lint-fix`, made by Claude (`some-model`). Tests: passed in a clean re-run. Commits: 1. @octo-owner, please review."
     }
    ],
    [
@@ -548,7 +548,7 @@
     "--body-file",
     "-",
     {
-     "input": "## How to test this\n\n1. Open the page\n\n## What changed\n\nChanged a.py. Queue issue: octo-owner/queue#12.\n\n---\n<!-- agentdiner -->\nOpened by agentdiner from octo-owner/queue#12. Tests: passed in a clean re-run. Commits: 1. @octo-owner, please review."
+     "input": "## How to test this\n\n1. Open the page\n\n## What changed\n\nChanged a.py. Queue issue: octo-owner/queue#12.\n\n---\n<!-- agentdiner -->\nOpened by agentdiner from octo-owner/queue#12, made by Claude (`some-model`). Tests: passed in a clean re-run. Commits: 1. @octo-owner, please review."
     }
    ],
    [
@@ -646,7 +646,7 @@
     "--body-file",
     "-",
     {
-     "input": "## How to test this\n\n1. Open the page\n\n## What changed\n\nChanged a.py. Queue issue: octo-owner/queue#12.\n\n---\n<!-- agentdiner -->\nOpened by agentdiner from octo-owner/queue#12. Tests: **untested** (no test_cmd in repos.toml). Commits: 1. @octo-owner, please review."
+     "input": "## How to test this\n\n1. Open the page\n\n## What changed\n\nChanged a.py. Queue issue: octo-owner/queue#12.\n\n---\n<!-- agentdiner -->\nOpened by agentdiner from octo-owner/queue#12, made by Claude (`some-model`). Tests: **untested** (no test_cmd in repos.toml). Commits: 1. @octo-owner, please review."
     }
    ],
    [
@@ -744,7 +744,7 @@
     "--body-file",
     "-",
     {
-     "input": "## How to test this\n\n1. Open the page\n\n## What changed\n\nChanged a.py. Queue issue: octo-owner/queue#12.\n\n---\n<!-- agentdiner -->\nOpened by agentdiner from octo-owner/queue#12. Tests: passed in a clean re-run. Commits: 1. @octo-owner, please review."
+     "input": "## How to test this\n\n1. Open the page\n\n## What changed\n\nChanged a.py. Queue issue: octo-owner/queue#12.\n\n---\n<!-- agentdiner -->\nOpened by agentdiner from octo-owner/queue#12, made by Claude (`some-model`). Tests: passed in a clean re-run. Commits: 1. @octo-owner, please review."
     }
    ],
    [
@@ -941,7 +941,7 @@
     "--body-file",
     "-",
     {
-     "input": "## How to test this\n\n1. Open the page\n\n## What changed\n\nChanged a.py. Queue issue: octo-owner/queue#12.\n\n---\n<!-- agentdiner -->\nOpened by agentdiner from octo-owner/queue#12. Tests: passed in a clean re-run. Commits: 1. @octo-owner, please review."
+     "input": "## How to test this\n\n1. Open the page\n\n## What changed\n\nChanged a.py. Queue issue: octo-owner/queue#12.\n\n---\n<!-- agentdiner -->\nOpened by agentdiner from octo-owner/queue#12, made by Claude (`some-model`). Tests: passed in a clean re-run. Commits: 1. @octo-owner, please review."
     }
    ],
    [
@@ -1110,7 +1110,7 @@
      "sha": "<NEW>",
      "branch": "agent/12-better-app",
      "title": "Better app",
-     "pr_body": "## How to test this\n\n1. Open the page\n\n## What changed\n\nChanged a.py. Queue issue: octo-owner/queue#12.\n\n---\n<!-- agentdiner -->\nOpened by agentdiner from octo-owner/queue#12. Tests: passed in a clean re-run. Commits: 1. @octo-owner, please review.",
+     "pr_body": "## How to test this\n\n1. Open the page\n\n## What changed\n\nChanged a.py. Queue issue: octo-owner/queue#12.\n\n---\n<!-- agentdiner -->\nOpened by agentdiner from octo-owner/queue#12, made by Claude (`some-model`). Tests: passed in a clean re-run. Commits: 1. @octo-owner, please review.",
      "summary": "Did it.",
      "files": [
       ".github/workflows/new.yml"
@@ -1369,7 +1369,7 @@
     "pr_comment",
     "o/app",
     7,
-    "@octo-owner I pushed 1 commit(s) for your feedback and the CI failure. Tests: passed in a clean re-run.\n\nMy reply.\n\nANSWERS\n\n### Updated test plan\n\n1. Open the page"
+    "@octo-owner I pushed 1 commit(s) for your feedback and the CI failure. Tests: passed in a clean re-run.\n\nMy reply.\n\nANSWERS\n\n### Updated test plan\n\n1. Open the page\n\n_Done by Claude (`some-model`)._"
    ],
    [
     "request_review",
@@ -1449,7 +1449,7 @@
     "pr_comment",
     "o/app",
     7,
-    "@octo-owner I pushed 1 commit(s) for your feedback and the CI failure. Tests: **untested** (no test_cmd in repos.toml).\n\nMy reply.\n\nANSWERS\n\n### Updated test plan\n\n1. Open the page"
+    "@octo-owner I pushed 1 commit(s) for your feedback and the CI failure. Tests: **untested** (no test_cmd in repos.toml).\n\nMy reply.\n\nANSWERS\n\n### Updated test plan\n\n1. Open the page\n\n_Done by Claude (`some-model`)._"
    ],
    [
     "request_review",
@@ -1529,7 +1529,7 @@
     "pr_comment",
     "o/app",
     7,
-    "@octo-owner I pushed 1 commit(s) for your feedback and the CI failure. Tests: passed in a clean re-run.\n\nMy reply.\n\nANSWERS\n\n### Updated test plan\n\n1. Open the page"
+    "@octo-owner I pushed 1 commit(s) for your feedback and the CI failure. Tests: passed in a clean re-run.\n\nMy reply.\n\nANSWERS\n\n### Updated test plan\n\n1. Open the page\n\n_Done by Claude (`some-model`)._"
    ],
    [
     "request_review",
@@ -1584,7 +1584,7 @@
     "pr_comment",
     "o/app",
     7,
-    "@octo-owner I made changes but did not push them, because of environment files:\n\n- `.env` is an environment file; only templates (.example, .sample, .template, .dist) may be committed\n\nLogs: `ROOT/logs` on the server. Reply on this PR with guidance and I'll try again."
+    "@octo-owner I made changes but did not push them, because of environment files:\n\n- `.env` is an environment file; only templates (.example, .sample, .template, .dist) may be committed\n\nLogs: `ROOT/logs` on the server. Reply on this PR with guidance and I'll try again.\n\n_Done by Claude (`some-model`)._"
    ],
    [
     "comment",
@@ -1634,7 +1634,7 @@
     "pr_comment",
     "o/app",
     7,
-    "@octo-owner I made changes but did not push them, because of environment files:\n\n- `.env` is an environment file; only templates (.example, .sample, .template, .dist) may be committed (a later commit takes it back, but a push publishes every commit)\n\nLogs: `ROOT/logs` on the server. Reply on this PR with guidance and I'll try again."
+    "@octo-owner I made changes but did not push them, because of environment files:\n\n- `.env` is an environment file; only templates (.example, .sample, .template, .dist) may be committed (a later commit takes it back, but a push publishes every commit)\n\nLogs: `ROOT/logs` on the server. Reply on this PR with guidance and I'll try again.\n\n_Done by Claude (`some-model`)._"
    ],
    [
     "comment",
@@ -1684,7 +1684,7 @@
     "pr_comment",
     "o/app",
     7,
-    "@octo-owner I made changes but did not push them, because of environment files:\n\n- `.env` is an environment file; only templates (.example, .sample, .template, .dist) may be committed\n\nLogs: `ROOT/logs` on the server. Reply on this PR with guidance and I'll try again."
+    "@octo-owner I made changes but did not push them, because of environment files:\n\n- `.env` is an environment file; only templates (.example, .sample, .template, .dist) may be committed\n\nLogs: `ROOT/logs` on the server. Reply on this PR with guidance and I'll try again.\n\n_Done by Claude (`some-model`)._"
    ],
    [
     "comment",
@@ -1759,7 +1759,7 @@
     "pr_comment",
     "o/app",
     7,
-    "@octo-owner I pushed 1 commit(s) for your feedback and the CI failure. Tests: passed in a clean re-run.\n\nMy reply.\n\nANSWERS\n\n### Updated test plan\n\n1. Open the page"
+    "@octo-owner I pushed 1 commit(s) for your feedback and the CI failure. Tests: passed in a clean re-run.\n\nMy reply.\n\nANSWERS\n\n### Updated test plan\n\n1. Open the page\n\n_Done by Claude (`some-model`)._"
    ],
    [
     "request_review",
@@ -1814,7 +1814,7 @@
     "pr_comment",
     "o/app",
     7,
-    "@octo-owner I made changes but did not push them, because it changes `.github/workflows/`. That needs `allow_workflows = true` for `o/app` in `repos.toml`, or the `allow-workflows` label on octo-owner/queue#12, added by octo-owner.\n\nLogs: `ROOT/logs` on the server. Reply on this PR with guidance and I'll try again."
+    "@octo-owner I made changes but did not push them, because it changes `.github/workflows/`. That needs `allow_workflows = true` for `o/app` in `repos.toml`, or the `allow-workflows` label on octo-owner/queue#12, added by octo-owner.\n\nLogs: `ROOT/logs` on the server. Reply on this PR with guidance and I'll try again.\n\n_Done by Claude (`some-model`)._"
    ],
    [
     "comment",
@@ -1864,7 +1864,7 @@
     "pr_comment",
     "o/app",
     7,
-    "@octo-owner I made changes but did not push them, because it changes `.github/workflows/`. That needs `allow_workflows = true` for `o/app` in `repos.toml`, or the `allow-workflows` label on octo-owner/queue#12, added by octo-owner.\n\nLogs: `ROOT/logs` on the server. Reply on this PR with guidance and I'll try again."
+    "@octo-owner I made changes but did not push them, because it changes `.github/workflows/`. That needs `allow_workflows = true` for `o/app` in `repos.toml`, or the `allow-workflows` label on octo-owner/queue#12, added by octo-owner.\n\nLogs: `ROOT/logs` on the server. Reply on this PR with guidance and I'll try again.\n\n_Done by Claude (`some-model`)._"
    ],
    [
     "comment",
@@ -1943,7 +1943,7 @@
     "pr_comment",
     "o/app",
     7,
-    "@octo-owner I have 1 commit(s) for this PR that change `.github/workflows/`, so they are **not pushed yet**. Review the diff and add `approve-workflows` on octo-owner/queue#12.\n\nMy reply.\n\nANSWERS"
+    "@octo-owner I have 1 commit(s) for this PR that change `.github/workflows/`, so they are **not pushed yet**. Review the diff and add `approve-workflows` on octo-owner/queue#12.\n\nMy reply.\n\nANSWERS\n\n_Done by Claude (`some-model`)._"
    ]
   ],
   "state": {
@@ -1977,7 +1977,7 @@
       "number": 7,
       "url": "https://github.com/o/app/pull/7",
       "head": "<HEAD>",
-      "note": "@octo-owner I pushed 1 commit(s) for your feedback and the CI failure. Tests: passed in a clean re-run. You approved the workflow change on octo-owner/queue#12.\n\n### Updated test plan\n\n1. Open the page"
+      "note": "@octo-owner I pushed 1 commit(s) for your feedback and the CI failure. Tests: passed in a clean re-run. You approved the workflow change on octo-owner/queue#12.\n\n### Updated test plan\n\n1. Open the page\n\n_Done by Claude (`some-model`)._"
      }
     }
    }
@@ -2016,7 +2016,7 @@
     "pr_comment",
     "o/app",
     7,
-    "@octo-owner I made changes but did not push them, because the clean test re-run failed:\n\n```\n1 failed\n```\n\nLogs: `ROOT/logs` on the server. Reply on this PR with guidance and I'll try again."
+    "@octo-owner I made changes but did not push them, because the clean test re-run failed:\n\n```\n1 failed\n```\n\nLogs: `ROOT/logs` on the server. Reply on this PR with guidance and I'll try again.\n\n_Done by Claude (`some-model`)._"
    ],
    [
     "comment",
@@ -2070,7 +2070,7 @@
     "pr_comment",
     "o/app",
     7,
-    "@octo-owner I made changes but did not push them, because the clean test re-run failed:\n\n```\n1 failed\n```\n\nLogs: `ROOT/logs` on the server. Reply on this PR with guidance and I'll try again."
+    "@octo-owner I made changes but did not push them, because the clean test re-run failed:\n\n```\n1 failed\n```\n\nLogs: `ROOT/logs` on the server. Reply on this PR with guidance and I'll try again.\n\n_Done by Claude (`some-model`)._"
    ],
    [
     "comment",
@@ -2120,7 +2120,7 @@
     "pr_comment",
     "o/app",
     7,
-    "My reply.\n\nANSWERS"
+    "My reply.\n\nANSWERS\n\n_Done by Claude (`some-model`)._"
    ],
    [
     "comment",
@@ -2170,7 +2170,7 @@
     "pr_comment",
     "o/app",
     7,
-    "@octo-owner I need input before I can continue:\n\nthe detail\n\nMy reply.\n\nLogs: `ROOT/logs` on the server. Reply on this PR with guidance and I'll try again."
+    "@octo-owner I need input before I can continue:\n\nthe detail\n\nMy reply.\n\nLogs: `ROOT/logs` on the server. Reply on this PR with guidance and I'll try again.\n\n_Done by Claude (`some-model`)._"
    ],
    [
     "comment",
@@ -2220,7 +2220,7 @@
     "pr_comment",
     "o/app",
     7,
-    "@octo-owner This follow-up failed (failed): the detail\n\nMy reply.\n\nLogs: `ROOT/logs` on the server. Reply on this PR with guidance and I'll try again."
+    "@octo-owner This follow-up failed (failed): the detail\n\nMy reply.\n\nLogs: `ROOT/logs` on the server. Reply on this PR with guidance and I'll try again.\n\n_Done by Claude (`some-model`)._"
    ],
    [
     "comment",
@@ -2310,7 +2310,7 @@
     "pr_comment",
     "o/app",
     7,
-    "@octo-owner I pushed 1 commit(s) for your feedback and the CI failure. Tests: passed in a clean re-run.\n\nMy reply.\n\nANSWERS\n\n### Updated test plan\n\n1. Open the page"
+    "@octo-owner I pushed 1 commit(s) for your feedback and the CI failure. Tests: passed in a clean re-run.\n\nMy reply.\n\nANSWERS\n\n### Updated test plan\n\n1. Open the page\n\n_Done by Claude (`some-model`)._"
    ],
    [
     "request_review",
@@ -2380,7 +2380,7 @@
     "pr_comment",
     "o/app",
     7,
-    "@octo-owner I pushed 1 commit(s) for your feedback and the CI failure. Tests: **untested** (no test_cmd in repos.toml).\n\nMy reply.\n\nANSWERS\n\n### Updated test plan\n\n1. Open the page"
+    "@octo-owner I pushed 1 commit(s) for your feedback and the CI failure. Tests: **untested** (no test_cmd in repos.toml).\n\nMy reply.\n\nANSWERS\n\n### Updated test plan\n\n1. Open the page\n\n_Done by Claude (`some-model`)._"
    ],
    [
     "request_review",
@@ -2450,7 +2450,7 @@
     "pr_comment",
     "o/app",
     7,
-    "@octo-owner I pushed 1 commit(s) for your feedback and the CI failure. Tests: passed in a clean re-run.\n\nMy reply.\n\nANSWERS\n\n### Updated test plan\n\n1. Open the page"
+    "@octo-owner I pushed 1 commit(s) for your feedback and the CI failure. Tests: passed in a clean re-run.\n\nMy reply.\n\nANSWERS\n\n### Updated test plan\n\n1. Open the page\n\n_Done by Claude (`some-model`)._"
    ],
    [
     "request_review",
@@ -2495,7 +2495,7 @@
     "pr_comment",
     "o/app",
     7,
-    "@octo-owner I made changes but did not push them, because of environment files:\n\n- `.env` is an environment file; only templates (.example, .sample, .template, .dist) may be committed\n\nLogs: `ROOT/logs` on the server. Reply on this PR with guidance and I'll try again."
+    "@octo-owner I made changes but did not push them, because of environment files:\n\n- `.env` is an environment file; only templates (.example, .sample, .template, .dist) may be committed\n\nLogs: `ROOT/logs` on the server. Reply on this PR with guidance and I'll try again.\n\n_Done by Claude (`some-model`)._"
    ]
   ],
   "state": {
@@ -2535,7 +2535,7 @@
     "pr_comment",
     "o/app",
     7,
-    "@octo-owner I made changes but did not push them, because of environment files:\n\n- `.env` is an environment file; only templates (.example, .sample, .template, .dist) may be committed (a later commit takes it back, but a push publishes every commit)\n\nLogs: `ROOT/logs` on the server. Reply on this PR with guidance and I'll try again."
+    "@octo-owner I made changes but did not push them, because of environment files:\n\n- `.env` is an environment file; only templates (.example, .sample, .template, .dist) may be committed (a later commit takes it back, but a push publishes every commit)\n\nLogs: `ROOT/logs` on the server. Reply on this PR with guidance and I'll try again.\n\n_Done by Claude (`some-model`)._"
    ]
   ],
   "state": {
@@ -2575,7 +2575,7 @@
     "pr_comment",
     "o/app",
     7,
-    "@octo-owner I made changes but did not push them, because of environment files:\n\n- `.env` is an environment file; only templates (.example, .sample, .template, .dist) may be committed\n\nLogs: `ROOT/logs` on the server. Reply on this PR with guidance and I'll try again."
+    "@octo-owner I made changes but did not push them, because of environment files:\n\n- `.env` is an environment file; only templates (.example, .sample, .template, .dist) may be committed\n\nLogs: `ROOT/logs` on the server. Reply on this PR with guidance and I'll try again.\n\n_Done by Claude (`some-model`)._"
    ]
   ],
   "state": {
@@ -2640,7 +2640,7 @@
     "pr_comment",
     "o/app",
     7,
-    "@octo-owner I pushed 1 commit(s) for your feedback and the CI failure. Tests: passed in a clean re-run.\n\nMy reply.\n\nANSWERS\n\n### Updated test plan\n\n1. Open the page"
+    "@octo-owner I pushed 1 commit(s) for your feedback and the CI failure. Tests: passed in a clean re-run.\n\nMy reply.\n\nANSWERS\n\n### Updated test plan\n\n1. Open the page\n\n_Done by Claude (`some-model`)._"
    ],
    [
     "request_review",
@@ -2685,7 +2685,7 @@
     "pr_comment",
     "o/app",
     7,
-    "@octo-owner I made changes but did not push them, because it changes `.github/workflows/`. This PR has no open queue issue to hold the commit on for your approval: open a queue issue for it.\n\nLogs: `ROOT/logs` on the server. Reply on this PR with guidance and I'll try again."
+    "@octo-owner I made changes but did not push them, because it changes `.github/workflows/`. This PR has no open queue issue to hold the commit on for your approval: open a queue issue for it.\n\nLogs: `ROOT/logs` on the server. Reply on this PR with guidance and I'll try again.\n\n_Done by Claude (`some-model`)._"
    ]
   ],
   "state": {
@@ -2725,7 +2725,7 @@
     "pr_comment",
     "o/app",
     7,
-    "@octo-owner I made changes but did not push them, because it changes `.github/workflows/`. This PR has no open queue issue to hold the commit on for your approval: open a queue issue for it.\n\nLogs: `ROOT/logs` on the server. Reply on this PR with guidance and I'll try again."
+    "@octo-owner I made changes but did not push them, because it changes `.github/workflows/`. This PR has no open queue issue to hold the commit on for your approval: open a queue issue for it.\n\nLogs: `ROOT/logs` on the server. Reply on this PR with guidance and I'll try again.\n\n_Done by Claude (`some-model`)._"
    ]
   ],
   "state": {
@@ -2769,7 +2769,7 @@
     "pr_comment",
     "o/app",
     7,
-    "@octo-owner I made changes but did not push them, because the clean test re-run failed:\n\n```\n1 failed\n```\n\nLogs: `ROOT/logs` on the server. Reply on this PR with guidance and I'll try again."
+    "@octo-owner I made changes but did not push them, because the clean test re-run failed:\n\n```\n1 failed\n```\n\nLogs: `ROOT/logs` on the server. Reply on this PR with guidance and I'll try again.\n\n_Done by Claude (`some-model`)._"
    ]
   ],
   "state": {
@@ -2809,7 +2809,7 @@
     "pr_comment",
     "o/app",
     7,
-    "My reply.\n\nANSWERS"
+    "My reply.\n\nANSWERS\n\n_Done by Claude (`some-model`)._"
    ]
   ],
   "state": {
@@ -2849,7 +2849,7 @@
     "pr_comment",
     "o/app",
     7,
-    "@octo-owner I need input before I can continue:\n\nthe detail\n\nMy reply.\n\nLogs: `ROOT/logs` on the server. Reply on this PR with guidance and I'll try again."
+    "@octo-owner I need input before I can continue:\n\nthe detail\n\nMy reply.\n\nLogs: `ROOT/logs` on the server. Reply on this PR with guidance and I'll try again.\n\n_Done by Claude (`some-model`)._"
    ]
   ],
   "state": {
@@ -2889,7 +2889,7 @@
     "pr_comment",
     "o/app",
     7,
-    "@octo-owner This follow-up failed (failed): the detail\n\nMy reply.\n\nLogs: `ROOT/logs` on the server. Reply on this PR with guidance and I'll try again."
+    "@octo-owner This follow-up failed (failed): the detail\n\nMy reply.\n\nLogs: `ROOT/logs` on the server. Reply on this PR with guidance and I'll try again.\n\n_Done by Claude (`some-model`)._"
    ]
   ],
   "state": {
@@ -2944,7 +2944,7 @@
     "pr_comment",
     "o/app",
     7,
-    "@octo-owner I made changes but did not push them, because the branch history was rewritten; only new commits on top of the PR can be pushed (never a force push).\n\nLogs: `ROOT/logs` on the server. Reply on this PR with guidance and I'll try again."
+    "@octo-owner I made changes but did not push them, because the branch history was rewritten; only new commits on top of the PR can be pushed (never a force push).\n\nLogs: `ROOT/logs` on the server. Reply on this PR with guidance and I'll try again.\n\n_Done by Claude (`some-model`)._"
    ],
    [
     "comment",

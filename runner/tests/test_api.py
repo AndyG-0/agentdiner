@@ -567,9 +567,26 @@ class Tasks(Local, V1):
             self.assertEqual(self.ask("POST", f"{path}/actions", other)[0], 200)  # the path decides which PR
         start.assert_called_with(D.ACTIONS_SERVICE)
         got = self.ask("GET", path)[1]
-        self.assertEqual((got["title"], got["preview"]), ("a [hidden]", ""))
+        self.assertEqual((got["title"], got["preview"], got["runs"]), ("a [hidden]", "", []))
         self.assertEqual((got["request"]["kind"], len(got["comments"])), ("merge", 2))
         self.assertEqual(self.ask("POST", f"{path}/actions", {"action": "hold"})[0], 409)
+
+    def test_the_runs_of_a_pr(self) -> None:
+        PRs.see(self)  # type: ignore[arg-type]
+        url = "https://github.com/Owner/app/pull/7"
+        run = {"kind": "task_finished", "at": "2026-12-20T00:00:00+00:00", "outcome": "review", "minutes": 1}
+        run |= {"cli": "codex", "runner": "local", "needs_you": False}
+        events = [
+            {**run, "label": "made it", "link": url, "used": {"model": "older"}},  # from before events had `model`
+            {**run, "label": "other", "link": url + "1", "model": "x"},
+            {**run, "label": "reviewed it", "url": url, "link": "", "model": "newer", "used": {"model": "newer"}},
+        ]
+        (self.home / "state" / D.R.EVENTS_FILE).write_text("\n".join(map(json.dumps, events)))
+        runs = self.ask("GET", "/prs/Owner/app/7")[1]["runs"]
+        self.assertEqual(
+            [(r["label"], r["cli"], r["model"]) for r in runs],
+            [("reviewed it", "codex", "newer"), ("made it", "codex", "older")],
+        )
 
     def test_a_pr_with_a_review(self) -> None:
         look = {"path": "a.py", "line": None, "why": "x"}

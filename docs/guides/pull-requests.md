@@ -1,5 +1,10 @@
 # Pull requests
 
+## Who made it
+
+The end of a PR's description says which CLI and model made it. The bot's comment after a follow-up and the independent
+review say the same of their own run, as each can use another one. The dashboard's page of a PR lists all its runs.
+
 ## PR follow-ups
 
 Opening a PR isn't the end of a task. On every run the runner checks the bot's open PRs (in `repos.toml` repos and the
