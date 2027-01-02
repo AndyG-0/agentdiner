@@ -7,7 +7,7 @@ import {Count, Effort, Limits, List, Note, Tone} from "../components/bits";
 import {PrItem, QueueItem, RunItem, TaskItem} from "../components/items";
 import {SafeLink} from "../components/SafeLink";
 import {useSend, useTitle} from "../lib/hooks";
-import {cliName, describe, runnerButtons, runnerName, runnerState, usageLimits} from "../lib/labels";
+import {describe, madeWith, runnerButtons, runnerName, runnerState, usageLimits} from "../lib/labels";
 import {clock} from "../lib/time";
 
 const Part = ({title, count = 0, half, children}: {title: string; count?: number; half?: boolean; children: ReactNode}) =>
@@ -52,7 +52,7 @@ export function Home() {
         </Part>
         {live.map(({name, task}) => task && <Part key={name} title={name ? `Live activity on ${name}` : "Live activity"}>
           <div className="meta"><Effort effort={task.effort} /><SafeLink url={task.url}>{task.label}</SafeLink>
-            {cliName(task.cli, s.clis) && <span>{cliName(task.cli, s.clis)}</span>}</div>
+            {madeWith(task, s.clis) && <span>{madeWith(task, s.clis)}</span>}</div>
           <Activity key={task.log} log={task.log} live />
         </Part>)}
         {s.runners.length > 1 && <Part title="Runners"><List items={s.runners.map((r) => {

@@ -119,6 +119,7 @@ class PublishPathTests(unittest.TestCase):
 
         def agent(task, prompt, clone, *a):
             work(clone)
+            task.model = "some-model"
             names.setdefault(git(clone, "rev-parse", "HEAD"), "NEW")
             return outcome, "the detail" if outcome != "done" else "", dict(RESULT)
 

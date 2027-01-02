@@ -2623,6 +2623,13 @@
             ],
             "description": "The agent CLI that ran it. Empty: none, or not known."
           },
+          "model": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The model it was started with. Empty: none, or not known yet."
+          },
           "runner": {
             "type": "string",
             "description": "The runner that works on it: `local` is this server. Empty: not known."
@@ -2638,6 +2645,7 @@
           "link",
           "needs_you",
           "cli",
+          "model",
           "runner"
         ],
         "additionalProperties": false
@@ -3274,6 +3282,10 @@
             "type": "string",
             "description": "The agent CLI that ran it. Empty: none, or not known."
           },
+          "model": {
+            "type": "string",
+            "description": "The model it was started with. Empty: none, or not known yet."
+          },
           "runner": {
             "type": "string",
             "description": "The runner that works on it: `local` is this server. Empty: not known."
@@ -3289,6 +3301,7 @@
           "started",
           "log",
           "cli",
+          "model",
           "runner"
         ],
         "additionalProperties": false
@@ -3350,6 +3363,10 @@
             "type": "string",
             "description": "The agent CLI that ran it. Empty: none, or not known."
           },
+          "model": {
+            "type": "string",
+            "description": "The model it was started with. Empty: none, or not known yet."
+          },
           "runner": {
             "type": "string",
             "description": "The runner that works on it: `local` is this server. Empty: not known."
@@ -3371,6 +3388,7 @@
           "has_log",
           "needs_you",
           "cli",
+          "model",
           "runner"
         ],
         "additionalProperties": false
@@ -3926,6 +3944,13 @@
           },
           "seen": {
             "$ref": "#/components/schemas/PrSeen"
+          },
+          "runs": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/TaskRun"
+            },
+            "description": "The finished runs that worked on it or reviewed it, newest first."
           }
         },
         "required": [
@@ -3952,7 +3977,8 @@
           "request",
           "actions",
           "preview",
-          "seen"
+          "seen",
+          "runs"
         ],
         "additionalProperties": false
       },

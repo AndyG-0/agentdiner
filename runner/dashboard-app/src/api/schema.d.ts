@@ -722,6 +722,8 @@ export interface components {
             needs_you: boolean | null;
             /** @description The agent CLI that ran it. Empty: none, or not known. */
             cli: string | null;
+            /** @description The model it was started with. Empty: none, or not known yet. */
+            model: string | null;
             /** @description The runner that works on it: `local` is this server. Empty: not known. */
             runner: string;
         };
@@ -898,6 +900,8 @@ export interface components {
             log: string;
             /** @description The agent CLI that ran it. Empty: none, or not known. */
             cli: string;
+            /** @description The model it was started with. Empty: none, or not known yet. */
+            model: string;
             /** @description The runner that works on it: `local` is this server. Empty: not known. */
             runner: string;
         };
@@ -921,6 +925,8 @@ export interface components {
             needs_you: boolean;
             /** @description The agent CLI that ran it. Empty: none, or not known. */
             cli: string;
+            /** @description The model it was started with. Empty: none, or not known yet. */
+            model: string;
             /** @description The runner that works on it: `local` is this server. Empty: not known. */
             runner: string;
         };
@@ -1046,6 +1052,8 @@ export interface components {
             actions: ("comment" | "hold" | "unhold" | "merge")[];
             preview: string;
             seen: components["schemas"]["PrSeen"];
+            /** @description The finished runs that worked on it or reviewed it, newest first. */
+            runs: components["schemas"]["TaskRun"][];
         };
         Finding: {
             severity: string;

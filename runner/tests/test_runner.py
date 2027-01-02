@@ -2008,6 +2008,9 @@ class ReviewGateTests(unittest.TestCase):
         self.assertIn("SQL built from user input", private)
         self.assertIn("`app/db.py:12`", private)
         self.assertNotIn("not shown", private)
+        self.assertIn("A separate run read", private)
+        by = runner.review_body(found, "abcdef1234", False, by="Codex (`gpt-x`)")
+        self.assertIn("A separate run of Codex (`gpt-x`) read", by)
 
     def test_ci_summary_leaves_out_our_own_statuses(self):
         e2e = {"context": "agentdiner/preview-e2e", "state": "FAILURE"}

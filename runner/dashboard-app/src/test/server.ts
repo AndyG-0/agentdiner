@@ -96,5 +96,5 @@ export const pr = (some: Partial<Schemas["PrDetail"]> = {}): Schemas["PrDetail"]
   risk: "low", summary: "", draft: false, hold: false, merge_at: "", merge_note: "", waiting: "", busy: "", merged: false, seen: "seen", risk_reasons: [], state: "OPEN",
   head: "c0ffee", branch: "agent/fix", base: "main", body: "Text", created: AT, conflict: false, rows: [["✅", "CI", "passed"]],
   review: null, files: [], changed_files: 0, additions: 0, deletions: 0, own_files: [], comments: [], request: null,
-  actions: ["comment", "hold", "merge"], preview: "", ...some,
+  actions: ["comment", "hold", "merge"], preview: "", runs: [], ...some,
 });

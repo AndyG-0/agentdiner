@@ -91,6 +91,24 @@ class Models(test_burn.Burn):
         self.r.run_loop()
         self.assertEqual(self.finished()["used"], {"model": "some-model", "resumed": False})
 
+    def test_who_made_it(self) -> None:
+        task = R.Task("code", "t", "o/app", cli="claude")
+        self.assertEqual((self.r.made_by(task), self.r.signed(task)), ("", ""))  # no agent ran yet
+        task.model = "some-model"
+        self.assertEqual(self.r.made_by(task), "Claude (`some-model`)")
+        self.assertEqual(self.r.signed(task), "\n\n_Done by Claude (`some-model`)._")
+
+    def test_the_running_task_shows_its_model(self) -> None:
+        shown: list = []
+        self.r.ui = lambda **f: shown.append(f.get("task"))
+        self.r.shown = {"id": "t", "cli": "claude", "model": ""}
+        self.model("code")
+        self.assertIn({"id": "t", "cli": "claude", "model": "some-model"}, shown)
+        shown.clear()
+        self.r.shown = {"id": "another", "cli": "claude", "model": ""}
+        self.model("code")
+        self.assertFalse([s for s in shown if s])
+
     def test_odd_results(self) -> None:
         for out in ("", "not json", "[]", "{}", '{"modelUsage": 5}'):
             self.assertEqual(R.model_usage(out), {})

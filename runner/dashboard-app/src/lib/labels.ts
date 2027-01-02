@@ -160,9 +160,9 @@ export function runnerWait(name: string, runners: Runner[] | undefined): string 
   return `Waiting for ${found ? `${runnerName(name)} (${found.state === "problem" ? found.reason : found.state})` : `${name}, which isn't set up`}`;
 }
 
-/** The CLI that ran something. Nothing if there is only one to choose from. */
-export const cliName = (name: string | null | undefined, clis: Cli[] | undefined) =>
-  (name && clis && clis.filter((c) => c.state !== "off").length > 1 && (clis.find((c) => c.name === name)?.label ?? name)) || "";
+/** The CLI and the model that did something. Nothing if no agent did. */
+export const madeWith = (run: {cli: string | null; model: string | null}, clis: Cli[] | undefined) =>
+  [run.cli && (clis?.find((c) => c.name === run.cli)?.label ?? run.cli), run.model].filter(Boolean).join(" · ");
 
 /** The page here for a GitHub PR link, if that PR is open; else the link itself. */
 export function prLink(url: string, prs: Schemas["StatusPr"][] | undefined): string {
