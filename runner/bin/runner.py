@@ -4038,6 +4038,7 @@ USAGE_FILE = "usage.json"  # Claude's limits, from its status line
 STOP_FILE = "stop-after-task"  # the dashboard's "Update now" during a run: stop after the current task
 SPEND_FILE = "spend.json"  # with an API key: {cli: {UTC day: US dollars}}
 CLI_PAUSE = "pause-"  # state/pause-<cli> exists: that CLI gets no work
+CLI_RESUME = "resume-"  # state/resume-<cli>, made since everything was stopped: that CLI works on. See Runner.goes_on()
 MIN_BUDGET = 0.01  # US dollars: with less than this left of a daily spend cap, nothing starts
 CHAT_NEEDS = ("resume", "no_tools")  # what a CLI must be able to do to answer messages
 NO_AGENT = ("blocked-setup", "workflow-push", "followup-stop")  # the kinds of task that run no agent
@@ -5080,7 +5081,10 @@ class Runner:
 
     def usable(self, now: dt.datetime) -> list[str]:
         """The CLIs that could run a task on this lane's runner if they were free: enabled and ready there, by priority. If
-        none is ready they all count, so that a task runs and fails with the reason."""
+        none is ready they all count, so that a task runs and fails with the reason. While pick_resumed() looks for work,
+        only the ones that it does so for."""
+        if only := self.__dict__.get("_only"):
+            return list(only)
         on = self.enabled()
         return ([n for n in on if self.fits(n)] or on) if len(on) > 1 else on
 
@@ -5163,14 +5167,16 @@ class Runner:
     def cli_level(self, cli: str, now: dt.datetime) -> int:
         """What a CLI is free for: 0 nothing, 1 only what the owner asked for (the usage reserve is reached), 2 also open
         PRs (outside its burn window), 3 everything. A burn of its session lifts the last two. While paused, a burn of
-        another CLI's session lets only that one work, and the owner's own model server, unless everything is stopped."""
+        another CLI's session lets only that one work, the ones that the owner resumed, and the owner's own model server,
+        unless everything is stopped."""
         if self.blocked(cli, now):
             return 0
         burning = self.burning(now)
         if cli in burning:
             return 3
         if burning and (self.stopped(now) or self.paused(now) and not self.setup(cli).server):
-            return 0
+            if not self.goes_on(cli, now):
+                return 0
         return 1 if self.reserve_of(cli, now) else 2 if self.closed(cli, now) else 3
 
     def free_clis(self, now: dt.datetime, but: str = "") -> list[str]:
@@ -5245,7 +5251,7 @@ class Runner:
             log.info("skip %s: %s", task.label(), why)
             return False
         if task.kind in NO_AGENT:
-            return True
+            return not self.__dict__.get("_only")  # it is no CLI's work, so none that was resumed brings it along
         finishing = self.__dict__.get("_finishing")  # choose_task() picks a burn's cut-off task, which is for that CLI
         if not finishing and self.cut_off(task, now):
             log.info("skip %s: the session burn that it was cut off in finishes it", task.label())
@@ -5307,6 +5313,19 @@ class Runner:
     def stopped(self, now: dt.datetime) -> str | None:
         """The PAUSE file in force that stops everything, so open PRs wait too (`mode: stop`), or None."""
         return next((why for why, _, stops in self.pauses(now) if stops), None)
+
+    def goes_on(self, cli: str, now: dt.datetime) -> bool:
+        """Whether the owner resumed this CLI since everything was stopped. An older file says nothing about this stop."""
+        path, stops = self.state / f"{CLI_RESUME}{cli}", [began for _, began, stops in self.pauses(now) if stops]
+        try:
+            at = dt.datetime.fromtimestamp(path.stat().st_mtime, dt.UTC)
+        except FileNotFoundError:
+            return False
+        return bool(stops) and at >= max(stops)
+
+    def resumed(self, now: dt.datetime) -> list[str]:
+        """The CLIs that take tasks now although everything is stopped, as the owner resumed them."""
+        return [c for c in self.usable(now) if self.goes_on(c, now) and not self.blocked(c, now)]
 
     def overrides_pause(self, issue: dict, now: dt.datetime) -> bool:
         """Whether the owner added `run-now` to this issue since the queue was paused. The label alone isn't enough: it
@@ -6761,7 +6780,7 @@ class Runner:
         (outside the burn window): only run-now issues, and what finishes an open PR."""
         cands = [] if self.args.pr else self.candidate_issues()
         for _, task, _ in cands:
-            if task and task.kind == "workflow-push":
+            if task and task.kind == "workflow-push" and not self.__dict__.get("_only"):
                 return task
         for issue, task, why in cands:
             if task and task.urgent and self.routed(task, now):
@@ -6844,16 +6863,27 @@ class Runner:
 
     def pick_despite_pause(self, now: dt.datetime, cooldown: str | None) -> Task | None:
         """While paused: first what the owner pressed Run now on. Then, unless everything is stopped, what finishes a PR
-        that is already open: an approved push, a follow-up, a review. Then work for the owner's own model server."""
+        that is already open: an approved push, a follow-up, a review. Then work for the owner's own model server. If
+        everything is stopped, whatever the CLIs that the owner resumed may do."""
         if not cooldown and (task := self.pick_run_now(now)):
             return task
         if self.stopped(now):
-            return None
+            return self.pick_resumed(now)
         if task := self.pick_push(open_pr=True):
             return task
         if cooldown:
             return None
         return self.pick_open_pr(now) or self.pick_own_server(now)
+
+    def pick_resumed(self, now: dt.datetime) -> Task | None:
+        """The next task as if the CLIs that the owner resumed were the only ones, and nothing was paused."""
+        if not (resumed := self.resumed(now)):
+            return None
+        self._only = resumed
+        try:
+            return self.pick(now, urgent_only=bool(self.window_reason(now)))
+        finally:
+            self._only = []
 
     # ---- follow-ups: act on CI failures, review feedback and conflicts on the bot's open PRs ---------
     PR_FIELDS = (
@@ -10487,11 +10517,11 @@ class Runner:
 
     def chat_wait(self, now: dt.datetime, tasks) -> str | None:
         """Why messages aren't answered right now, as a sentence for the owner, or None."""
-        if why := self.paused(now):
-            return f"Answers are paused: {why}."
         several = len(self.usable(now)) > 1  # then only the one that answers counts
         todo = tasks.next_chat() if several else None
         cli = self.chat_cli(parse_issue_repo(tasks.view(todo["number"], "body")["body"] or "")) if todo else ""
+        if (why := self.paused(now)) and (cli or self.chat_cli(None)) not in self.resumed(now):
+            return f"Answers are paused: {why}."
         if todo and not cli:
             return "No CLI that may work on this repo can answer messages."
         if why := self.blocked(cli, now) if cli else self.cooling_down(now):
@@ -13037,6 +13067,8 @@ class Runner:
     def pause_text(self, now: dt.datetime) -> str:
         if not self.paused(now):
             return ""
+        if resumed := self.resumed(now):
+            return f"  (only {', '.join(resumed)}, and issues given `{RUN_NOW}` since then, will run)"
         return f"  (only issues given `{RUN_NOW}` since then{'' if self.stopped(now) else ', and work on open PRs,'} will run)"
 
     def dry_run_report(self, now: dt.datetime) -> None:
@@ -13214,7 +13246,7 @@ class Runner:
                 log.info("stop: %s", "; ".join(filter(None, (reason, cooldown or closed))))
                 return None
             log.info(
-                "%s, but running %s (`%s` since the pause, an open PR, or your own model server)",
+                "%s, but running %s (`%s` since the pause, an open PR, your own model server, or a CLI you resumed)",
                 reason,
                 task.label(),
                 RUN_NOW,

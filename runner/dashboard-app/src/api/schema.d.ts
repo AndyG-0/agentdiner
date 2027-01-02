@@ -895,6 +895,8 @@ export interface components {
             can_burn: boolean;
             /** @description Why burn would be refused, or empty. */
             cannot_burn: string;
+            /** @description Whether it takes tasks although everything is stopped (`stopped` in Status), as it was resumed since then. */
+            resumed: boolean;
         };
         Runner: {
             name: string;

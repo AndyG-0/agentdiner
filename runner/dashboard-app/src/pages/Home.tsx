@@ -8,7 +8,7 @@ import {PrItem, QueueItem, RunItem, TaskItem} from "../components/items";
 import {SafeLink} from "../components/SafeLink";
 import {Burn, Usage, burnEnds} from "../components/Usage";
 import {useSend, useTitle} from "../lib/hooks";
-import {capital, cliState, describe, madeWith, runnerButtons, runnerName, runnerState, usageLimits} from "../lib/labels";
+import {capital, cliNow, describe, madeWith, runnerButtons, runnerName, runnerState, usageLimits} from "../lib/labels";
 import {clock} from "../lib/time";
 
 const Part = ({title, count = 0, half, children}: {title: string; count?: number; half?: boolean; children: ReactNode}) =>
@@ -104,17 +104,16 @@ function RunnerState({status: s}: {status: Schemas["Status"]}) {
   );
 }
 
-/** Each CLI's own pause and burn. Settings has the rest. */
+/** Each CLI's own pause, resume and burn. Settings has the rest. */
 function Clis({status: s}: {status: Schemas["Status"]}) {
   const {busy, said, send} = useSend();
   return (
     <>
       <ul className="list clis" aria-label="Agent CLIs">{s.clis.map((c) => {
-        const waits = s.stopped && ["ready", "window"].includes(c.state);
-        const [text, tone] = c.burn ? [burnEnds(c.burn), "good" as const] : waits ? ["Waits until you resume", "" as const] : cliState(c);
+        const now = cliNow(c, s), {hold} = now, word = capital(hold);
+        const [text, tone] = c.burn ? [burnEnds(c.burn), "good" as const] : [now.text, now.tone];
         const act = (action: "pause" | "resume" | "burn" | "stop-burn") =>
           void send(() => request("post", "/clis/{name}/{action}", {params: {name: c.name, action}}));
-        const hold = c.state === "paused" ? "resume" : "pause", word = capital(hold);
         return (
           <li key={c.name} aria-label={c.label}>
             <div>{c.label}<div className="meta"><Tone tone={tone}>{text}</Tone></div></div>

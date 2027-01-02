@@ -2,6 +2,7 @@
 
 import datetime as dt
 import json
+import os
 import tempfile
 import tomllib
 import unittest
@@ -388,10 +389,52 @@ class Several(test_burn.Burn):
         self.burn_on("claude")
         self.assertEqual(self.r.cli_level("third", self.now), 3)  # nor does another CLI's burn hold it
 
+    def test_a_resumed_one_works_while_everything_is_paused(self) -> None:
+        self.add(labels="code,ready,cli:claude")
+        mine = self.add(labels="code,ready,cli:third")
+        stop, again = self.r.home / "PAUSE", self.r.state / "resume-third"
+        again.touch()
+        os.utime(again, (1, 1))  # from an earlier stop
+        stop.write_text("mode: stop\n")
+        self.assertIsNone(self.r.choose_task())
+        again.write_text("")
+        task = self.r.choose_task()
+        assert task is not None
+        self.assertEqual((task.cli, task.issue["number"]), ("third", mine))
+        self.assertEqual(self.r.usable(self.now), ["claude", "third"])  # only the search was for that one
+        with mock.patch.object(self.r, "window_reason", return_value="outside burn window"):
+            self.assertIsNone(self.r.choose_task())  # as if nothing was paused
+        (self.r.state / "pause-third").touch()
+        self.assertIsNone(self.r.choose_task())
+        (self.r.state / "pause-third").unlink()
+        self.burn_on("claude")
+        self.assertEqual(self.r.cli_level("third", self.now), 3)  # a burn of another one doesn't hold it
+
+    def test_a_resumed_one_brings_no_push_along_and_run_now_still_works(self) -> None:
+        number = self.add(labels="code,ready,cli:claude")
+        (self.r.home / "PAUSE").write_text("mode: stop\n")
+        (self.r.state / "resume-third").touch()
+        push = R.Task("workflow-push", "w", "o/app", issue=self.bot.view(number, "number,title,labels"))
+        with mock.patch.object(self.r, "candidate_issues", return_value=[(push.issue, push, "")]):
+            self.assertIsNone(self.r.pick_despite_pause(self.now, None))
+        with mock.patch.object(self.r, "overrides_pause", return_value=True):  # Run now, pressed since the stop
+            task = self.r.choose_task()
+        self.assertEqual(task and task.cli, "claude")
+
+    def test_only_a_resumed_one_answers_messages(self) -> None:
+        store = mock.Mock(next_chat=lambda: None, chat_runs=lambda since: [])
+        (self.r.home / "PAUSE").write_text("mode: stop\n")
+        self.assertIn("Answers are paused", self.r.chat_wait(self.now, store) or "")
+        (self.r.state / "resume-third").touch()
+        self.assertIn("Answers are paused", self.r.chat_wait(self.now, store) or "")
+        (self.r.state / "resume-claude").touch()
+        self.assertIsNone(self.r.chat_wait(self.now, store))
+
     def test_the_own_server_has_work_first_if_others_go_on(self) -> None:
         self.own_server()
-        self.add(labels="code,ready,cli:third")
-        self.add()
+        for at, labels in (("01", "code,ready"), ("02", "code,ready,cli:third")):  # the older one is first
+            with mock.patch.object(test_burn.tasks, "stamp", return_value=f"2026-01-{at}T00:00:00Z"):
+                self.add(labels=labels)
         for others, wanted in ((False, "claude"), (True, "third")):
             with self.subTest(others=others), mock.patch.object(self.r, "others_work", return_value=others):
                 task = self.r.choose_task()

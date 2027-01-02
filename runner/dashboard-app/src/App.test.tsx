@@ -131,7 +131,7 @@ describe("signed in", () => {
         return {data: {message: "Burning both."}};
       },
       "POST /clis/agy/stop-burn": {message: "Stopped that one."},
-      "POST /clis/claude/pause": {message: "Claude is paused."},
+      "POST /clis/claude/pause": {message: "Claude is paused with the rest."},
     });
     open("#/");
     expect(await button("Burn all sessions")).toBeTruthy();
@@ -145,7 +145,33 @@ describe("signed in", () => {
     await userEvent.click(await button("Stop burn: Antigravity"));
     expect(await screen.findByText("Stopped that one.")).toBeTruthy();
     await userEvent.click(await button("Pause Claude"));
-    expect(await screen.findByText("Claude is paused.")).toBeTruthy();
+    expect(await screen.findByText("Claude is paused with the rest.")).toBeTruthy();
+  });
+
+  test("while everything is paused, one CLI can be resumed", async () => {
+    const paused = {mode: "paused" as const, paused: "PAUSE", local_pause: true, stopped: true};
+    const own = cli({name: "opencode", label: "OpenCode", auth: "none", refresh: "none"});
+    const server = serve({
+      "GET /status": status({...paused, clis: [cli(), own]}),
+      "POST /clis/opencode/resume": () => {
+        server.routes["GET /status"] = status({...paused, clis: [cli(), {...own, resumed: true}]});
+        return {data: {message: "OpenCode is resumed."}};
+      },
+      "POST /clis/opencode/pause": () => {
+        server.routes["GET /status"] = status({...paused, clis: [cli(), own]});
+        return {data: {message: "OpenCode is paused with the rest."}};
+      },
+    });
+    open("#/");
+    expect(screen.queryByRole("button", {name: "Check for work"})).toBeNull();
+    await userEvent.click(await button("Resume OpenCode"));
+    expect(await screen.findByRole("heading", {name: "Paused, except OpenCode"})).toBeTruthy();
+    expect(screen.getByText("Ready, despite the pause")).toBeTruthy();
+    expect(screen.getAllByText("Waits until you resume")).toHaveLength(1);
+    for (const name of ["Resume", "Resume Claude", "Pause everything", "Check for work"]) expect(await button(name)).toBeTruthy();
+    await userEvent.click(await button("Pause OpenCode"));
+    expect(await screen.findByRole("heading", {name: "Paused"})).toBeTruthy();
+    expect(await button("Resume OpenCode")).toBeTruthy();
   });
 
   test("a CLI that can't be burned says why", async () => {

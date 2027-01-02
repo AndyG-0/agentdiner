@@ -20,8 +20,8 @@ the password (this signs every device out and ends all [API tokens](../reference
 | Button | What it does |
 |---|---|
 | Pause / Resume | Holds [everything](pausing.md#stopping-it-kill-switches), also the work on open PRs and your own model server, or lets it go on. Creates or removes `/srv/claude-runner/PAUSE`. The current task finishes first. A `PAUSE` file in your queue repo is shown, but only you can remove it, on GitHub. |
-| Check for work | Starts `agentdiner.service` instead of waiting for the timer. The burn window still applies. Not shown while everything is paused. |
-| Pause / Resume, next to a CLI | The same for [one CLI](../reference/agent-clis.md). The others go on. Also in Settings, under Agent CLIs. |
+| Check for work | Starts `agentdiner.service` instead of waiting for the timer. The burn window still applies. Not shown while everything is paused, unless you resumed a CLI. |
+| Pause / Resume, next to a CLI | The same for [one CLI](../reference/agent-clis.md). The others go on. While everything is paused, **Resume** lets [only that CLI](pausing.md#resume-one-cli-while-everything-is-paused) work. Also in Settings, under Agent CLIs. |
 | Burn this session / Stop burn, next to a CLI | Runs tasks on it until its current session resets, [whatever the pause and the window say](pausing.md#burning-one-session). Grey if that isn't possible, with the reason. Also in Settings. |
 | Burn all sessions / Stop all burns | The same for every CLI with a plan, if there are several. |
 | Refresh usage (under Usage, and in Settings under Agent CLIs) | Reads how much of that CLI's plan is used and when it resets, even while it is paused or off. For Claude this is one tiny call, which starts a 5-hour session if none is active. For Antigravity it uses nothing of the plan. |

@@ -6,6 +6,7 @@
 |---|---|
 | **Pause** on the [dashboard](dashboard.md) | Everything waits: new tasks, the work on open PRs and [your own model server](model-server.md). The current task finishes. It writes the local `PAUSE` file below with the line `mode: stop`, and ends every [session burn](#burning-one-session). **Resume** removes the file. |
 | **Pause** next to one CLI on the dashboard | Only [that CLI](../reference/agent-clis.md) gets no work, and its session burn ends. The others go on. |
+| **Resume** next to one CLI, while everything is paused | [Only that CLI works](#resume-one-cli-while-everything-is-paused). The rest stays paused. |
 | Commit a `PAUSE` file to `main` (works from the phone; see `PAUSE.example`) | No new task starts, except one you [start with `run-now`](#run-one-task-during-a-pause), and the current one finishes. Open PRs [are still finished](#what-a-pause-still-does), unless the file has the line `mode: stop`. `until: YYYY-MM-DD` makes it expire by itself, e.g. to skip a heavy week. A session burn goes on: press **Stop burn**. |
 | `touch /srv/claude-runner/PAUSE` on the server | Same, local. |
 | **Stop burn** / **Stop all burns** on the dashboard | Ends one CLI's session burn, or all of them. The current tasks finish. |
@@ -24,7 +25,7 @@ softer: it starts nothing new, and finishes what is open. **Pause everything** o
 | [Auto-merge](pull-requests.md#reviewing-fast) of what its rules allow | goes on | waits |
 | A workflow commit you approved, for a PR that is already open | is pushed | waits |
 | Work for [your own model server](model-server.md#it-works-whenever-it-can) | goes on | waits |
-| Tasks you press **Run now** on, and those of a [session burn](#burning-one-session) | run | run |
+| Tasks you press **Run now** on, those of a [session burn](#burning-one-session), and those of [a CLI you resumed](#resume-one-cli-while-everything-is-paused) | run | run |
 
 Work on open PRs doesn't wait for the burn window either: what was started is finished. Usage-limit cooldowns,
 `reserve_pct` and the limits of automatic fixes and review rounds apply as always. If there is a
@@ -43,6 +44,21 @@ its issue. That task runs and the rest of the queue stays paused.
   cooldown ends, even if the queue is still paused.
 - To call it off before it starts, press **Take out of the queue**. **Resume** and then **Pause** calls off all of them.
 
+## Resume one CLI while everything is paused
+
+Press **Resume** next to a CLI on the home page, for example to let [your own model server](model-server.md) work on while
+the CLIs with a plan wait. The home page then says **Paused, except** that CLI.
+
+- It takes every task that it may do, as if it was the only CLI and nothing was paused: also work on open PRs, and your
+  messages if it can answer them. Its burn window, reserve and limits apply as always.
+- What only another CLI may do waits. So do automatic merges and approved workflow commits. **Run now** on a task
+  still works with every CLI.
+- It lasts until you press **Pause** next to that CLI or **Pause everything**, or until the pause ends. After the next
+  **Pause**, nothing works until you resume it again.
+- It also works during a committed `PAUSE` file with `mode: stop`. A change to that file holds the CLI again.
+
+By hand, it is the file `state/resume-<cli>` on the server, newer than the `PAUSE` file.
+
 ## Burning one session
 
 A burn uses up what is left of a CLI's current session (Claude's are 5 hours) and starts no other, for example before a
@@ -58,7 +74,7 @@ A CLI that is paid by use, or that works with [your own model server](model-serv
 
 - Tasks run in the usual order, whatever the window and both `PAUSE` files say. `reserve_pct`, the PR limits and every
   approval still apply. Chat replies stay paused during a pause.
-- **During a pause**, only the CLIs that are burned get new tasks, and your own model server. Work that only another CLI
+- **During a pause**, only the CLIs that are burned get new tasks, those you resumed, and your own model server. Work that only another CLI
   may do waits. [Which CLI may do what](../reference/agent-clis.md) doesn't change.
 - **When the session resets**, no new task starts for the burn. One that is running then finishes, on the next session's
   usage.
