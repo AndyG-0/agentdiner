@@ -31,6 +31,7 @@ class Home(unittest.TestCase):
             (self.home / d).mkdir(parents=True)
         window = '[window]\nreset = "Fri 00:00 UTC"\nhours = 24\n'
         (self.home / "queue/config.toml").write_text(f'[preview]\nspool = "{self.home}/spool"\n{window}')
+        (self.home / "queue/repos.toml").write_text("")
         self.dash = D.Dashboard(self.home)
 
     def ui(self, **fields: Any) -> None:
@@ -737,6 +738,17 @@ class Start(Home):
         self.assertEqual(D.main(args), D.EXIT_CONFIG)
         env.write_text(f"DASHBOARD_PASSWORD={PASSWORD}\nDASHBOARD_SECRET={'s' * 64}\n")
         self.assertEqual(D.main(args), D.EXIT_CONFIG)  # no [preview] host
+
+    def test_a_bug_in_the_helpers_is_not_the_end(self) -> None:
+        bug, other = AttributeError("no such field"), KeyError("x")
+        with (
+            mock.patch.object(self.dash, "retry_helpers", side_effect=[bug, bug, other, None, other]),
+            self.assertLogs(D.log, "ERROR") as logged,
+        ):
+            for _ in range(5):
+                self.dash.run_helpers(NOW)
+        self.assertEqual(len(logged.records), 3)  # not again for the same one in a row
+        self.assertIn("no such field", logged.output[0])
 
 
 if __name__ == "__main__":
