@@ -30,7 +30,7 @@ import tool_problems  # noqa: E402
 log = logging.getLogger("runner")
 
 DB_FILE = "metrics.db"  # in state/
-SCHEMA_VERSION = 5  # 2: call_ends, causes, prs and proposals. 3: call_tools. 4: run_hosts. 5: ran_on
+SCHEMA_VERSION = 6  # 2: call_ends, causes, prs and proposals. 3: call_tools. 4: run_hosts. 5: ran_on. 6: burn_clis
 HOSTS_MAX = 200  # addresses kept of one run: the agent chooses them
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
@@ -126,6 +126,10 @@ CREATE TABLE IF NOT EXISTS burns (
     started_at TEXT NOT NULL,
     ended_at TEXT NOT NULL,                    -- '' = nobody ended it: it ended at resets_at
     resets_at TEXT NOT NULL                    -- '' = not known
+);
+CREATE TABLE IF NOT EXISTS burn_clis (         -- whose session a burn was about. None: Claude's
+    id TEXT PRIMARY KEY,
+    cli TEXT NOT NULL
 );
 CREATE TABLE IF NOT EXISTS prs (               -- the bot's PRs, as GitHub last had them
     url TEXT PRIMARY KEY,
@@ -424,8 +428,8 @@ class Metrics:
             (info["log"], started, *(str(info.get(f) or "") for f in fields), round(minutes, 1)),
         )
 
-    def note_burn(self, old: dict | None, new: dict | None, now: dt.datetime) -> None:
-        """Follow a change of the session burn's record (runner.change_burn)."""
+    def note_burn(self, old: dict | None, new: dict | None, now: dt.datetime, cli: str = "") -> None:
+        """Follow a change of the record of a CLI's session burn (runner.change_burn)."""
 
         def reset(rec: dict) -> str:
             t = parse(rec.get("resets_at"))
@@ -441,6 +445,8 @@ class Metrics:
                         "CASE excluded.resets_at WHEN '' THEN resets_at ELSE excluded.resets_at END",
                         (rec["id"], stamp(asked), reset(rec)),
                     )
+                    if cli:
+                        db.execute("INSERT OR IGNORE INTO burn_clis VALUES (?, ?)", (rec["id"], cli))
             if gone:  # after its session, it ended at the reset: only its last task was still to be finished
                 db.execute(
                     "UPDATE burns SET ended_at = :now WHERE id = :id AND ended_at = '' "

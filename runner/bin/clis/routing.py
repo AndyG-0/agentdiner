@@ -325,6 +325,12 @@ def check_repo(name: str, entry: dict, cfg: dict, kinds: Iterable[str]) -> list[
     return out
 
 
+def check_new_repos(cfg: dict) -> list[str]:
+    """What is wrong with the CLIs of the repos that the bot makes itself."""
+    new = cfg.get("new_repos", {})
+    return _check_names("[new_repos] cli", new["cli"], setups(cfg)) if "cli" in new else []
+
+
 def _check_section(at: str, s: dict, cli: Cli) -> list[str]:
     out = [f"{at}: unknown key {k}" for k in s if k not in SECTION_KEYS]
     if not isinstance(s.get("enabled", True), bool):

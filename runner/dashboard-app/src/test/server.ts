@@ -32,7 +32,7 @@ const AT = "2026-01-05T10:00:00+00:00";
 
 export const cli = (some: Partial<Schemas["Cli"]> = {}): Schemas["Cli"] => ({
   name: "claude", label: "Claude", tested: true, state: "ready", until: "", reason: "", switched: false, work: null, note: "", auth: "subscription", model: "opus", version: "2.1.348",
-  cap: null, spent: null, limits: null, refresh: "call", usage_check: null, tests: [], ...some,
+  cap: null, spent: null, limits: null, refresh: "call", usage_check: null, burn: null, can_burn: false, tests: [], ...some,
 });
 
 export const status = (some: Partial<Schemas["Status"]> = {}): Schemas["Status"] => ({
@@ -72,7 +72,7 @@ export const metrics = (some: Partial<Schemas["Metrics"]> = {}): Schemas["Metric
   proposals: {waiting: 4, dropped: 1, no_pr: 0, open: 1, closed: 0, merged: 2, needs_user: 1, to_run: 1500, to_pr: 35, to_merge: 200},
   repos: [{repo: "me/app", tasks: 12, stopped: 3, runs: 18, minutes: 290, cost: 40}, {repo: "", tasks: 0, stopped: 0, runs: 2, minutes: 10, cost: 1.5}],
   runners: [{runner: "big-pc", tasks: 8, stopped: 2, minutes: 200}, {runner: "local", tasks: 4, stopped: 1, minutes: 90}],
-  burns: [{start: "2026-01-05T11:00:00Z", end: "2026-01-05T15:00:00Z", tasks: 4, used_from: 0.3, used_to: 0.97}],
+  burns: [{cli: "Claude", start: "2026-01-05T11:00:00Z", end: "2026-01-05T15:00:00Z", tasks: 4, used_from: 0.3, used_to: 0.97}],
   ...some,
 });
 

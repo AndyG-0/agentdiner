@@ -99,5 +99,5 @@ agent image isn't built again. The CLI needs its section in `config.toml`. One t
 in `[cli] order` comes last in the order while you have it on.
 
 The last CLI that is on can't be turned off: use [Pause](pausing.md#what-a-pause-still-does) to stop all work. While Claude is off,
-what only Claude can do waits: answers to your messages on tasks, session burns, and tasks of repos that name only Claude.
-Turning it off also ends a session burn. Turning on an experimental CLI doesn't give it your private repos: you have to [name it for them](#4-say-which-repos-may-use-it).
+what only Claude can do waits: answers to your messages on tasks, and tasks of repos that name only Claude.
+Turning a CLI off also ends the burn of its session. Turning on an experimental CLI doesn't give it your private repos: you have to [name it for them](#4-say-which-repos-may-use-it).

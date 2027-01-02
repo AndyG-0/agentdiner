@@ -115,7 +115,10 @@ class Reports(unittest.TestCase):
         self.assertEqual({k: session[k] for k in want}, want)
         (burn,) = got["burns"]
         self.assertEqual((burn["end"], burn["tasks"]), (M.stamp(reset), 1))
-        self.assertEqual((burn["used_from"], burn["used_to"]), (0.6, 0.95))
+        self.assertEqual((burn["cli"], burn["used_from"], burn["used_to"]), ("Claude", 0.6, 0.95))
+        self.store.note_burn(None, {**asked, "id": "o"}, NOW, "opencode")
+        other = next(b for b in self.report()["burns"] if b["cli"] == "OpenCode")
+        self.assertEqual((other["used_from"], other["used_to"]), (None, None))  # what is kept is about Claude's limits
 
     def test_weeks(self) -> None:
         reset = NOW + 24 * HOUR

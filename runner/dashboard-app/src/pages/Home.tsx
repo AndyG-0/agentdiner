@@ -68,7 +68,7 @@ export function Home() {
           );
         })} /></Part>}
         <Part title="Next" count={queue.length} half>
-          <List items={queue.map((q) => <QueueItem key={q.number} task={q} closed={Boolean(s.window.closed)} />)}
+          <List items={queue.map((q) => <QueueItem key={q.number} task={q} closed={Boolean(s.window.closed) && s.burn?.phase !== "active"} />)}
             empty={local ? "Nothing is queued." : "No ready issues."} />
         </Part>
         <Part title="Recent activity" half>
@@ -76,7 +76,7 @@ export function Home() {
         </Part>
         {testing.length > 0 && <Part title="Still testing" count={testing.length}><List items={testing} limit={Infinity} /></Part>}
         {plans.length > 0 && <Part title="Usage">
-          {plans.map((c) => <Usage key={c.name} cli={c} named />)}
+          {plans.map((c) => <Usage key={c.name} cli={c} named burns={plans.length > 1} />)}
           <p><Link to="/metrics">Metrics</Link></p>
         </Part>}
         <Version version={s.version} />

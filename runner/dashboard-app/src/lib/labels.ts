@@ -51,17 +51,27 @@ export const pauseHolds = (s: Status | undefined) => Boolean(s?.paused) && s?.bu
 /** Run now on one task also runs it during a pause; the button says so. */
 export const despitePause = (text: string, s: Status | undefined) => (pauseHolds(s) ? `${text} despite the pause` : text);
 
+export const both = (names: string[]) =>
+  (names.length > 1 ? `${names.slice(0, -1).join(", ")} and ${names.at(-1)}` : names[0] ?? "");
+/** A CLI that is on and has sessions, so there is something to burn. */
+const hasPlan = (c: Schemas["Cli"]) => c.state !== "off" && c.auth === "subscription";
+/** The CLIs that work with your own model server. A pause doesn't hold them. */
+const ownServers = (s: Status) => both(s.clis.filter((c) => c.state !== "off" && c.auth === "none").map((c) => c.label));
+
 /** The headline and the sentence under it, on Home. */
 export function describe(s: Status): [string, string] {
   const next: string[] = [], others = s.runners.filter((r) => r.name !== "local" && r.state === "working").map((r) => r.name);
-  const until = s.burn?.until ? `until ${clock(s.burn.until)}` : "until it resets";
+  const burned = s.burn?.clis ?? [], several = burned.length > 1;
+  const until = s.burn?.until ? `until ${clock(s.burn.until)}` : several ? "until they reset" : "until it resets";
+  const burning = several ? `Burning the ${both(burned)} sessions ${until}` : s.clis.filter(hasPlan).length > 1
+    ? `Burning the ${burned[0]} session ${until}` : `Burning this session ${until}`;
   if (s.version.stop_requested) next.push("Stops after this task to update.");
-  else if (s.burn?.phase === "active") next.push(`Burning this session ${until}.`);
-  else if (s.paused) next.push(s.stopped ? "Stops after this task." : "Paused: after this, only work on open PRs.");
+  else if (s.burn?.phase === "active") next.push(`${burning}.`);
+  else if (s.paused) next.push(s.stopped ? "Stops after this task." : `Paused: after this, only work on open PRs${ownServers(s) && ` and for ${ownServers(s)}`}.`);
   if (s.burn && s.mode !== "working" && s.mode !== "checking") {
     if (s.burn.phase === "finishing") return ["Finishing one task after the reset",
       `The session is used up${s.cooldown?.until ? `. The interrupted task goes on after ${clock(s.cooldown.until)}` : ""}. Nothing else starts for this burn.`];
-    if (!s.cooldown) return [`Burning this session ${until}`, "Nothing to do right now. The runner looks for work every 15 minutes."];
+    if (!s.cooldown) return [burning, "Nothing to do right now. The runner looks for work every 15 minutes."];
   }
   switch (s.mode) {
     case "working": return s.task
@@ -70,9 +80,10 @@ export function describe(s: Status): [string, string] {
     case "paused": {
       const end = s.local_pause ? "Press Resume to end this." : `${s.paused}. Remove the PAUSE file on GitHub to resume.`;
       if (s.stopped) return ["Stopped", `Open PRs wait too. Only tasks you start with Run now run. ${end}`];
+      const own = ownServers(s), goes = own && !s.cooldown ? `${own} keeps working, as your own model server costs no tokens. ` : "";
       const prs = s.cooldown ? `Open PRs wait ${s.cooldown.until ? `for a ${s.cooldown.cli} usage limit until ${clock(s.cooldown.until)}` : `until you resume ${s.cooldown.cli} in Settings`}. `
         : s.window.closed && !s.window.closed.startsWith("outside burn window") ? `Open PRs wait too: ${s.window.closed}. ` : "";
-      return ["Paused: finishing open PRs, no new tasks", `${prs}Of the other tasks, only those you start with Run now run. ${end}`];
+      return ["Paused: finishing open PRs, no new tasks", `${prs}${goes}Of the other tasks, only those you start with Run now run. ${end}`];
     }
     case "cooldown": return s.cooldown?.until ? [`Waiting for a ${s.cooldown.cli} usage limit`,
       `No task starts: ${s.cooldown.reason}, until ${clock(s.cooldown.until)}. It carries on by itself.`]
@@ -92,8 +103,8 @@ export function runnerButtons(s: Status): {action: RunnerAction; text: string; p
   return [
     s.local_pause ? {action: "resume" as const, text: "Resume", primary: true} : {action: "pause" as const, text: "Pause"},
     ...(!s.stopped ? [{action: "stop-everything" as const, text: "Stop everything"}] : []),
-    ...(s.can_burn ? [{action: "burn-session" as const, text: "Burn this session"}] : []),
-    ...(s.burn ? [{action: "stop-burn" as const, text: "Stop burn"}] : []),
+    ...(s.can_burn ? [{action: "burn-session" as const, text: s.clis.filter((c) => c.can_burn).length > 1 ? "Burn all sessions" : "Burn this session"}] : []),
+    ...(s.burn ? [{action: "stop-burn" as const, text: s.burn.clis.length > 1 ? "Stop all burns" : "Stop burn"}] : []),
     ...(!running && !(s.stopped && pauseHolds(s)) ? [{action: "run" as const, text: "Check for work"}] : []),
     ...(s.cooldown?.until ? [{action: "clear-cooldown" as const, text: "Clear cooldown"}] : []),
     ...(!s.version.stop_requested ? [{action: "update" as const, text: "Update now", primary: Boolean(s.version.waiting)}] : []),

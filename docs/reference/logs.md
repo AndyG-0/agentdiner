@@ -18,7 +18,7 @@
         - `first-sweeps.json`: when each new repo's first maintenance began;
         - `cooldown.json`;
         - `claims.json`: the task and repo that the runner works on now;
-        - `session-burn.json`: the [session burn](../guides/pausing.md#burning-one-session) that is on, and the task it still has to finish;
+        - `session-burn.json`: the [session burn](../guides/pausing.md#burning-one-session) of Claude that is on, and the task it still has to finish; `session-burn-<cli>.json` for another CLI;
         - `health.json`: what is [wrong on the server](../guides/fix-a-runner.md), and `told-problems.json`: the problems you were
             already notified about;
         - `cli-switches.json`: which CLIs you [turned on or off](../guides/add-a-cli.md#turning-a-cli-on-or-off) in the dashboard;

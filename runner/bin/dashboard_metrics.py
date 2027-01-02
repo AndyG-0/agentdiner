@@ -16,6 +16,7 @@ from zoneinfo import ZoneInfo
 import egress
 import metrics as M
 import names as N
+from clis import CLIS, DEFAULT
 from runners import LOCAL
 
 DAYS = (7, 30, 90, 365)
@@ -207,6 +208,9 @@ class Report:
         self.burns = [
             dict(r) for r in db.execute("SELECT * FROM burns WHERE started_at >= ? ORDER BY started_at DESC", (first,))
         ]
+        whose = {r["id"]: r["cli"] for r in db.execute("SELECT * FROM burn_clis")} if version >= 6 else {}
+        for burn in self.burns:
+            burn["cli"] = whose.get(burn["id"], DEFAULT)
         self.since = db.execute(
             "SELECT min(t) FROM (SELECT min(started_at) AS t FROM calls UNION ALL SELECT min(started_at) FROM tasks)"
         ).fetchone()[0]
@@ -606,13 +610,15 @@ class Report:
         seen = [
             r
             for r in self.limits
-            if r["window"] == "five_hour"
+            if r["window"] == "five_hour"  # what is kept is about Claude's limits
+            and b["cli"] == DEFAULT
             and b["resets_at"]
             and abs(at(r["resets_at"]) - at(b["resets_at"])) < SESSION / 10
         ]
         earlier = [r["used"] for r in seen if r["at"] <= b["started_at"]]
         later = [r["used"] for r in seen if not end or r["at"] <= end]
         return {
+            "cli": CLIS[b["cli"]].label if b["cli"] in CLIS else b["cli"],
             "start": b["started_at"],
             "end": end if over else None,
             "tasks": len(logs),

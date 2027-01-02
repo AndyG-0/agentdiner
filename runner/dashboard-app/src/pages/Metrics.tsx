@@ -384,10 +384,10 @@ function Burns({burns}: {burns: Metrics["burns"]}) {
     <section className="card">
       <h2>Session burns</h2>
       {burns.length === 0 ? <p className="quiet">None in this period.</p>
-        : <Table label="Session burns" head={["Started", "Length", "Tasks", "5-hour limit"]} rows={burns.map((b) => [
-          moment(b.start),
+        : <Table label="Session burns" head={["Started", "CLI", "Length", "Tasks", "5-hour limit"]} rows={burns.map((b) => [
+          moment(b.start), b.cli,
           b.end ? span((Date.parse(b.end) - Date.parse(b.start)) / 60000) : "Still going",
-          b.tasks, `${percent(b.used_from)} → ${percent(b.used_to)}`,
+          b.tasks, b.used_from === null && b.used_to === null ? "–" : `${percent(b.used_from)} → ${percent(b.used_to)}`,
         ])} />}
     </section>
   );

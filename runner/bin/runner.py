@@ -3730,10 +3730,15 @@ def burn_in_force(rec, now: dt.datetime) -> dict | None:
     return {**rec, "ends": ends} if now < ends else None
 
 
-def change_burn(state: Path, change: Callable[[dict | None], dict | None]) -> dict | None:
-    """Replace the session burn's record with change(record); None removes it. Under a lock, as the dashboard and the
-    runner both change it."""
-    path = state / BURN_FILE
+def cli_file(name: str, cli: str) -> str:
+    """The file in state/ with this about a CLI: `cooldown.json` for Claude, `cooldown-<cli>.json` for another."""
+    return name if cli in ("", load_clis().DEFAULT) else name.replace(".", f"-{cli}.", 1)
+
+
+def change_burn(state: Path, change: Callable[[dict | None], dict | None], cli: str = "") -> dict | None:
+    """Replace the record of a CLI's session burn with change(record); None removes it. Under a lock, as the dashboard
+    and the runner both change it."""
+    path = state / cli_file(BURN_FILE, cli)
     with open(state / "session-burn.lock", "w") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX)
         try:
@@ -3749,7 +3754,7 @@ def change_burn(state: Path, change: Callable[[dict | None], dict | None]) -> di
             tmp.replace(path)
     if new != old:
         try:
-            load_metrics().Metrics(state).note_burn(old if isinstance(old, dict) else None, new, utcnow())
+            load_metrics().Metrics(state).note_burn(old if isinstance(old, dict) else None, new, utcnow(), cli)
         except Exception as e:  # noqa: BLE001  (the burn itself counts, not what is kept about it)
             log.warning("metrics: burn not recorded: %s", str(e)[-300:])
     return new
@@ -4036,7 +4041,7 @@ CLI_PAUSE = "pause-"  # state/pause-<cli> exists: that CLI gets no work
 MIN_BUDGET = 0.01  # US dollars: with less than this left of a daily spend cap, nothing starts
 CHAT_NEEDS = ("resume", "no_tools")  # what a CLI must be able to do to answer messages
 NO_AGENT = ("blocked-setup", "workflow-push", "followup-stop")  # the kinds of task that run no agent
-BURN_FILE = "session-burn.json"  # the dashboard's "Burn this session", while it is on: see burn_in_force()
+BURN_FILE = "session-burn.json"  # the dashboard's "Burn this session", while it is on: see burn_in_force(). One per CLI
 USAGE_CHECK_FILE = "usage-check.json"  # the dashboard's "Refresh" for a CLI's usage, per CLI as well: see usage_check()
 LAST_PULL_FILE = "last-pull"  # when the checkouts were last updated (also written by run-queue.sh)
 APP_PIN_FILE = "app-pin"  # the commit that `agentdiner rollback` holds the app at (run-queue.sh)
@@ -5075,14 +5080,9 @@ class Runner:
 
     def usable(self, now: dt.datetime) -> list[str]:
         """The CLIs that could run a task on this lane's runner if they were free: enabled and ready there, by priority. If
-        none is ready they all count, so that a task runs and fails with the reason. A session burn is about Claude's
-        session, so nothing else runs during one."""
-        default, on = load_clis().DEFAULT, self.enabled()
-        if len(on) > 1:
-            on = [n for n in on if self.fits(n)] or on
-            if default in on and self.burn(now):
-                return [default]
-        return on
+        none is ready they all count, so that a task runs and fails with the reason."""
+        on = self.enabled()
+        return ([n for n in on if self.fits(n)] or on) if len(on) > 1 else on
 
     def fits(self, cli: str) -> bool:
         """Whether a CLI can work on this lane's runner, as far as is known. Each machine has its own logins: what another
@@ -5095,7 +5095,7 @@ class Runner:
 
     def state_file(self, name: str, cli: str) -> str:
         """The file in state/ with this about a CLI: `cooldown.json` for Claude, `cooldown-<cli>.json` for another."""
-        return name if cli in ("", load_clis().DEFAULT) else name.replace(".", f"-{cli}.", 1)
+        return cli_file(name, cli)
 
     def limits_of(self, cli: str = "") -> dict | None:
         """The usage limits as a CLI last reported them."""
@@ -5162,11 +5162,15 @@ class Runner:
 
     def cli_level(self, cli: str, now: dt.datetime) -> int:
         """What a CLI is free for: 0 nothing, 1 only what the owner asked for (the usage reserve is reached), 2 also open
-        PRs (outside its burn window), 3 everything. A session burn lifts the last two."""
+        PRs (outside its burn window), 3 everything. A burn of its session lifts the last two. While paused, a burn of
+        another CLI's session lets only that one work, and the owner's own model server, unless everything is stopped."""
         if self.blocked(cli, now):
             return 0
-        if self.burn(now) and cli == load_clis().DEFAULT:
+        burning = self.burning(now)
+        if cli in burning:
             return 3
+        if burning and (self.stopped(now) or self.paused(now) and not self.setup(cli).server):
+            return 0
         return 1 if self.reserve_of(cli, now) else 2 if self.closed(cli, now) else 3
 
     def free_clis(self, now: dt.datetime, but: str = "") -> list[str]:
@@ -5217,12 +5221,15 @@ class Runner:
         )
 
     def may_use(self, choices: Iterable[str], need: int, now: dt.datetime) -> str:
-        """The first of these CLIs that is free for work that needs this cli_level(), or ""."""
-        usable = self.usable(now)
-        usable = [
-            c for c in usable if (len(usable) == 1 or self.cli_level(c, now) >= need) and not self.server_taken(c)
+        """The first of these CLIs that is free for work that needs this cli_level(), or "". One whose session is burned
+        goes first: what is left of it is lost at the reset."""
+        usable, burning = self.usable(now), self.burning(now)
+        free = [
+            c
+            for c in choices
+            if c in usable and (len(usable) == 1 or self.cli_level(c, now) >= need) and not self.server_taken(c)
         ]
-        return next((c for c in choices if c in usable), "")
+        return next((c for c in free if c in burning), free[0] if free else "")
 
     def works_here(self, cli: str, now: dt.datetime) -> bool:
         """Whether a CLI can work on this machine, asked by the lane of another one."""
@@ -5230,16 +5237,23 @@ class Runner:
         ended = held.get("reason") in load_clis().routing.ONLY_HERE and (parse_time(held.get("until")) or now) > now
         return self.logged_in(cli) and not ended
 
-    def routed(self, task: Task, now: dt.datetime) -> bool:
-        """Choose the CLI for a task: the first one it may run on that is free for it. False if there is none, so it
-        waits. With one CLI there is nothing to choose, and the caller has looked at its limits. Nor may another lane be
-        at work on the same thing, or the task be for another runner."""
+    def routed(self, task: Task, now: dt.datetime, only: str = "") -> bool:
+        """Choose the CLI for a task: the first one it may run on that is free for it, or `only` that one. False if there
+        is none, so it waits. With one CLI there is nothing to choose, and the caller has looked at its limits. Nor may
+        another lane be at work on the same thing, or the task be for another runner."""
         if why := self.busy(task.kind, task.repo, self.task_numbers(task)) or self.elsewhere(task):
             log.info("skip %s: %s", task.label(), why)
             return False
         if task.kind in NO_AGENT:
             return True
-        choices = self.cli_choices(task)
+        finishing = self.__dict__.get("_finishing")  # choose_task() picks a burn's cut-off task, which is for that CLI
+        if not finishing and self.cut_off(task, now):
+            log.info("skip %s: the session burn that it was cut off in finishes it", task.label())
+            return False
+        choices = [c for c in self.cli_choices(task) if c == (only or c)]
+        if finishing:
+            task.cli = finishing if finishing in choices else ""
+            return bool(task.cli)
         if task.kind == "memory" and self.lane != LOCAL_LANE:  # it runs on this machine: see elsewhere()
             choices = [c for c in choices if self.works_here(c, now)]
         task.cli = self.may_use(choices, 1 if task.urgent else 2 if task.pr else 3, now)
@@ -5401,12 +5415,56 @@ class Runner:
         self.set_cooldown(kind or "session", utcnow(), *other)
 
     # ---- session burn ------------------------------------------------------------------------------
-    def burn(self, now: dt.datetime) -> dict | None:
-        """The session burn that this run works for, or None. A run for one given task or PR has nothing to do with it."""
-        rec = burn_in_force(self.read_json(BURN_FILE, None), now)
+    # Each CLI has its own sessions, so each has its own burn.
+    def burn(self, now: dt.datetime, cli: str = "") -> dict | None:
+        """The burn of a CLI's session that this run works for, or None. A run for one given task or PR has nothing to do
+        with it."""
+        rec = burn_in_force(self.read_json(self.state_file(BURN_FILE, cli), None), now)
         return None if not rec or self.readonly or self.args.task or self.args.pr else rec
 
-    def change_burn(self, burn_id: str, **fields) -> bool:
+    def burns(self, now: dt.datetime) -> dict[str, dict]:
+        """The burns that are on, by CLI."""
+        return {cli: rec for cli in self.enabled() if (rec := self.burn(now, cli))}
+
+    def burning(self, now: dt.datetime) -> list[str]:
+        """The CLIs that take any task now because their session is burned, whatever the window and the PAUSE files say."""
+        active = [cli for cli, rec in self.burns(now).items() if rec["phase"] == "active"]
+        usable = self.usable(now) if active else []
+        return [cli for cli in active if cli in usable and not self.blocked(cli, now)]
+
+    def to_finish(self, now: dt.datetime) -> tuple[str, dict] | None:
+        """(CLI, its burn) if the task that a session limit cut off can go on now. It does so where it began: on this
+        machine."""
+        if self.lane != LOCAL_LANE:
+            return None
+        for cli, rec in self.burns(now).items():
+            if rec["phase"] != "finishing" or self.blocked(cli, now):
+                continue
+            was = rec["resume"]
+            busy = self.busy(was["kind"], was.get("repo"), filter(None, [was.get("number")]))
+            if busy := busy or self.away(self.lane) and f"runner {self.lane} is paused":
+                log.info("the session burn's interrupted task waits: %s", busy)
+                continue
+            return cli, rec
+        return None
+
+    def cut_off(self, task: Task, now: dt.datetime) -> bool:
+        """Whether a burn still has to finish this task, or one that it shares a PR with: nothing else may begin it."""
+        for rec in self.burns(now).values():
+            was = rec.get("resume") if rec["phase"] == "finishing" else None
+            if not was:
+                continue
+            if was["kind"] == "followup":
+                same = bool(task.pr) and (task.repo, task.pr["number"]) == (was["repo"], was["number"])
+            elif was["kind"] == "maintenance":
+                same = bool(task.item) and (task.repo, task.item.id) == (was["repo"], was["item"])
+            else:
+                same = bool({was.get("number"), *(was.get("bundle") or [])} & self.task_numbers(task))
+            if same:
+                return True
+        return False
+
+    def change_burn(self, burn_id: str, cli: str = "", **fields) -> bool:
         """Update the burn with this id, or end it if no fields are given. False if it is over or another one is on."""
         found = False
 
@@ -5417,33 +5475,36 @@ class Runner:
             found = True
             return {**rec, **fields} if fields else None
 
-        change_burn(self.state, change)
+        change_burn(self.state, change, cli)
         return found
 
-    def pin_burn(self, stream: Path) -> None:
-        """After an agent run: if the burn's session has no known end yet, take it from that run. It is never moved
-        later, or the burn would go on into the next session."""
-        rec = burn_in_force(self.read_json(BURN_FILE, None), self.now())
+    def pin_burn(self, stream: Path, cli: str = "") -> None:
+        """After an agent run: if the burn's session has no known end yet, take it from that run, or from the usage that
+        was read after it. It is never moved later, or the burn would go on into the next session."""
+        rec = burn_in_force(self.read_json(self.state_file(BURN_FILE, cli), None), self.now())
         if self.readonly or not rec or rec.get("resets_at"):
             return
-        reset = first_session_reset(
-            load_clis().get().read(stream, ('"rate_limit_event"',)), parse_time(rec["asked_at"])
-        )
-        if reset and self.change_burn(rec["id"], resets_at=reset.isoformat()):
+        if cli in ("", load_clis().DEFAULT):
+            events = load_clis().get().read(stream, ('"rate_limit_event"',))
+            reset = first_session_reset(events, parse_time(rec["asked_at"]))
+        else:
+            reset = self.session_reset(self.now(), cli=cli)
+        if reset and self.change_burn(rec["id"], cli, resets_at=reset.isoformat()):
             log.info("session burn: this session ends %s", reset.isoformat())
 
     def burn_interrupted(self, task: Task) -> bool:
         """A usage limit stopped a burn's task, so the burn takes no new work. True if this task goes on where it
-        stopped, after the reset; otherwise the burn is over."""
-        cooldown = self.read_json(COOLDOWN_FILE, {})
-        rec = burn_in_force(self.read_json(BURN_FILE, None), self.now())
+        stopped, after the reset; otherwise the burn is over, as it always is with a CLI that can't resume a session."""
+        cooldown = self.read_json(self.state_file(COOLDOWN_FILE, task.cli), {})
+        rec = burn_in_force(self.read_json(self.state_file(BURN_FILE, task.cli), None), self.now())
         if not rec or rec["id"] != task.burn or rec["phase"] != "active":
             return False  # stopped meanwhile, or the session it was for is over
         if not task.session or not task.digest or not str(cooldown.get("reason")).startswith("session"):
-            self.change_burn(task.burn)
+            self.change_burn(task.burn, task.cli)
             return False
         return self.change_burn(
             task.burn,
+            task.cli,
             phase="finishing",
             resets_at=cooldown["until"],
             resume={
@@ -5458,6 +5519,7 @@ class Runner:
                 "digest": task.digest,
                 "resumed": task.resumed,
                 "model": task.model,
+                "cli": task.cli or load_clis().DEFAULT,
             },
         )
 
@@ -5724,6 +5786,7 @@ class Runner:
                 "setup_cmd": self.new_repos.get("setup_cmd", ""),
                 "test_cmd": self.new_repos.get("test_cmd", ""),
                 "maintenance": [],
+                **({"cli": self.new_repos["cli"]} if "cli" in self.new_repos else {}),
             }
         return None
 
@@ -6344,7 +6407,11 @@ class Runner:
         task.bundle = [
             t.issue
             for _, t, _ in cands
-            if t is not task and self.bundleable(t) and t.repo == task.repo and issue_group(t.issue, self.bot) == group
+            if t is not task
+            and self.bundleable(t)
+            and t.repo == task.repo
+            and issue_group(t.issue, self.bot) == group
+            and not self.cut_off(t, self.now())
         ][: size - 1]
         if task.bundle:
             log.info("bundle #%s with %s", task.issue["number"], ", ".join(f"#{i['number']}" for i in task.bundle))
@@ -6426,8 +6493,9 @@ class Runner:
                     )
         return task
 
-    def pick_maintenance(self, now: dt.datetime, only: tuple[str, str] | None = None) -> Task | None:
-        """The next maintenance item that is due; with `only`, that (repo, item id) or nothing."""
+    def pick_maintenance(self, now: dt.datetime, only: tuple[str, str] | None = None, cli: str = "") -> Task | None:
+        """The next maintenance item that is due; with `only`, that (repo, item id) or nothing; with `cli`, one that this
+        CLI may do."""
         rotation = self.read_json(ROTATION_FILE, {})
         cap = self.cfg["limits"].get("max_open_bot_prs_per_repo", 5)
         red: set[str] = set()
@@ -6460,7 +6528,7 @@ class Runner:
                 log.info("skip %s %s: %d open proposals (cap %d)", repo, item.id, backlog, pcap)
                 continue
             task = Task("maintenance", f"m-{item.id}-{slugify(repo, 30)}-{now:%Y%m%d%H%M}", repo, item=item)
-            if not self.routed(task, now):
+            if cli and cli not in self.cli_choices(task) or not self.routed(task, now, cli):
                 continue
             # An interrupted run (`only`) goes on: it was checked before it began.
             if item.mode == "pr" and not only and (why := self.red_default_branch(task, now)):
@@ -6688,7 +6756,8 @@ class Runner:
         """Approved workflow pushes (seconds, no Claude), follow-ups on the PRs of run-now issues, run-now issues, then
         the other follow-ups on open bot PRs, then the fixed-issues check (so no run is spent on an issue that is already
         fixed), then standards uplifts (PR tasks and issues, by repo priority), then the other ready issues by group,
-        maintenance, the dream. Finishing a PR that is already open comes before starting new work. `urgent_only`
+        maintenance, the dream. Finishing a PR that is already open comes before starting new work. The owner's own model
+        server has its work before the queue if there is another runner to go on with that. `urgent_only`
         (outside the burn window): only run-now issues, and what finishes an open PR."""
         cands = [] if self.args.pr else self.candidate_issues()
         for _, task, _ in cands:
@@ -6707,6 +6776,8 @@ class Runner:
             return followup
         if self.args.pr:
             return None
+        if not self.args.task and not urgent_only and self.others_work() and (own := self.pick_own_server(now, cands)):
+            return own
         if not self.args.task and not urgent_only and (check := self.pick_fixed_issues(now)):
             return check
         if not self.args.task and not urgent_only and (uplift := self.pick_uplift(now)):
@@ -6724,6 +6795,27 @@ class Runner:
         if self.args.task or urgent_only:
             return None
         return self.pick_maintenance(now) or self.pick_dream(now)
+
+    def others_work(self) -> bool:
+        """Whether another runner can take tasks too."""
+        return any(name != self.lane and not self.away(name) for name in self.runners())
+
+    def pick_own_server(self, now: dt.datetime, cands: list | None = None) -> Task | None:
+        """Work for the owner's own model server, which costs only electricity. So it always has some, as long as it
+        answers and something is due: neither the other CLIs' limits nor a pause hold it, only a stop does. That is an
+        issue that it is the first choice for, or maintenance that it may do."""
+        for cli in self.usable(now):
+            if not self.setup(cli).server or self.blocked(cli, now) or self.server_taken(cli):
+                continue
+            cands = self.candidate_issues() if cands is None else cands
+            for _, task, _ in cands:
+                if not task or task.kind in NO_AGENT or self.cli_choices(task)[:1] != [cli]:
+                    continue
+                if self.routed(task, now, cli):
+                    return self.with_bundle(task, cands)
+            if task := self.pick_maintenance(now, cli=cli):
+                return task
+        return None
 
     def pick_run_now(self, now: dt.datetime) -> Task | None:
         """While paused: an issue that the owner pressed Run now on since the pause began, or more work on its open PR."""
@@ -6752,7 +6844,7 @@ class Runner:
 
     def pick_despite_pause(self, now: dt.datetime, cooldown: str | None) -> Task | None:
         """While paused: first what the owner pressed Run now on. Then, unless everything is stopped, what finishes a PR
-        that is already open: an approved push, a follow-up, a review."""
+        that is already open: an approved push, a follow-up, a review. Then work for the owner's own model server."""
         if not cooldown and (task := self.pick_run_now(now)):
             return task
         if self.stopped(now):
@@ -6761,7 +6853,7 @@ class Runner:
             return task
         if cooldown:
             return None
-        return self.pick_open_pr(now)
+        return self.pick_open_pr(now) or self.pick_own_server(now)
 
     # ---- follow-ups: act on CI failures, review feedback and conflicts on the bot's open PRs ---------
     PR_FIELDS = (
@@ -7762,7 +7854,8 @@ class Runner:
         setup = self.setup(cli.name)
         minutes = setup.timeout_min or load_runners().timeout_min(self.cfg, runner)
         load_clis().server.write(cfgdir, setup.server, task.model, minutes * 60)
-        if task.resume or (here and task.burn and task.kind in BURN_RESUMABLE):  # another runner keeps no session
+        # Another runner keeps no session.
+        if task.resume or (here and task.burn and task.kind in BURN_RESUMABLE and "resume" in cli.can):
             session = task.resume["session"] if task.resume else str(uuid.uuid4())
             shutil.rmtree(home, ignore_errors=True)
             kept = home / cli.session_file(session)
@@ -7841,6 +7934,7 @@ class Runner:
             self.pin_burn(logdir / STREAM_FILE)
         elif limits:
             self.keep_limits(cli.name, limits)
+            self.pin_burn(logdir / STREAM_FILE, cli.name)
         elif cli.usage_command() and not self.readonly:  # before a cooldown is set, which ends with the limit
             try:
                 why = self.read_usage(cli.name)
@@ -7848,6 +7942,7 @@ class Runner:
                 why = str(e)[-300:] or type(e).__name__
             if why:
                 log.info("usage not read: %s", why)
+            self.pin_burn(logdir / STREAM_FILE, cli.name)
         task.used = model_usage(out)
         (logdir / "claude.json").write_text(out)
         (logdir / "claude.stderr").write_text(err)
@@ -12960,9 +13055,11 @@ class Runner:
             f"{f'  (only `{RUN_NOW}` issues{prs} will run)' if closed and not self.gate(now) else ''}"
             f"{self.pause_text(now)}"
         )
-        burn = burn_in_force(self.read_json(BURN_FILE, None), now)
-        if burn:
-            print(f"burn:       this session, {burn['phase']}, until {burn['ends'].isoformat()}")
+        burn = False
+        for cli in self.enabled():
+            if rec := burn_in_force(self.read_json(self.state_file(BURN_FILE, cli), None), now):
+                burn = True
+                print(f"burn:       {cli}'s session, {rec['phase']}, until {rec['ends'].isoformat()}")
         print("ready issues (in order: run-now, then by group, then P = repo priority, lowest first):")
         cands = self.candidate_issues()
         for issue, task, why in cands:
@@ -13097,48 +13194,39 @@ class Runner:
         """The next task, if the gate, the window and the limits let one through. It logs why not."""
         self.apply_starts()  # also while paused: the task then waits in the queue (the bot adds its label, so overrides_pause() is false)
         now = self.now()
-        burn = self.burn(now)
-        if burn and (reserve := self.reserve_reason(now)):
-            log.info("session burn ended: %s", reserve)
-            self.change_burn(burn["id"])
-            burn = None
-        finishing = bool(burn and burn["phase"] == "finishing")
+        for cli, rec in self.burns(now).items():
+            if reserve := self.reserve_of(cli, now):
+                log.info("session burn ended: %s", reserve)
+                self.change_burn(rec["id"], cli)
+        burning, finish = self.burning(now), self.to_finish(now)
         reason = self.paused(now)
-        held = bool(reason and (not burn or finishing and self.cooling_down(now)))
+        held = bool(reason and not burning and not finish)
         if held and self.stopped(now) and self.cooling_down(now):
             log.info("stop: %s", reason)
             return None
         self._pr_scan = {}  # the last task (or an auto-merge) may have pushed, reviewed, drafted or merged
         self.forget_continues()
         cooldown = self.cooling_down(now)
-        closed = None if burn else self.window_reason(now)
+        closed = None if burning or finish else self.window_reason(now)
         if held:
             task = self.pick_despite_pause(now, cooldown)
             if not task:
                 log.info("stop: %s", "; ".join(filter(None, (reason, cooldown or closed))))
                 return None
-            log.info("%s, but running %s (`%s` since the pause, or an open PR)", reason, task.label(), RUN_NOW)
+            log.info(
+                "%s, but running %s (`%s` since the pause, an open PR, or your own model server)",
+                reason,
+                task.label(),
+                RUN_NOW,
+            )
             cooldown = closed = None  # pick_despite_pause() has looked at both
-        elif finishing and not cooldown and self.lane != LOCAL_LANE:
-            log.info("stop: the session burn's interrupted task goes on where it began, on runner %s", LOCAL_LANE)
-            return None
-        elif finishing and not cooldown:
-            resume = burn["resume"]
-            busy = self.busy(resume["kind"], resume.get("repo"), filter(None, [resume.get("number")]))
-            if busy := busy or self.away(self.lane) and f"runner {self.lane} is paused":
-                log.info("stop: the session burn's interrupted task waits: %s", busy)
-                return None
-            task = self.interrupted_task(resume, now)
-            if not self.change_burn(burn["id"]):  # over before the task runs, so that a crash can't repeat it
-                raise StartOver  # stopped just now
-            if not task:
-                log.info("session burn ended: its interrupted task isn't due any more")
-                raise StartOver
-            log.info("session burn: finishing %s%s", task.label(), "" if task.resume else ", from the start")
+        elif finish:
+            task = self.finish_burn(*finish, now)
+            cooldown = None
         else:
             task = self.pick_push() if cooldown or closed else None
-            if burn and not cooldown:
-                log.info("session burn until %s", burn["ends"].isoformat())
+            for cli in burning:
+                log.info("%s: session burn until %s", cli, self.burns(now)[cli]["ends"].isoformat())
         if task and (cooldown or closed):
             log.info("%s, but running %s (an approved workflow push, no Claude run)", cooldown or closed, task.label())
             cooldown = closed = None
@@ -13153,9 +13241,27 @@ class Runner:
             return None
         if closed:
             log.info("%s, but running %s (`%s`, an open PR, or a proposal discussion)", closed, task.label(), RUN_NOW)
-        if burn and not finishing:
-            task.burn = burn["id"]
+        rec = None if finish else self.burn(now, task.cli)
+        if rec and rec["phase"] == "active":
+            task.burn = rec["id"]
             task.digest = self.task_digest(task) if task.kind in BURN_RESUMABLE else ""
+        return task
+
+    def finish_burn(self, cli: str, burn: dict, now: dt.datetime) -> Task:
+        """The task that a burn's session limit cut off. The burn is over with it."""
+        self._finishing = cli
+        try:
+            task = self.interrupted_task(burn["resume"], now)
+            if task and not task.cli and cli in self.cli_choices(task):
+                task.cli = cli
+        finally:
+            self._finishing = ""
+        if not self.change_burn(burn["id"], cli):  # over before the task runs, so that a crash can't repeat it
+            raise StartOver  # stopped just now
+        if not task:
+            log.info("session burn ended: its interrupted task isn't due any more")
+            raise StartOver
+        log.info("session burn: finishing %s%s", task.label(), "" if task.resume else ", from the start")
         return task
 
     def run_loop(self) -> int:

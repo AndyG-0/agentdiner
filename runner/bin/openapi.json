@@ -153,7 +153,7 @@
     "/runner/{action}": {
       "post": {
         "operationId": "runnerAction",
-        "summary": "Pause, stop everything, resume, start a run, update, clear a cooldown, burn the current Claude session, or refresh the Claude usage",
+        "summary": "Pause, stop everything, resume, start a run, update, clear a cooldown, burn the current session of every CLI with a plan, or refresh the Claude usage",
         "x-scope": "owner",
         "parameters": [
           {
@@ -196,7 +196,7 @@
     "/clis/{name}/{action}": {
       "post": {
         "operationId": "cliAction",
-        "summary": "Turn one agent CLI on or off, pause, resume or test it, clear its cooldown, or ask for its usage",
+        "summary": "Turn one agent CLI on or off, pause, resume or test it, clear its cooldown, burn its current session, or ask for its usage",
         "x-scope": "owner",
         "parameters": [
           {
@@ -221,7 +221,9 @@
                 "turn-on",
                 "turn-off",
                 "use-config",
-                "refresh-usage"
+                "refresh-usage",
+                "burn",
+                "stop-burn"
               ]
             }
           }
@@ -2826,12 +2828,20 @@
                       "string",
                       "null"
                     ],
-                    "description": "When the Claude session resets, as an ISO 8601 time; null until the first task has reported it."
+                    "description": "When the last of these sessions resets, as an ISO 8601 time; null until each has reported it."
+                  },
+                  "clis": {
+                    "type": "array",
+                    "items": {
+                      "type": "string"
+                    },
+                    "description": "The labels of the CLIs whose sessions are burned."
                   }
                 },
                 "required": [
                   "phase",
-                  "until"
+                  "until",
+                  "clis"
                 ],
                 "additionalProperties": false
               },
@@ -3202,6 +3212,42 @@
               "$ref": "#/components/schemas/CliTest"
             },
             "description": "What came of its last test on each runner."
+          },
+          "burn": {
+            "anyOf": [
+              {
+                "type": "object",
+                "properties": {
+                  "phase": {
+                    "type": "string",
+                    "enum": [
+                      "active",
+                      "finishing"
+                    ],
+                    "description": "active: tasks run, whatever the pause and the window say. finishing: only the task that the usage limit cut off still runs, after the reset."
+                  },
+                  "until": {
+                    "type": [
+                      "string",
+                      "null"
+                    ],
+                    "description": "When its session resets, as an ISO 8601 time; null until the first task has reported it."
+                  }
+                },
+                "required": [
+                  "phase",
+                  "until"
+                ],
+                "additionalProperties": false
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "can_burn": {
+            "type": "boolean",
+            "description": "Whether burn would be accepted."
           }
         },
         "required": [
@@ -3222,7 +3268,9 @@
           "limits",
           "refresh",
           "usage_check",
-          "tests"
+          "tests",
+          "burn",
+          "can_burn"
         ],
         "additionalProperties": false
       },
@@ -4815,6 +4863,10 @@
       "MetricsBurn": {
         "type": "object",
         "properties": {
+          "cli": {
+            "type": "string",
+            "description": "Whose session it was: its name for people."
+          },
           "start": {
             "type": "string"
           },
@@ -4833,7 +4885,7 @@
               "number",
               "null"
             ],
-            "description": "The 5-hour limit when it began, 0 to 1"
+            "description": "The 5-hour limit when it began, 0 to 1. null for other CLIs than Claude, and if it isn't known"
           },
           "used_to": {
             "type": [
@@ -4844,6 +4896,7 @@
           }
         },
         "required": [
+          "cli",
           "start",
           "end",
           "tasks",

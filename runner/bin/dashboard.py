@@ -36,7 +36,7 @@ import threading
 import time
 import tomllib
 import uuid
-from collections.abc import Callable
+from collections.abc import Callable, Iterable
 from dataclasses import dataclass
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -115,6 +115,12 @@ def _mask_tokens(value: Any) -> Any:
 def clip(text: str, limit: int) -> str:
     text = mask(text.strip())  # before cutting, so half a token is never left over
     return text if len(text) <= limit else text[:limit].rstrip() + " …"
+
+
+def names_text(names: Iterable[str]) -> str:
+    """CLIs for a sentence: "Claude and Codex"."""
+    labels = [clis.CLIS[n].label for n in names]
+    return " and ".join(filter(None, (", ".join(labels[:-1]), *labels[-1:])))
 
 
 def tool_summary(args: Any) -> str:
@@ -442,7 +448,9 @@ class Dashboard:
         it; the runner writes them when there are several."""
         shown = {k: v for k, v in entry.items() if k != "clis"}
         names = entry.get("clis")
-        if names is None or entry.get("held") or self.probe.may_use(names, 1 if entry.get("run_now") else 3, now):
+        if names is None or entry.get("held") or set(names) & set(self.burning(now)):
+            return shown
+        if self.probe.may_use(names, 1 if entry.get("run_now") else 3, now):
             return shown
         labels = [clis.CLIS[n].label for n in names if n in clis.CLIS]
         return {**shown, "held": f"waits for {' or '.join(labels)}" if labels else "none of the CLIs may work on it"}
@@ -567,7 +575,7 @@ class Dashboard:
 
     def pr_waits(self, pr: dict, todo: dict, now: dt.datetime) -> str:
         """What this PR still waits for, and why it doesn't happen yet. `todo` is from Runner.sync_confidence()."""
-        ui, burn = self.probe.read_json(R.UI_FILE, {}), self.burn(now)
+        ui, burning = self.probe.read_json(R.UI_FILE, {}), bool(self.burning(now))
         task = ui.get("task") if pid_is_runner((ui.get("run") or {}).get("pid")) else None
         work = str(todo.get("work") or "")
         if pr["merged"] or (task and task.get("url") == pr["url"]):
@@ -577,7 +585,6 @@ class Dashboard:
             "asked": "The work on your comment",
             "review": "The independent review",
         }.get(work, "The merge")
-        burning = bool(burn and burn["phase"] == "active")
         stopped = self.probe.stopped(now)
         if stopped and (work and not burning or not work and todo.get("merge") and not pr["hold"]):
             until = "you press Resume" if self.local_stop(now) else "you remove the PAUSE file on GitHub"
@@ -602,13 +609,31 @@ class Dashboard:
             else "The runner looks for work every 15 minutes, and others may be due first."
         )
 
-    def burn(self, now: dt.datetime) -> dict | None:
-        return R.burn_in_force(self.probe.read_json(R.BURN_FILE, None), now)
+    def burns(self, now: dt.datetime) -> dict[str, dict]:
+        """The session burns that are on, by CLI."""
+        files = {n: self.probe.state_file(R.BURN_FILE, n) for n in self.clis_on()}
+        found = {n: R.burn_in_force(self.probe.read_json(file, None), now) for n, file in files.items()}
+        return {n: rec for n, rec in found.items() if rec}
+
+    def burning(self, now: dt.datetime) -> list[str]:
+        """The CLIs that take any task now because their session is burned."""
+        active = [n for n, rec in self.burns(now).items() if rec["phase"] == "active"]
+        return [n for n in active if not self.probe.blocked(n, now)]
+
+    def end_burns(self) -> None:
+        for name in clis.CLIS:
+            R.change_burn(self.state, lambda old: None, name)
+
+    def clis_on(self) -> list[str]:
+        return [n for n, setup in clis.routing.setups(self.cfg).items() if setup.enabled and n in clis.CLIS]
+
+    def own_servers(self) -> str:
+        """The CLIs that work with the owner's own model server, for a sentence. Their work goes on during a pause."""
+        return names_text(n for n in self.clis_on() if self.probe.setup(n).server)
 
     def paused(self, now: dt.datetime) -> str | None:
         """Why the runner takes no task, or None: a session burn overrides a pause until that session resets."""
-        burn = self.burn(now)
-        return None if burn and burn["phase"] == "active" else self.probe.paused(now)
+        return None if self.burning(now) else self.probe.paused(now)
 
     def window(self, ui: dict, now: dt.datetime) -> tuple[str | None, dt.datetime | None]:
         """(why the burn window is closed, when it opens), as the runner last saw it."""
@@ -620,35 +645,81 @@ class Dashboard:
                 closed = opens = None
         return closed, opens
 
-    def burn_refused(self, ui: dict, now: dt.datetime) -> str | None:
-        """Why "Burn this session" can't be used now, or None."""
-        if self.burn(now):
-            return "A session burn is already on."
-        if not self.probe.setup(clis.DEFAULT).enabled:
-            return "Claude is off, and a burn is about its session limit."
-        if self.probe.blocked(clis.DEFAULT, now):
-            return "Claude is paused or at a usage limit, so there is nothing to burn."
-        if reserve := self.probe.reserve_of(clis.DEFAULT, now):
+    def burn_refused(self, name: str, ui: dict, now: dt.datetime, alone: bool = False) -> str | None:
+        """Why a CLI's session can't be burned now, or None. `alone`: also if that changes nothing but which CLI gets a
+        task first."""
+        probe, setup, label = self.probe, self.probe.setup(name), clis.CLIS[name].label
+        if not setup.enabled:
+            return f"{label} is off."
+        if setup.server:
+            return f"{label} works with your own model server, which has no session to use up."
+        if setup.auth == clis.routing.API_KEY:
+            return f"{label} is paid by use, so it has no session to use up."
+        if name in self.burns(now):
+            return f"{label}'s session is burned already."
+        if not probe.logged_in(name):
+            return f"{label} has no login on this server."
+        if probe.blocked(name, now):
+            return f"{label} is paused or at a usage limit, so there is nothing to burn."
+        if reserve := probe.reserve_of(name, now):
             return f"The usage reserve is reached: {reserve}."
         if problem := self.store_problem():
             return f"No task can run: {problem}"
-        if not self.probe.paused(now) and not self.window(ui, now)[0]:
-            return "The burn window is open, so tasks run anyway."
-        return None
+        if probe.paused(now) or probe.closed(name, now) or name == clis.DEFAULT and self.window(ui, now)[0]:
+            return None
+        if not alone and len(self.clis_on()) > 1:
+            return None
+        return "Nothing holds the queue, so tasks run anyway."
 
-    def burn_session(self, now: dt.datetime) -> str:
-        """Let tasks run until the current Claude session resets, whatever the pause and the burn window say."""
-        reset = self.probe.session_reset(now)
-        record = {
-            "id": uuid.uuid4().hex,
-            "asked_at": now.isoformat(),
-            "phase": "active",
-            "resets_at": reset.isoformat() if reset else None,  # None: the first task's transcript tells
-        }
-        kept = R.change_burn(self.state, lambda old: old if R.burn_in_force(old, now) else record)
-        if kept != record:
+    def burnable(self, ui: dict, now: dt.datetime) -> list[str]:
+        """The CLIs whose sessions "Burn all sessions" burns: none if no burn would let more tasks run."""
+        names = self.clis_on()
+        if all(self.burn_refused(n, ui, now, alone=True) for n in names):
+            return []
+        return [n for n in names if not self.burn_refused(n, ui, now)]
+
+    def burn_all(self, now: dt.datetime) -> str:
+        ui = self.probe.read_json(R.UI_FILE, {})
+        if names := self.burnable(ui, now):
+            return self.burn_sessions(names, now)
+        why = [refused for n in self.clis_on() if (refused := self.burn_refused(n, ui, now, alone=True))]
+        raise T.Refused(" ".join(dict.fromkeys(why)) or "No CLI is on.", 409)
+
+    def burn_sessions(self, names: list[str], now: dt.datetime) -> str:
+        """Let tasks run on these CLIs until their current sessions reset, whatever the pause and the burn window say."""
+        begun = []
+        for name in names:
+            reset = self.probe.session_reset(now, cli=name)
+            record = {
+                "id": uuid.uuid4().hex,
+                "asked_at": now.isoformat(),
+                "phase": "active",
+                "resets_at": reset.isoformat() if reset else None,  # None: known after the first task
+            }
+            if self.begin_burn(name, record, now):
+                begun.append(name)
+        if not begun:
             raise T.Refused("A session burn is already on.", 409)
-        return f"Burning this session: tasks run until it resets.{self.start_now(now)}"
+        what = "session: tasks run until it resets" if len(begun) == 1 else "sessions: tasks run until they reset"
+        return f"Burning the {names_text(begun)} {what}.{self.start_now(now)}"
+
+    def begin_burn(self, name: str, record: dict, now: dt.datetime) -> bool:
+        """False if one was begun meanwhile."""
+        return R.change_burn(self.state, lambda old: old if R.burn_in_force(old, now) else record, name) == record
+
+    def burn_shown(self, now: dt.datetime) -> dict | None:
+        """The burns that are on, as one: what Home says."""
+        burns = self.burns(now)
+        active = {n: rec for n, rec in burns.items() if rec["phase"] == "active"}
+        shown = active or burns
+        if not shown:
+            return None
+        ends = [rec["resets_at"] for rec in shown.values()]
+        return {
+            "phase": "active" if active else "finishing",
+            "until": None if None in ends else max(ends),
+            "clis": [clis.CLIS[n].label for n in shown],
+        }
 
     def start_helper(self, unit: str) -> bool:
         try:
@@ -744,7 +815,9 @@ class Dashboard:
             return " It starts within 15 minutes."
         if not paused:
             return " A run is starting."
-        rest = "Only this task runs" if self.probe.stopped(now) else "Besides it, only work on open PRs runs"
+        own = self.own_servers()
+        rest = "Besides it, only work on open PRs" + (f" and for {own} runs" if own else " runs")
+        rest = "Only this task runs" if self.probe.stopped(now) else rest
         return f" A run is starting. {rest}; the queue stays paused."
 
     def usage_check(self, now: dt.datetime, name: str = clis.DEFAULT, limits: dict | None = None) -> dict | None:
@@ -858,7 +931,7 @@ class Dashboard:
     def clis(self, limits: dict | None, now: dt.datetime) -> list[dict]:
         """The CLIs in config.toml, the ones in use first, by priority. `limits`: Claude's."""
         found, usable = clis.routing.setups(self.cfg), self.probe.usable(now)
-        out = []
+        ui, burns, out = self.probe.read_json(R.UI_FILE, {}), self.burns(now), []
         for name in sorted((n for n in found if n in clis.CLIS), key=lambda n: usable.index(n) if n in usable else 99):
             setup, left = found[name], self.probe.budget(name, now)
             state, until, reason = self.cli_state(name, now)
@@ -882,6 +955,8 @@ class Dashboard:
                     "limits": used,
                     "refresh": "none" if setup.server else self.refreshes(name),
                     "usage_check": self.usage_check(now, name, used),
+                    "burn": (rec := burns.get(name)) and {"phase": rec["phase"], "until": rec["resets_at"]},
+                    "can_burn": self.burn_refused(name, ui, now) is None,
                     "tests": self.cli_tests(name, now),
                 }
             )
@@ -903,8 +978,9 @@ class Dashboard:
         if name == clis.DEFAULT:
             needs = set(R.CHAT_NEEDS)
             chat = any(s.enabled and n in clis.CLIS and needs <= clis.CLIS[n].can for n, s in found.items())
-            waits = "session burns" if chat else "messages on tasks, session burns"
-            return f"While it is off, {waits} and work that only {cli.label} may do have to wait."
+            if not chat:
+                return f"While it is off, messages on tasks and work that only {cli.label} may do have to wait."
+            return "Work that only it may do waits."
         return "Work that only it may do waits." if found[name].in_config else ""
 
     def switch_cli(self, name: str, on: bool | None) -> str:
@@ -919,8 +995,8 @@ class Dashboard:
             wanted = {n: v for n, v in routing.switches(self.state).items() if n != name}
             W.write_json(self.state / routing.SWITCHES, wanted if on is None else {**wanted, name: on})
             self.load_config()
-        if name == clis.DEFAULT and not goes:
-            R.change_burn(self.state, lambda old: None)  # it is about Claude's session
+        if not goes:
+            R.change_burn(self.state, lambda old: None, name)
         said = f"{label} is {'on' if goes else 'off'}{', as config.toml says' if on is None else ''}."
         if not goes:
             return f"{said} A task that it is working on finishes first."
@@ -969,6 +1045,13 @@ class Dashboard:
             return self.test_cli(name, now)
         if action == "refresh_usage":
             return self.refresh_usage(now, name)
+        if action == "burn":
+            if refused := self.burn_refused(name, self.probe.read_json(R.UI_FILE, {}), now):
+                raise T.Refused(refused, 409)
+            return self.burn_sessions([name], now)
+        if action == "stop_burn":
+            R.change_burn(self.state, lambda old: None, name)
+            return f"{label}'s session burn is stopped. A task that it is working on finishes first."
         if action in SWITCH_ACTIONS:
             return self.switch_cli(name, SWITCH_ACTIONS[action])
         raise ValueError(action)
@@ -1064,7 +1147,7 @@ class Dashboard:
         paused = self.probe.paused(now)
         cooling = self.holding(now)
         closed, opens = self.window(ui, now)
-        burn = self.burn(now)
+        burn = self.burn_shown(now)
         if task:
             mode = "working"
         elif running:
@@ -1098,8 +1181,8 @@ class Dashboard:
                 "local_pause": self.local_pause(now),
                 "cooldown": cooling,
                 "window": {"closed": closed, "opens": opens.isoformat() if opens else None},
-                "burn": burn and {"phase": burn["phase"], "until": burn["resets_at"]},
-                "can_burn": self.burn_refused(ui, now) is None,
+                "burn": burn,
+                "can_burn": bool(self.burnable(ui, now)),
                 **tasks,
                 "queue_at": ui.get("queue_at"),
                 "blocked": ui.get("blocked") or [],
@@ -1128,10 +1211,12 @@ class Dashboard:
         if action == "pause":
             if not self.local_pause(now):
                 (self.home / "PAUSE").write_text(f"Paused from the dashboard, {now:%Y-%m-%d %H:%M} UTC\n")
-            R.change_burn(self.state, lambda old: None)
+            self.end_burns()
             if self.probe.stopped(now):
                 return f"Everything is stopped already, so open PRs wait too.{after}"
-            return f"Paused. Open PRs are still finished, but no new task starts.{after}"
+            own = self.own_servers()
+            rest = f"{own} keeps working too, as your own model server costs no tokens. No other" if own else "No"
+            return f"Paused. Open PRs are still finished. {rest} new task starts.{after}"
         if action == "stop_everything":
             if not self.local_stop(now):
                 path = self.home / "PAUSE"
@@ -1139,17 +1224,16 @@ class Dashboard:
                 until = [line for line in old if re.match(r"\s*until:", line)]  # a pause's end date stays
                 lines = [f"Stopped from the dashboard, {now:%Y-%m-%d %H:%M} UTC", "mode: stop", *until]
                 path.write_text("\n".join(lines) + "\n")
-            R.change_burn(self.state, lambda old: None)
+            self.end_burns()
             return f"Everything is stopped, also the work on open PRs.{after}"
         if action == "burn_session":
-            if refused := self.burn_refused(self.probe.read_json(R.UI_FILE, {}), now):
-                raise T.Refused(refused, 409)
-            return self.burn_session(now)
+            return self.burn_all(now)
         if action == "refresh_usage":
             return self.refresh_usage(now)
         if action == "stop_burn":
-            R.change_burn(self.state, lambda old: None)
-            return f"Session burn stopped.{after}"
+            several = len(self.burns(now)) > 1
+            self.end_burns()
+            return f"Session burn{'s' if several else ''} stopped.{after}"
         if action == "resume":
             (self.home / "PAUSE").unlink(missing_ok=True)
             if left := self.probe.paused(now):

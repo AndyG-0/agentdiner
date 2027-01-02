@@ -174,19 +174,59 @@ class Clis(Home):
         self.cool("cooldown-codex.json", 5)
         self.dash.cli_act("codex", "clear_cooldown", NOW)
         self.assertEqual(self.states(), {"codex": "ready", "claude": "cooldown"})
-        for name, action in (("nope", "pause"), ("claude", "burn")):
+        for name, action in (("nope", "pause"), ("claude", "boil")):
             with self.assertRaises(ValueError):
                 self.dash.cli_act(name, action, NOW)
+
+    def burns(self) -> dict:
+        return {c["name"]: (c["burn"] and c["burn"]["phase"], c["can_burn"]) for c in self.dash.snapshot(NOW)["clis"]}
+
+    def test_burn_one_or_all(self) -> None:
+        self.assertEqual(self.burns(), {"codex": (None, True), "claude": (None, True)})  # it then gets tasks first
+        self.assertFalse(self.dash.snapshot(NOW)["can_burn"])  # with all of them, that changes nothing
+        self.dash.act("pause", NOW)
+        self.assertIn("Burning the Codex session", self.dash.cli_act("codex", "burn", NOW))
+        self.assertEqual(self.burns(), {"codex": ("active", False), "claude": (None, True)})
+        snap = self.dash.snapshot(NOW)
+        self.assertEqual((snap["burn"]["clis"], snap["can_burn"], snap["mode"]), (["Codex"], True, "idle"))
+        with self.assertRaises(D.T.Refused):
+            self.dash.cli_act("codex", "burn", NOW)
+        self.dash.act("burn_session", NOW)
+        self.assertEqual(self.dash.snapshot(NOW)["burn"]["clis"], ["Claude", "Codex"])
+        self.dash.cli_act("codex", "stop_burn", NOW)
+        self.assertEqual(self.dash.snapshot(NOW)["burn"]["clis"], ["Claude"])
+        self.dash.act("burn_session", NOW)
+        self.assertIn("burns stopped", self.dash.act("stop_burn", NOW))
+        self.assertIsNone(self.dash.snapshot(NOW)["burn"])
+        self.dash.act("burn_session", NOW)
+        self.dash.act("pause", NOW)
+        self.assertIsNone(self.dash.snapshot(NOW)["burn"])
+
+    def test_a_cooldown_keeps_one_out_of_burn_all(self) -> None:
+        self.cool("cooldown-codex.json", 5)
+        self.dash.act("pause", NOW)
+        self.assertIn("Burning the Claude session", self.dash.act("burn_session", NOW))
+
+    def test_the_own_model_server(self) -> None:
+        config = self.home / "queue/config.toml"
+        config.write_text(config.read_text() + 'auth = "none"\nserver = {url = "http://model.example.lan:1/v1"}\n')
+        with mock.patch.object(type(D.clis.CLIS["codex"]), "problem", return_value=None):
+            self.dash.load_config()
+            self.assertEqual(self.burns()["codex"], (None, False))
+            self.assertIn("Codex keeps working", self.dash.act("pause", NOW))
+            with self.assertRaises(D.T.Refused):
+                self.dash.cli_act("codex", "burn", NOW)
+            self.assertIn("Claude session", self.dash.act("burn_session", NOW))
 
     def test_turn_one_off_and_on(self) -> None:
         D.R.change_burn(self.home / "state", lambda old: {"id": "b"})
         self.assertIn("finishes first", self.dash.cli_act("claude", "turn_off", NOW))
-        self.assertFalse((self.home / "state" / D.R.BURN_FILE).exists())  # a burn is about Claude's session
+        self.assertFalse((self.home / "state" / D.R.BURN_FILE).exists())  # the burn of its session ends
         self.assertEqual(self.states(), {"codex": "ready", "claude": "off"})
         found = {c["name"]: c for c in self.dash.snapshot(NOW)["clis"]}
         self.assertEqual([found[n]["switched"] for n in ("claude", "codex")], [True, False])
         self.assertIn("private repo only if", found["codex"]["note"])
-        self.assertIn("session burns", found["claude"]["note"])
+        self.assertIn("Work that only it may do waits", found["claude"]["note"])
         for action in ("turn_off", "use_config"):  # the last one stays on
             if action == "use_config":
                 config = self.home / "queue/config.toml"
@@ -366,6 +406,10 @@ class Buttons(Home):
             snap = self.dash.snapshot(NOW)
             return snap["mode"], snap["can_burn"], snap["burn"] and snap["burn"]["phase"]
 
+        (self.home / "secrets/claude.env").write_text("CLAUDE_CODE_OAUTH_TOKEN=x\n")
+        config = self.home / "queue/config.toml"
+        config.write_text(config.read_text().replace("hours = 24", "hours = 168"))
+        self.dash.load_config()
         self.assertEqual(state(), ("idle", False, None))  # the window is open: tasks run anyway
         with self.assertRaises(D.T.Refused):
             self.dash.act("burn_session", NOW)
@@ -388,7 +432,7 @@ class Buttons(Home):
         record = {"id": "b", "asked_at": NOW.isoformat(), "phase": "active", "resets_at": None}
         path = self.home / "state" / D.R.BURN_FILE
         path.write_text(json.dumps(record))
-        self.assertEqual(self.dash.snapshot(NOW)["burn"], {"phase": "active", "until": None})
+        self.assertEqual(self.dash.snapshot(NOW)["burn"], {"phase": "active", "until": None, "clis": ["Claude"]})
         self.dash.act("pause", NOW)
         self.assertFalse(path.exists())
 
