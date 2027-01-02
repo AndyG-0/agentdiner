@@ -854,10 +854,12 @@ class RunNow(Local):
 class Chat(Local):
     """The page's side of the chat. test_chat.py has the runner's."""
 
+    config = ""
+
     def setUp(self) -> None:
         super().setUp()
         with (self.home / "queue/config.toml").open("a") as f:
-            f.write("[chat]\nenabled = true\n")
+            f.write(f"[chat]\nenabled = true\n{self.config}")
         self.dash = D.Dashboard(self.home)
         started = mock.patch.object(self.dash, "start_service")
         self.start = started.start()
@@ -975,6 +977,52 @@ class Chat(Local):
         self.assertEqual(self.say()["message"], "Comment added.")
         self.start.assert_not_called()
         self.assertIsNone(self.bot.next_chat())
+
+
+class ChatWithSeveralClis(Chat):
+    """The same with two CLIs: the page then looks up the task's repo to know which one answers."""
+
+    config = (
+        '[cli]\norder = ["claude", "codex"]\n[cli.claude]\nversion = "1.2.3"\nmodel = "m"\n'
+        '[cli.codex]\nversion = "2.0.0"\nmodel = "n"\n[new_repos]\nbot_namespace = true\ncli = "codex"\n'
+    )
+
+    def setUp(self) -> None:
+        other = type("Codex", (type(D.clis.CLIS["claude"]),), {"name": "codex", "label": "Codex", "tested": False})()
+        patch = mock.patch.dict(D.clis.CLIS, codex=other)
+        patch.start()
+        self.addCleanup(patch.stop)
+        super().setUp()
+        (self.home / "secrets/claude.env").write_text("CLAUDE_CODE_OAUTH_TOKEN=x\n")
+
+    def codex_is_out(self) -> None:
+        until = (NOW + dt.timedelta(hours=1)).isoformat()
+        (self.home / "state/cooldown-codex.json").write_text(json.dumps({"until": until, "reason": "usage limit"}))
+
+    def test_the_repo_names_the_cli(self) -> None:
+        self.codex_is_out()
+        self.say()
+        self.assertEqual(self.chat()["wait"], "")  # Claude answers
+        (self.home / "queue/repos.toml").write_text('[repo."Owner/app"]\ncli = "codex"\n')
+        self.assertTrue(self.dash.changed())
+        self.dash.load_config()
+        self.assertIn("Codex usage limit", self.chat()["wait"])
+
+    def test_a_repo_of_the_bot(self) -> None:
+        self.codex_is_out()
+        self.n = self.bot.create("Idea", "repo: robot/tool\n\nDo the thing.", labels="code")[0]
+        self.say()
+        self.dash.retry_helpers(NOW)
+        self.start.assert_not_called()
+        self.assertIn("Codex usage limit", self.chat()["wait"])
+
+    def test_repos_toml_cant_be_read(self) -> None:
+        path = self.home / "queue/repos.toml"
+        for break_it in (lambda: path.write_text("[repo"), lambda: path.write_bytes(b"\xff"), path.unlink):
+            break_it()
+            with self.assertLogs(D.log, "ERROR"):
+                dash = D.Dashboard(self.home)
+            self.assertEqual(dash.probe.repos, {})
 
 
 if __name__ == "__main__":

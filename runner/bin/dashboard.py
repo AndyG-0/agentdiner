@@ -300,6 +300,7 @@ class Dashboard:
         self._start_errors: dict[str, str] = {}  # by unit
         self._live_limits = R.load_metrics().LiveLimits()
         self._asked: dict[int, Asked] = {}  # tasks that should run now, until a run has started since
+        self._helper_bug = ""  # the last one that run_helpers() logged
         self._started_for = 0  # the newest chat_starts row that a run was started for
 
     def load_config(self) -> None:
@@ -310,6 +311,14 @@ class Dashboard:
         routing = clis.routing
         self.cfg: dict = routing.fill_old(routing.switch(cfg, routing.switches(self.state)))
         self.probe.cfg = self.cfg
+        # chat_wait() looks up a task's repo with these.
+        self.probe.bot = self.cfg.get("github", {}).get("bot", "")
+        self.probe.new_repos = self.cfg.get("new_repos", {})
+        try:
+            self.probe.repos = tomllib.loads((self.queue / "repos.toml").read_text()).get("repo", {})
+        except (OSError, ValueError) as e:  # the page has to start: what may be worked on is the runner's decision
+            log.error("repos.toml not read: %s", e)
+            self.probe.repos = {}
 
     def desk(self) -> T.Desk | None:
         """The task pages' side of the store, opened as the owner; None while tasks are GitHub issues."""
@@ -376,6 +385,7 @@ class Dashboard:
             *R.CLI_PARTS,
             *app_files(),
             self.queue / "config.toml",
+            self.queue / "repos.toml",
             self.home / "local.toml",
             self.home / "secrets" / "dashboard.env",
         ]
@@ -757,6 +767,17 @@ class Dashboard:
             self.start_missed(desk, now)
         except (RuntimeError, sqlite3.Error, OSError) as e:
             log.error("waiting requests not read: %s", e)
+
+    def run_helpers(self, now: dt.datetime) -> None:
+        """retry_helpers() for the main loop: a bug in it must not take the page down. The same one in a row is logged
+        once."""
+        try:
+            self.retry_helpers(now)
+            self._helper_bug = ""
+        except Exception as e:  # noqa: BLE001  (the page matters more than the helpers, which the timer also starts)
+            if repr(e) != self._helper_bug:
+                log.exception("waiting requests not handled")
+            self._helper_bug = repr(e)
 
     def run_busy(self) -> bool:
         return pid_is_runner((self.probe.read_json(R.UI_FILE, {}).get("run") or {}).get("pid"))
@@ -1428,7 +1449,7 @@ def main(argv: list[str] | None = None) -> int:
     threading.Thread(target=server.serve_forever, daemon=True).start()
     log.info("listening on http://%s:%d", host, port)
     while not dashboard.changed():
-        dashboard.retry_helpers(R.utcnow())
+        dashboard.run_helpers(R.utcnow())
         time.sleep(10)
     with dashboard.adding:  # a runner is being added: its code is shown only once
         time.sleep(1)
