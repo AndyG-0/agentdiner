@@ -1,5 +1,5 @@
-"""Google's Antigravity CLI (`agy -p`), with a Google AI plan. Written for version 1.6. Experimental: tried against a model
-server that only pretends, not yet with a real plan. Where it keeps its login is known only from the program itself.
+"""Google's Antigravity CLI (`agy -p`), with a Google AI plan. Written for version 1.6, and in
+use with a real plan. Where it keeps its login is known only from the program itself.
 
 Not here: going on in a session, chat (a run can't be kept from using tools), API keys (agy doesn't say what a run costs)
 and MCP servers. Those are off for the whole image (agy-admin.json in runner/container/), because agy would also start the
@@ -23,6 +23,7 @@ MAX_PROMPT = 100_000  # bytes
 class Agy(HomeCli):
     name = "agy"
     label = "Antigravity"
+    tested = True
     # Seen with 1.6.7, which gives no answer without www.googleapis.com (it looks up the account there). The last one is
     # where Google renews a login.
     hosts = (

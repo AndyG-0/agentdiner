@@ -25,7 +25,8 @@ private repo of your own, apart from the code.
 | CLI | State |
 |---|---|
 | Claude Code | Works today |
-| Antigravity CLI (agy), Codex, OpenCode | Experimental: not yet tried with a real plan. Off until you [add it](docs/guides/add-a-cli.md). OpenCode can also use [your own model server](docs/guides/model-server.md), such as Ollama |
+| Antigravity CLI (agy) | Works today. Off until you [add it](docs/guides/add-a-cli.md) |
+| Codex, OpenCode | Experimental: not yet tried with a real plan. Off until you [add it](docs/guides/add-a-cli.md). OpenCode can also use [your own model server](docs/guides/model-server.md), such as Ollama |
 
 You log in to each CLI yourself, with your own account. Check that the terms of your plan allow
 unattended use: the manual has [links and what we found](docs/reference/agent-clis.md#codex-opencode-and-agy).

@@ -68,6 +68,10 @@ class Choices(unittest.TestCase):
             with self.subTest(says):
                 self.assertEqual(self.choose(cfg, **how), wanted or ["claude", "other"])
 
+    def test_which_ones_are_experimental(self) -> None:
+        tested = {name: cli.tested for name, cli in clis.CLIS.items()}
+        self.assertEqual(tested, {"claude": True, "agy": True, "codex": False, "opencode": False})
+
     def test_an_experimental_one_sees_a_private_repo_only_if_it_is_named(self) -> None:
         private: dict[str, Any] = {"public": lambda: False}
         kinds = config(cli={"kinds": {"code": ["other"]}})

@@ -30,7 +30,7 @@
 | Runner | `runner/bin/runner.py` | Stdlib only. It makes every decision and every GitHub write. |
 | Task store | `runner/bin/tasks.py` | Every read and change of a task, in one place: GitHub issues, or a database on the server (see [Where tasks live](../reference/task-storage.md)). The runner loads it. |
 | Metrics | `runner/bin/metrics.py`, `tool_problems.py`, `dashboard_metrics.py` | What every run used and got done (see [Metrics](../reference/metrics.md)). The runner loads the first two; the third works out what the dashboard's page shows. |
-| CLI adapters | `runner/bin/clis/` | How the runner starts an agent CLI and reads its output. Claude Code, and experimental ones for agy, Codex and OpenCode. |
+| CLI adapters | `runner/bin/clis/` | How the runner starts an agent CLI and reads its output. Claude Code and agy, and experimental ones for Codex and OpenCode. |
 | Agent | `runner/container/` | A Podman image with a pinned Claude Code version. Disposable, one container per task. |
 | Schedule | `runner/systemd/` | A user timer every 15 min, all week. Each fire exits within seconds unless there is work. |
 
