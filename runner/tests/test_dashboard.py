@@ -268,8 +268,36 @@ class Buttons(Home):
         self.assertFalse(path.exists())
         self.dash.act("clear_cooldown", NOW)  # already gone
 
+    def test_refresh_usage_of_another_cli(self) -> None:
+        """Also of one that is off: its plan may be in use elsewhere."""
+
+        def config(**agy: str) -> None:
+            self.dash.cfg = self.dash.probe.cfg = {**self.dash.cfg, "cli": {"agy": agy, "codex": {"enabled": False}}}
+
+        act = self.dash.cli_act
+        config(model="gemini-x")
+        self.assertRaisesRegex(D.T.Refused, "doesn't say", act, "codex", "refresh_usage", NOW)
+        self.assertRaisesRegex(D.T.Refused, "version", act, "agy", "refresh_usage", NOW)
+        config(model="gemini-x", version="1.6.7")
+        self.assertRaisesRegex(D.T.Refused, "no login", act, "agy", "refresh_usage", NOW)
+        with (
+            mock.patch.object(self.dash.probe, "logged_in", return_value=True),
+            mock.patch.object(self.dash, "start_service") as start,
+        ):
+            act("agy", "refresh_usage", NOW)
+            self.assertRaisesRegex(D.T.Refused, "already", act, "agy", "refresh_usage", NOW)
+            self.dash.retry_helpers(NOW)
+            self.assertEqual(start.call_args_list, [mock.call(D.CHAT_SERVICE)] * 2)
+        self.assertTrue((self.home / "state/usage-check-agy.json").exists())
+        self.assertIsNone(self.dash.usage_check(NOW))  # Claude's is its own
+        self.assertEqual((self.dash.usage_check(NOW, "agy") or {})["error"], None)
+
     def test_refresh_usage(self) -> None:
         path = self.home / "state" / D.R.USAGE_CHECK_FILE
+        self.assertRaisesRegex(D.T.Refused, "no login", self.dash.act, "refresh_usage", NOW)
+        logins = mock.patch.object(self.dash.probe, "logged_in", return_value=True)
+        logins.start()
+        self.addCleanup(logins.stop)
 
         def shown(now: dt.datetime = NOW) -> str | None:
             check = self.dash.snapshot(now)["usage_check"]

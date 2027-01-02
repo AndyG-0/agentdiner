@@ -1,9 +1,10 @@
 import {type FormEvent, type ReactNode, useRef, useState} from "react";
 import {type Schemas, request} from "../api/client";
 import {useStatus, useTokens} from "../api/queries";
-import {Field, Limits, Note, Pending, Tone, nothing} from "../components/bits";
+import {Field, Note, Pending, Tone, nothing} from "../components/bits";
 import {Fix} from "../components/Fix";
 import {SafeLink} from "../components/SafeLink";
+import {Usage} from "../components/Usage";
 import {useSend, useTitle} from "../lib/hooks";
 import {cliState, runnerName, runnerState, testState} from "../lib/labels";
 import {signOut} from "../lib/session";
@@ -60,7 +61,7 @@ function Clis() {
               </div>
               {c.work && <p className="quiet">Only for: {c.work.join(", ")}. Or what your settings or a label give it by name.</p>}
               {c.note && <p className="quiet">{c.note}</p>}
-              {c.state !== "off" && <Limits limits={c.limits} />}
+              <Usage cli={c} />
               <div className="bar">
                 {c.state !== "off" && <>
                   {c.state === "paused" ? <button type="button" disabled={busy} onClick={() => act(c.name, "resume")}>Resume {c.label}</button>

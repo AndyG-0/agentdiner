@@ -129,6 +129,8 @@ summary { cursor: pointer; min-height: 44px; padding: 10px 0; }
 .limits { display: flex; flex-wrap: wrap; gap: 10px 32px; }
 .limits + p { margin-top: 10px; }
 .limit { flex: 1 1 240px; display: grid; grid-template-columns: 1fr auto; gap: 4px 10px; }
+.limit .quiet { grid-column: 1 / -1; }
+.usage + .usage { margin-top: 20px; }
 .limit progress { grid-column: 1 / -1; width: 100%; height: 8px; accent-color: var(--accent); }
 
 /* ---- Metrics. The chart colours are checked for colour blindness, in this order of use, on --card */

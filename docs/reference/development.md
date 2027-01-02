@@ -84,10 +84,12 @@ npm run check                                    # API types, typecheck, lint, t
 - **How it works:** `runner/bin/dashboard.py` runs as its own service, `agent-dashboard`. It reads `state/ui.json`,
   `state/events.jsonl` and the task logs, and it reads and writes `state/tasks.db` when tasks live there. It never calls GitHub or reads the GitHub and Claude tokens, and it restarts
   itself when its code or settings change. PRs and issues are as fresh as the last sync, shown at the top right.
-- **Claude usage** on Home has no timer of its own: it is what Claude Code last reported to a run or chat reply on this
-  server, read from the running task's log and `state/metrics.db`. The page looks every 4 seconds. What you use on
+- **Usage** on Home has no timer of its own. Claude's is what Claude Code last reported to a run or chat reply on this
+  server, read from the running task's log and `state/metrics.db`. agy's is read with `agy usage --json` on the server after each
+  of its runs, and kept in `state/limits-agy.json`. The page looks every 4 seconds. What you use on
   another computer or on claude.ai shows after the next run here, so each number says how old it is. **Refresh** stores
-  a request in `state/usage-check.json` and starts `agent-chat`, which makes a one-word call to Haiku. It works with chat
+  a request in `state/usage-check.json` (`usage-check-agy.json` for agy) and starts `agent-chat`, which makes a one-word
+  call to Haiku, or runs that command. It works with chat
   turned off too. If an answer to a message is being written, the check comes after it; after 10 minutes it is dropped.
 - **PR buttons** only store a request. The dashboard then starts `agent-actions`, a service that runs
   `runner.py --pr-actions`, checks the PR on GitHub again and does it with the bot's token. It doesn't wait for a

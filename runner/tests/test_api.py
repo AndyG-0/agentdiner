@@ -393,7 +393,8 @@ class Runner(V1):
         self.assertEqual(self.ask("POST", "/runner/rm")[0], 404)
         actions = SPEC["paths"]["/runner/{action}"]["post"]["parameters"][0]["schema"]["enum"]
         (self.home / "queue/PAUSE").write_text("")  # else there is nothing to burn
-        with mock.patch.object(self.dash, "start_service"):
+        login = mock.patch.object(self.dash.probe, "logged_in", return_value=True)
+        with login, mock.patch.object(self.dash, "start_service"):
             for action in actions:
                 self.assertEqual(self.ask("POST", f"/runner/{action}")[0], 200, action)
                 if action == "burn-session":

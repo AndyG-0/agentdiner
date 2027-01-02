@@ -4037,7 +4037,7 @@ MIN_BUDGET = 0.01  # US dollars: with less than this left of a daily spend cap, 
 CHAT_NEEDS = ("resume", "no_tools")  # what a CLI must be able to do to answer messages
 NO_AGENT = ("blocked-setup", "workflow-push", "followup-stop")  # the kinds of task that run no agent
 BURN_FILE = "session-burn.json"  # the dashboard's "Burn this session", while it is on: see burn_in_force()
-USAGE_CHECK_FILE = "usage-check.json"  # the dashboard's "Refresh" for the Claude usage: see usage_check()
+USAGE_CHECK_FILE = "usage-check.json"  # the dashboard's "Refresh" for a CLI's usage, per CLI as well: see usage_check()
 LAST_PULL_FILE = "last-pull"  # when the checkouts were last updated (also written by run-queue.sh)
 APP_PIN_FILE = "app-pin"  # the commit that `agentdiner rollback` holds the app at (run-queue.sh)
 STREAM_KEEP_DAYS = 30
@@ -7840,7 +7840,14 @@ class Runner:
             self.ui(limits={**limits, "at": utcnow().isoformat()})
             self.pin_burn(logdir / STREAM_FILE)
         elif limits:
-            self.write_json(self.state_file(LIMITS_FILE, cli.name), {**limits, "at": utcnow().isoformat()})
+            self.keep_limits(cli.name, limits)
+        elif cli.usage_command() and not self.readonly:  # before a cooldown is set, which ends with the limit
+            try:
+                why = self.read_usage(cli.name)
+            except Exception as e:  # noqa: BLE001  (the task matters more)
+                why = str(e)[-300:] or type(e).__name__
+            if why:
+                log.info("usage not read: %s", why)
         task.used = model_usage(out)
         (logdir / "claude.json").write_text(out)
         (logdir / "claude.stderr").write_text(err)
@@ -10465,30 +10472,71 @@ class Runner:
         return 0
 
     def check_usage(self) -> None:
-        """The dashboard's "Refresh" for the Claude usage. Claude Code reports the limits only with an answer, so this
-        asks for the shortest one. note_call() keeps them, and the dashboard reads them there."""
-        asked = usage_check(self.read_json(USAGE_CHECK_FILE, None), utcnow())
+        """The dashboard's "Refresh" for a CLI's usage. It works while that CLI is off or paused."""
+        for name, cli in load_clis().CLIS.items():
+            if name == load_clis().DEFAULT or cli.usage_command():
+                self.check_usage_of(name)
+
+    def check_usage_of(self, name: str) -> None:
+        file = self.state_file(USAGE_CHECK_FILE, name)
+        asked = usage_check(self.read_json(file, None), utcnow())
         if not asked or asked["error"]:
             return
         try:
-            error = self._check_usage()
+            error = self._check_usage() if name == load_clis().DEFAULT else self.read_usage(name)
         except Exception as e:  # noqa: BLE001  (podman or the disk; the owner can press it again)
             log.error("usage check failed:\n%s", traceback.format_exc())
             error = str(e).strip()[-300:] or type(e).__name__
-        log.info("usage check: %s", error or "done")
+        log.info("usage check of %s: %s", name, error or "done")
         if error:
-            self.write_json(USAGE_CHECK_FILE, {**asked, "error": error})
+            self.write_json(file, {**asked, "error": error})
         else:
-            (self.state / USAGE_CHECK_FILE).unlink(missing_ok=True)
+            (self.state / file).unlink(missing_ok=True)
+
+    def read_usage(self, name: str) -> str:
+        """Have a CLI with a command for it say how much of its plan is used, and keep that. Returns why there is no new
+        reading, or "". It is the plan of the login on this server."""
+        clis, setup = load_clis(), self.setup(name)
+        cli = clis.get(name)
+        if problem := cli.login_problem(self.secrets):
+            return f"{cli.label}: {problem}."
+        run_id = f"usage-{name}-{self.lane}-{utcnow():%Y%m%d%H%M%S}"
+        cfg = self.work / run_id / "cfg"
+        cfg.mkdir(parents=True, exist_ok=True)
+        try:
+            cli.settings_files(cfg, self.app / SETTINGS_DEFAULTS, [], [])
+            code, out, err, timed_out = self.local.read_usage(
+                cli,
+                f"cqusage-{run_id}",
+                self.cfg["claude"]["image"],
+                self.limits(CHAT_CPUS, CHAT_MEMORY),
+                self.egress(None, cli, {}),
+                cfg,
+            )
+        except (clis.LoginError, load_executor().ExecutorError) as e:
+            return f"{cli.label}: {e}."
+        finally:
+            shutil.rmtree(cfg.parent, ignore_errors=True)
+        if limits := cli.usage(out, setup.model):
+            self.keep_limits(name, limits)
+            return ""
+        if timed_out:
+            return f"{cli.label} didn't answer in time."
+        return f"{cli.label} didn't say how much is used: {(err or out).strip()[-200:] or f'exit code {code}'}"
+
+    def keep_limits(self, cli: str, limits: dict) -> None:
+        at = utcnow().isoformat()
+        windows = limits.get("unifiedWindows")
+        timed = {k: {**w, "at": at} for k, w in (windows or {}).items() if isinstance(w, dict)}
+        self.write_json(self.state_file(LIMITS_FILE, cli), {**limits, "unifiedWindows": timed, "at": at})
 
     def _check_usage(self) -> str:
-        """Why there is no new reading, or ""."""
+        """Claude Code reports its limits only with an answer, so this asks for the shortest one. note_call() keeps them, and
+        the dashboard reads them there. Returns why there is no new reading, or ""."""
         started = utcnow()
         run_id = f"usage-{started:%Y%m%d%H%M%S}"
         logdir = self.logs / f"{started:%Y-%m-%d}" / run_id
         logdir.mkdir(parents=True, exist_ok=True)
-        if not self.setup().enabled:
-            return "Claude is off."
         (cli, login, budget), name, stream = self.adapter(""), f"cqchat-{run_id}", logdir / STREAM_FILE
         cmd = self.local.podman_base(name, self.limits(CHAT_CPUS, CHAT_MEMORY)) + [
             *login,

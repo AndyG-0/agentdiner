@@ -41,7 +41,7 @@ needs [tasks on the server](task-storage.md).
 - **The other CLIs** have only the list in a research task, for their page reader too.
 
 This covers the runs on tasks, the chat replies, and the part of the clean test re-run that has a network. Two short
-calls to Claude that have no tools (the usage check, and the check whether your words ask to start work) don't go through
+calls to Claude that have no tools (its usage check, and the check whether your words ask to start work) don't go through
 it.
 
 - **The list of a run:** a built-in part (npm, PyPI, GitHub and Playwright's browsers: `BUILTIN` in

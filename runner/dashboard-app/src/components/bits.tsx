@@ -3,7 +3,7 @@ import {type ReactNode, useState} from "react";
 import {ApiError, type Schemas} from "../api/client";
 import type {Said} from "../lib/hooks";
 import {CODE_KINDS, EFFORTS, MODELS, type Tone as ToneName, runnerName, usageLimits} from "../lib/labels";
-import {clock, since, span} from "../lib/time";
+import {clock, since, span, until} from "../lib/time";
 
 export const Tone = ({tone, children}: {tone: ToneName; children: ReactNode}) =>
   <span className={tone || undefined}>{children}</span>;
@@ -61,7 +61,9 @@ export function Limits({limits}: {limits: Schemas["Status"]["limits"]}) {
       <div key={name} className="limit"><span>{name}: reset at {clock(resets)}, no reading since</span></div>
     ) : (
       <div key={name} className="limit">
-        <span>{name}: {used}%</span><span className="quiet">resets {clock(resets)}{seen && `, seen ${span(since(seen))} ago`}</span>
+        <span>{name}: {used}%</span>
+        <span>{resets ? `${span(until(resets))} left` : "not started"}</span>
+        <span className="quiet">{[resets && `resets ${clock(resets)}`, seen && `seen ${span(since(seen))} ago`].filter(Boolean).join(", ")}</span>
         <progress max={100} value={used} aria-label={name} />
       </div>
     ))}

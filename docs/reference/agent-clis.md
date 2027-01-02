@@ -129,11 +129,13 @@ If you suspect a leak, end all sessions in your account at the provider.
 | [MCP servers](../guides/mcp-servers.md) | yes | without a key or login | without a key or login | none |
 | Goes on in the same session after a limit | yes | from the commits | from the commits | from the commits |
 | Limit on the number of turns | yes | time only | time only | time only |
-| Shows how much of the plan is used | yes | no | no | no |
+| Shows how much of the plan is used | yes | no | no | yes |
 | API key with a spend cap | yes | no | no | no |
 
 For every CLI, the container is the real boundary: it has no GitHub token, and only the runner pushes. The limit of a
-plan is known only once a run hits it. The CLI then waits an hour before it is tried again.
+Codex or OpenCode plan is known only once a run hits it. The CLI then waits an hour before it is tried again. agy says when
+its limit ends, so it waits until then. That is read on the server, with the login there: if a runner uses another
+Google account, its usage isn't shown.
 
 The chat and the check whether a comment asks to start work always use Claude Code. So its `version` has to be set and it
 is always in the image, also if another CLI does all the tasks.

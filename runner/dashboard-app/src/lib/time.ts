@@ -25,4 +25,6 @@ export function span(minutes: number): string {
   return hours >= 48 ? `${Math.round(hours / 24)} days` : `${hours} h ${total % 60} min`;
 }
 
+/** In minutes. */
+export const until = (ms: number) => (ms - nowMs()) / 60000;
 export const since = (iso: string) => (nowMs() - new Date(iso).getTime()) / 60000;

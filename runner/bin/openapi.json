@@ -196,7 +196,7 @@
     "/clis/{name}/{action}": {
       "post": {
         "operationId": "cliAction",
-        "summary": "Turn one agent CLI on or off, pause, resume or test it, or clear its cooldown",
+        "summary": "Turn one agent CLI on or off, pause, resume or test it, clear its cooldown, or ask for its usage",
         "x-scope": "owner",
         "parameters": [
           {
@@ -220,7 +220,8 @@
                 "test",
                 "turn-on",
                 "turn-off",
-                "use-config"
+                "use-config",
+                "refresh-usage"
               ]
             }
           }
@@ -3161,7 +3162,39 @@
               "null"
             ],
             "additionalProperties": true,
-            "description": "Its usage limits, as it last reported them."
+            "description": "Its usage limits, as it last reported them. One without `resetsAt` isn't counting yet."
+          },
+          "refresh": {
+            "type": "string",
+            "enum": [
+              "call",
+              "free",
+              "none"
+            ],
+            "description": "What refresh-usage does for it: one small call of its model, or nothing that counts. none: it can't say how much is used."
+          },
+          "usage_check": {
+            "type": [
+              "object",
+              "null"
+            ],
+            "properties": {
+              "asked_at": {
+                "type": "string"
+              },
+              "error": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              }
+            },
+            "required": [
+              "asked_at",
+              "error"
+            ],
+            "additionalProperties": false,
+            "description": "The last refresh-usage: it is under way while `error` is null, and null once there is a newer reading."
           },
           "tests": {
             "type": "array",
@@ -3187,6 +3220,8 @@
           "cap",
           "spent",
           "limits",
+          "refresh",
+          "usage_check",
           "tests"
         ],
         "additionalProperties": false

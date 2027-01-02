@@ -23,11 +23,12 @@ import re
 import shutil
 import stat
 import tempfile
+import time
 from collections.abc import Iterator
 from pathlib import Path
 
 from . import server
-from .base import Cli, LoginError, ServerDown
+from .base import LOGIN_WAIT_S, Cli, LoginError, ServerDown
 
 log = logging.getLogger("queue")
 MAX_LOGIN = 1_000_000  # bytes
@@ -117,7 +118,7 @@ class HomeCli(Cli):
         return "session" if LIMIT.search(text or "") else None
 
     @contextlib.contextmanager
-    def ready(self, secrets: Path, cfgdir: Path) -> Iterator[None]:
+    def ready(self, secrets: Path, cfgdir: Path, wait_s: float = LOGIN_WAIT_S) -> Iterator[None]:
         own = server.read(cfgdir)
         if own and (down := server.problem(own["url"], now=True)):
             raise ServerDown(f"{self.label}: {down[0]}")
@@ -127,10 +128,15 @@ class HomeCli(Cli):
         folder.mkdir(mode=0o700, parents=True, exist_ok=True)
         lock = os.open(folder / "lock", os.O_RDWR | os.O_CREAT | os.O_CLOEXEC, 0o600)
         try:
-            try:
-                fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
-            except BlockingIOError:
-                raise LoginError(f"another run is using {self.label} here") from None
+            until = time.monotonic() + wait_s
+            while True:
+                try:
+                    fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                    break
+                except BlockingIOError:
+                    if time.monotonic() >= until:
+                        raise LoginError(f"another run is using {self.label} here") from None
+                    time.sleep(0.5)
             home = folder / "home"
             self._finish(secrets)  # after a run that was cut off with the server
             if os.path.lexists(home):  # never start with what an agent left there

@@ -100,15 +100,15 @@ export function runnerButtons(s: Status): {action: RunnerAction; text: string; p
   ];
 }
 
-/** A CLI's usage limits. `seen`: when it reported them. `reset`: that was before its last reset, so how much is
- * used now isn't known. */
+/** A CLI's usage limits. `resets`: 0 if it isn't counting yet. `seen`: when it reported them. `reset`: that was before its
+ * last reset, so how much is used now isn't known. */
 export function usageLimits(limits: Status["limits"]): {name: string; used: number; resets: number; seen: string; reset: boolean}[] {
   const windows = (limits?.unifiedWindows ?? {}) as Record<string, {utilization?: unknown; resetsAt?: unknown; at?: unknown} | undefined>;
   return ([["five_hour", "5-hour limit"], ["seven_day", "Weekly limit"]] as const).flatMap(([key, name]) => {
     const {utilization, resetsAt, at} = windows[key] ?? {};
-    if (typeof utilization !== "number" || typeof resetsAt !== "number") return [];
-    return [{name, used: Math.round(utilization * 100), resets: resetsAt * 1000, seen: typeof at === "string" ? at : "",
-      reset: resetsAt * 1000 <= nowMs()}];
+    if (typeof utilization !== "number") return [];
+    const resets = typeof resetsAt === "number" ? resetsAt * 1000 : 0;
+    return [{name, used: Math.round(utilization * 100), resets, seen: typeof at === "string" ? at : "", reset: resets > 0 && resets <= nowMs()}];
   });
 }
 
