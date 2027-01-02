@@ -663,8 +663,7 @@ class Dashboard:
 
     def retry_helpers(self, now: dt.datetime) -> None:
         """Start the service again while a request waits: starting it does nothing when it is just about to exit."""
-        check = self.usage_check(now)
-        if check and not check["error"]:
+        if any((check := self.usage_check(now, name)) and not check["error"] for name in clis.CLIS):
             self.start_helper(CHAT_SERVICE)
         try:
             desk = self.desk()
@@ -748,18 +747,31 @@ class Dashboard:
         rest = "Only this task runs" if self.probe.stopped(now) else "Besides it, only work on open PRs runs"
         return f" A run is starting. {rest}; the queue stays paused."
 
-    def usage_check(self, now: dt.datetime) -> dict | None:
-        return R.usage_check(self.probe.read_json(R.USAGE_CHECK_FILE, None), now)
+    def usage_check(self, now: dt.datetime, name: str = clis.DEFAULT, limits: dict | None = None) -> dict | None:
+        """The last Refresh of a CLI's usage. Without a failure that is older than `limits`, its newest reading."""
+        check = R.usage_check(self.probe.read_json(self.probe.state_file(R.USAGE_CHECK_FILE, name), None), now)
+        seen, asked = (R.parse_time((d or {}).get(k)) for d, k in ((limits, "at"), (check, "asked_at")))
+        return None if check and check["error"] and seen and asked and seen > asked else check
 
-    def refresh_usage(self, now: dt.datetime) -> str:
-        """Ask for a Claude call that reports the limits. The chat service makes it, as this process never starts Claude.
-        It is no task, so a pause doesn't hold it back."""
-        if not self.probe.setup(clis.DEFAULT).enabled:
-            raise T.Refused("Claude is off.", 409)
-        check = self.usage_check(now)
+    @staticmethod
+    def refreshes(name: str) -> str:
+        """What Refresh does for a CLI's usage: one small `call` of its model, or it is `free`, or there is `none`."""
+        return "call" if name == clis.DEFAULT else "free" if clis.CLIS[name].usage_command() else "none"
+
+    def refresh_usage(self, now: dt.datetime, name: str = clis.DEFAULT) -> str:
+        """Ask a CLI for its limits. The chat service does it, as this process never starts one. It is no task, so it also
+        works while the queue is paused, or this CLI is off."""
+        label, setup = clis.CLIS[name].label, self.probe.setup(name)
+        if self.refreshes(name) == "none" or setup.server:
+            raise T.Refused(f"{label} doesn't say how much is used.", 409)
+        if name != clis.DEFAULT and not setup.version:
+            raise T.Refused(f"{label} isn't in the agent's image: set its `version` in config.toml.", 409)
+        if not self.probe.logged_in(name):
+            raise T.Refused(f"{label} has no login on this server.", 409)
+        check = self.usage_check(now, name)
         if check and not check["error"]:
             raise T.Refused("The usage is being checked already.", 409)
-        path = self.state / R.USAGE_CHECK_FILE
+        path = self.state / self.probe.state_file(R.USAGE_CHECK_FILE, name)
         path.write_text(json.dumps({"asked_at": now.isoformat()}))
         try:
             self.start_service(CHAT_SERVICE)
@@ -850,6 +862,7 @@ class Dashboard:
         for name in sorted((n for n in found if n in clis.CLIS), key=lambda n: usable.index(n) if n in usable else 99):
             setup, left = found[name], self.probe.budget(name, now)
             state, until, reason = self.cli_state(name, now)
+            used = limits if name == clis.DEFAULT else self.probe.limits_of(name)
             out.append(
                 {
                     "name": name,
@@ -866,7 +879,9 @@ class Dashboard:
                     "version": setup.version,
                     "cap": None if left is None else setup.cap,
                     "spent": None if left is None else round(setup.cap - left, 2),
-                    "limits": limits if name == clis.DEFAULT else self.probe.limits_of(name),
+                    "limits": used,
+                    "refresh": "none" if setup.server else self.refreshes(name),
+                    "usage_check": self.usage_check(now, name, used),
                     "tests": self.cli_tests(name, now),
                 }
             )
@@ -952,6 +967,8 @@ class Dashboard:
             return "Cooldown cleared. If the limit still applies, the next task sets it again."
         if action == "test":
             return self.test_cli(name, now)
+        if action == "refresh_usage":
+            return self.refresh_usage(now, name)
         if action in SWITCH_ACTIONS:
             return self.switch_cli(name, SWITCH_ACTIONS[action])
         raise ValueError(action)
@@ -1062,10 +1079,7 @@ class Dashboard:
             mode = "idle"
         version, head = ui.get("version") or {}, self.checkout()
         tasks = self.tasks_home(ui, now)
-        limits, check = self.usage(ui, task, now), self.usage_check(now)
-        seen, asked = (R.parse_time((d or {}).get(k)) for d, k in ((limits, "at"), (check, "asked_at")))
-        if check and check["error"] and seen and asked and seen > asked:
-            check = None  # a later run has reported them: the failure is old news
+        limits = self.usage(ui, task, now)
         try:
             last_pull = (self.state / R.LAST_PULL_FILE).read_text().strip()
         except OSError:
@@ -1095,7 +1109,7 @@ class Dashboard:
                 "clis": self.clis(limits, now),
                 "runners": self.runners(),
                 "runner_order_set": bool(self.probe.own_order()),
-                "usage_check": check,
+                "usage_check": self.usage_check(now, limits=limits),
                 "version": {
                     **(version or head),
                     "waiting": head if version.get("sha") and head["sha"] != version["sha"] else None,

@@ -33,7 +33,8 @@
         - `mcp-servers.json` and `mcp-status.json`: the [MCP servers](../guides/mcp-servers.md) without their secret values, and how
             each one started last time; `mcp-pauses.json`: which built-in ones are at their usage limit, and until when
             they are left out;
-        - `usage-check.json`: a **Refresh** of the Claude usage that is under way or failed;
+        - `usage-check.json`, `usage-check-<cli>.json`: a **Refresh usage** that is under way or failed;
+        - `limits-<cli>.json`: how much of the plan of a CLI other than Claude is used, as it last said;
         - `usage.json`: the rate limits, if they can be captured (S2).
 
 Useful one-liners:

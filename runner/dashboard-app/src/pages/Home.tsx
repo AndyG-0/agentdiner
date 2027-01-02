@@ -3,9 +3,10 @@ import {Link} from "react-router";
 import {type Schemas, request} from "../api/client";
 import {useStatus} from "../api/queries";
 import {Activity} from "../components/Activity";
-import {Count, Effort, Limits, List, Note, Tone} from "../components/bits";
+import {Count, Effort, List, Note, Tone} from "../components/bits";
 import {PrItem, QueueItem, RunItem, TaskItem} from "../components/items";
 import {SafeLink} from "../components/SafeLink";
+import {Usage} from "../components/Usage";
 import {useSend, useTitle} from "../lib/hooks";
 import {describe, madeWith, runnerButtons, runnerName, runnerState, usageLimits} from "../lib/labels";
 import {clock} from "../lib/time";
@@ -39,6 +40,8 @@ export function Home() {
   ));
   const needs = [...broken, ...waiting, ...prs("need")];
   const unread = s.tasks?.unread ?? [], queue = s.queue ?? [], ready = prs("ready"), testing = prs("testing");
+  // One that is off too: you may be using that plan elsewhere.
+  const plans = s.clis.filter((c) => usageLimits(c.limits).length > 0 || (c.refresh !== "none" && c.state !== "off"));
   return (
     <>
       <RunnerState status={s} />
@@ -72,7 +75,10 @@ export function Home() {
           <List items={s.recent.map((r) => <RunItem key={r.log} run={r} />)} empty="No finished tasks recorded yet." />
         </Part>
         {testing.length > 0 && <Part title="Still testing" count={testing.length}><List items={testing} limit={Infinity} /></Part>}
-        {s.clis.some((c) => c.name === "claude" && c.state !== "off") && <Usage status={s} />}
+        {plans.length > 0 && <Part title="Usage">
+          {plans.map((c) => <Usage key={c.name} cli={c} named />)}
+          <p><Link to="/metrics">Metrics</Link></p>
+        </Part>}
         <Version version={s.version} />
       </div>
     </>
@@ -94,29 +100,6 @@ function RunnerState({status: s}: {status: Schemas["Status"]}) {
       </div>
       <Note said={said} />
     </section>
-  );
-}
-
-function Usage({status: s}: {status: Schemas["Status"]}) {
-  const {busy, said, send} = useSend();
-  const limits = usageLimits(s.limits), check = s.usage_check, checking = Boolean(check && !check.error);
-  const failed = said.bad ? said.text : check?.error ?? "";
-  return (
-    <Part title="Claude usage">
-      {limits.length ? <Limits limits={s.limits} /> : <p className="quiet">No reading yet.</p>}
-      <p className="quiet">
-        From Claude runs on this server. Use elsewhere shows after the next run or a refresh. A refresh is one tiny Claude
-        call, and it starts a 5-hour session if none is active.
-      </p>
-      <div className="bar">
-        <button type="button" disabled={busy || checking}
-          onClick={() => void send(() => request("post", "/runner/{action}", {params: {action: "refresh-usage"}}))}>
-          {checking ? "Checking…" : "Refresh"}
-        </button>
-      </div>
-      <Note said={{text: failed && !checking ? `Not refreshed. ${failed}` : "", bad: true}} />
-      <p><Link to="/metrics">Metrics</Link></p>
-    </Part>
   );
 }
 

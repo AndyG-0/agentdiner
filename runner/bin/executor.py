@@ -39,6 +39,8 @@ OFFLINE_NOTE = (
 EGRESS_ASKS_EVERY_S = 2  # how soon a refused address is on the task's page, and what the owner allows at the gate
 PAGES_EVERY_S = 0.1  # how soon the gate knows which page the reader is about to fetch: the request is already waiting
 
+USAGE_TIMEOUT_S = 60  # for LocalExecutor.read_usage(): it holds the CLI's login meanwhile
+
 
 class ExecutorError(RuntimeError):
     """A job can't run here. The text says why."""
@@ -258,6 +260,21 @@ class LocalExecutor:
 
     def remove(self, name: str) -> None:
         subprocess.run(["podman", "rm", "-f", name], capture_output=True, env=self.env())
+
+    def read_usage(
+        self, cli: clis.Cli, name: str, image: str, limits: Limits, egress: Egress | None, cfg: Path
+    ) -> tuple[int | None, str, str, bool]:
+        """What cli.usage_command() prints, as run_container() returns it. Errors as in run_agent(); a LoginError also if
+        a run has the login now."""
+        cmd = [
+            *self.podman_base(name, limits),
+            *cli.login_args(self.secrets),
+            *cli.env_args(),
+            *("--workdir", "/tmp", image),
+            *cli.usage_command(),
+        ]
+        with self.gate(name, image, egress, cli) as net, cli.ready(self.secrets, cfg, wait_s=0):
+            return self.run_container(with_options(cmd, net.options), name, USAGE_TIMEOUT_S)
 
     def run_container(
         self, cmd: list[str], name: str, timeout_s: float, stdin: str | None = None

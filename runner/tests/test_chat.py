@@ -406,6 +406,39 @@ class UsageCheck(Lane):
         with self.assertLogs(R.log, "ERROR"):
             self.assertEqual((self.left() or {})["error"], "no podman")
 
+    def test_agy_reads_it_without_a_model(self) -> None:
+        reset = R.utcnow() + dt.timedelta(hours=2)
+        bucket = {"id": "gemini-5h", "remaining_fraction": 0, "reset_time": reset.isoformat()}
+        out = json.dumps({"command": {"data": {"groups": [{"buckets": [bucket]}]}}})
+        cmds: list[list] = []
+
+        def run_container(cmd: list, name: str, timeout: float, stdin: str | None = None) -> tuple:
+            cmds.append(cmd)
+            return 0, out, "", False
+
+        self.r.local.run_container = run_container
+        self.r.cfg = {**self.r.cfg, "cli": {"agy": {"version": "1.6.7", "model": "gemini-x"}}}
+        asked = self.r.state / "usage-check-agy.json"
+        asked.write_text(json.dumps({"asked_at": R.utcnow().isoformat()}))
+        self.left()
+        self.assertIn("login", self.r.read_json(asked.name, {})["error"])
+        folder = self.r.secrets / "agy"
+        folder.mkdir(parents=True, exist_ok=True)
+        (folder / "login.json").write_text('{"token": "one"}')
+        asked.write_text(json.dumps({"asked_at": R.utcnow().isoformat()}))
+        self.left()
+        self.assertFalse(asked.exists())
+        self.assertEqual(([c[-3:] for c in cmds], self.checks), ([["agy", "usage", "--json"]], []))
+        five = self.r.limits_of("agy")["unifiedWindows"]["five_hour"]
+        self.assertEqual((five["utilization"], five["resetsAt"]), (1, int(reset.timestamp())))
+        self.assertIn("at", five)
+        self.r.set_cooldown("session", R.utcnow(), "agy")  # ends with the limit, and not after an hour
+        until = dt.datetime.fromisoformat(self.r.read_json("cooldown-agy.json", {})["until"])
+        self.assertGreaterEqual(until, reset.replace(microsecond=0))
+        with open(folder / "lock", "w") as lock:
+            fcntl.flock(lock, fcntl.LOCK_EX)
+            self.assertIn("another run", self.r.read_usage("agy"))
+
     def test_an_old_request_is_dropped(self) -> None:
         self.ask(R.USAGE_CHECK_MAX_MIN + 1)
         self.left()

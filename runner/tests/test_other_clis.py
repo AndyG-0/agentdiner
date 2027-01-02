@@ -10,6 +10,7 @@ import os
 import shutil
 import sys
 import tempfile
+import threading
 import tomllib
 import unittest
 from pathlib import Path
@@ -58,12 +59,65 @@ class Others(unittest.TestCase):
         if servers:
             cli.mcp_files(self.cfg, servers)
 
-    def run_(self, cli):
+    def run_(self, cli, **how):
         self.settings(cli)
-        return cli.ready(self.secrets, self.cfg)
+        return cli.ready(self.secrets, self.cfg, **how)
 
     def home(self, cli) -> Path:
         return self.secrets / cli.name / "home"
+
+
+class Usage(unittest.TestCase):
+    """What `agy usage --json` of 1.6.7 prints."""
+
+    OUT = json.dumps(
+        {
+            "status": "SUCCESS",
+            "command": {
+                "name": "usage",
+                "data": {
+                    "groups": [
+                        {
+                            "name": "Gemini Models",
+                            "buckets": [
+                                {
+                                    "id": "gemini-weekly",
+                                    "remaining_fraction": 0.75,
+                                    "reset_time": "2027-01-08T22:49:05Z",
+                                },
+                                {"id": "gemini-5h", "remaining_fraction": 0, "reset_time": "2027-01-02T03:49:05Z"},
+                            ],
+                        },
+                        {
+                            "name": "Claude and GPT models",
+                            "buckets": [
+                                {"id": "3p-weekly", "remaining_fraction": 1},
+                                {"id": "3p-5h", "remaining_fraction": 1},
+                            ],
+                        },
+                    ]
+                },
+            },
+        }
+    )
+
+    def test_by_model(self) -> None:
+        agy = clis.get("agy")
+        self.assertEqual(
+            agy.usage(self.OUT, "gemini-x-high"),
+            {
+                "unifiedWindows": {
+                    "five_hour": {"utilization": 1, "resetsAt": 1798861745},
+                    "seven_day": {"utilization": 0.25, "resetsAt": 1799448545},
+                }
+            },
+        )
+        unused = {"five_hour": {"utilization": 0}, "seven_day": {"utilization": 0}}
+        self.assertEqual(agy.usage(self.OUT, "claude-x"), {"unifiedWindows": unused})
+
+    def test_anything_else(self) -> None:
+        for out in ("", "Error: not signed in", "[]", "{}", '{"command": {"data": {"groups": [1, {"buckets": [2]}]}}}'):
+            self.assertEqual(clis.get("agy").usage(out, "gemini-x"), {}, out)
 
 
 class Transcripts(Others):
@@ -244,8 +298,13 @@ class Login(Others):
         for cli in self.each():
             with open(self.secrets / cli.name / "lock", "w") as lock:
                 fcntl.flock(lock, fcntl.LOCK_EX)
-                with self.assertRaisesRegex(clis.LoginError, "another run"), self.run_(cli):
+                with self.assertRaisesRegex(clis.LoginError, "another run"), self.run_(cli, wait_s=0):
                     pass
+                timer = threading.Timer(0.2, fcntl.flock, (lock, fcntl.LOCK_UN))  # a usage reading that ends
+                timer.start()
+                with self.run_(cli):
+                    pass
+                timer.join()
             with self.run_(cli):
                 pass
 

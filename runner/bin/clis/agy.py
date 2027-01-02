@@ -8,6 +8,7 @@ ones that a repo brings along.
 
 from __future__ import annotations
 
+import datetime as dt
 import json
 import re
 from pathlib import Path
@@ -101,6 +102,28 @@ class Agy(HomeCli):
             *("agy", "-p", "", "--input-format", "stream-json", "--output-format", "stream-json", "--no-server"),
             *("--dangerously-skip-permissions", "--model", run.model),
         ]
+
+    def usage_command(self) -> list[str]:
+        return ["agy", "usage", "--json"]
+
+    def usage(self, out: str, model: str) -> dict:
+        """Google counts its own models apart from the others: `gemini-5h` and `gemini-weekly`, or `3p-…`."""
+        data = table(table(parsed(out).get("command")).get("data"))
+        groups = [table(g).get("buckets") for g in data.get("groups") or []]
+        buckets = {str(table(b).get("id")): table(b) for g in groups if isinstance(g, list) for b in g}
+        whose, windows = "gemini" if model.startswith("gemini") else "3p", {}
+        for ending, name in (("5h", "five_hour"), ("weekly", "seven_day")):
+            bucket = buckets.get(f"{whose}-{ending}", {})
+            left = bucket.get("remaining_fraction")
+            if not isinstance(left, int | float):
+                continue
+            windows[name] = {"utilization": round(1 - left, 4)}
+            try:
+                resets = dt.datetime.fromisoformat(str(bucket.get("reset_time")))
+                windows[name]["resetsAt"] = int(resets.timestamp())
+            except ValueError:
+                pass  # nothing is used yet
+        return {"unifiedWindows": windows} if windows else {}
 
     def messages(self, line: str | bytes, words: tuple[str, ...] = ()) -> list[dict]:
         msg = parsed(line)

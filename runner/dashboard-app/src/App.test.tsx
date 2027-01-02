@@ -59,37 +59,50 @@ describe("signed in", () => {
 
   test("Claude usage says how old each number is", async () => {
     const now = Date.now(), ago = (min: number) => new Date(now - min * 60_000).toISOString();
-    serve({"GET /status": status({now: new Date(now).toISOString(), limits: {unifiedWindows: {
+    serve({"GET /status": status({now: new Date(now).toISOString(), clis: [cli({state: "off", limits: {unifiedWindows: {
       five_hour: {utilization: 0.42, resetsAt: now / 1000 + 3600, at: ago(12)},
       seven_day: {utilization: 0.9, resetsAt: now / 1000 - 60, at: ago(90)}, // has reset since
-    }}})});
+    }}})]})});
     open("#/");
     expect(await screen.findByText("5-hour limit: 42%")).toBeTruthy();
+    expect(screen.getByText(/^(1 h 0|60) min left$/)).toBeTruthy();
     expect(screen.getByText(/^resets .*, seen 12 min ago$/)).toBeTruthy();
-    expect(screen.getByText(/^From Claude runs on this server\./)).toBeTruthy();
+    expect(screen.getByRole("heading", {name: "Claude Off"})).toBeTruthy(); // the plan may be in use elsewhere
     expect(screen.getByText(/^Weekly limit: reset at .*, no reading since$/)).toBeTruthy();
     expect(screen.queryByText(/90%/)).toBeNull();
   });
 
-  test("Refresh asks for the Claude usage, and says when that failed", async () => {
+  test("Usage shows each plan, and only what a CLI can say", async () => {
+    const unused = {unifiedWindows: {five_hour: {utilization: 0}, seven_day: {utilization: 0.25, resetsAt: Date.now() / 1000 + 3 * 86_400}}};
+    serve({"GET /status": status({clis: [cli({name: "agy", label: "Antigravity", refresh: "free", limits: unused}),
+      cli({name: "opencode", label: "OpenCode", refresh: "none"}), cli({name: "codex", label: "Codex", state: "off"})]})});
+    open("#/");
+    const agy = within(await screen.findByRole("group", {name: "Antigravity usage"}));
+    expect(agy.getByText("not started")).toBeTruthy();
+    expect(agy.getByText("3 days left")).toBeTruthy();
+    expect(agy.getByText(/A refresh uses nothing of the plan\.$/)).toBeTruthy();
+    expect(screen.getAllByRole("group", {name: /usage$/})).toHaveLength(1);
+  });
+
+  test("Refresh asks for a CLI's usage, and says when that failed", async () => {
     const asked_at = new Date().toISOString();
     const server = serve({
       "GET /status": status(),
-      "POST /runner/refresh-usage": () => {
-        server.routes["GET /status"] = status({usage_check: {asked_at, error: null}});
+      "POST /clis/claude/refresh-usage": () => {
+        server.routes["GET /status"] = status({clis: [cli({usage_check: {asked_at, error: null}})]});
         return {data: {message: "Checking the usage."}};
       },
     });
     open("#/");
-    expect(await screen.findByText("No reading yet.")).toBeTruthy();
-    await userEvent.click(await button("Refresh"));
-    expect((await button("Checking…") as HTMLButtonElement).disabled).toBe(true);
-    expect(server.posts().map((p) => p.path)).toEqual(["/runner/refresh-usage"]);
+    expect(await screen.findByText("No usage reading yet.")).toBeTruthy();
+    await userEvent.click(await button("Refresh the Claude usage"));
+    expect((await screen.findByText("Checking…") as HTMLButtonElement).disabled).toBe(true);
+    expect(server.posts().map((p) => p.path)).toEqual(["/clis/claude/refresh-usage"]);
     cleanup();
-    server.routes["GET /status"] = status({usage_check: {asked_at, error: "Claude didn't answer in time."}});
+    server.routes["GET /status"] = status({clis: [cli({usage_check: {asked_at, error: "Claude didn't answer in time."}})]});
     open("#/");
     expect(await screen.findByText("Not refreshed. Claude didn't answer in time.")).toBeTruthy();
-    expect((await button("Refresh") as HTMLButtonElement).disabled).toBe(false);
+    expect((await button("Refresh the Claude usage") as HTMLButtonElement).disabled).toBe(false);
   });
 
   test("the runner's buttons say what happened", async () => {

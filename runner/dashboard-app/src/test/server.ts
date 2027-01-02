@@ -32,7 +32,7 @@ const AT = "2026-01-05T10:00:00+00:00";
 
 export const cli = (some: Partial<Schemas["Cli"]> = {}): Schemas["Cli"] => ({
   name: "claude", label: "Claude", tested: true, state: "ready", until: "", reason: "", switched: false, work: null, note: "", auth: "subscription", model: "opus", version: "2.1.348",
-  cap: null, spent: null, limits: null, tests: [], ...some,
+  cap: null, spent: null, limits: null, refresh: "call", usage_check: null, tests: [], ...some,
 });
 
 export const status = (some: Partial<Schemas["Status"]> = {}): Schemas["Status"] => ({

@@ -41,6 +41,9 @@ if TYPE_CHECKING:
     from .routing import Setup
 
 OVER_BUDGET = "error_max_budget_usd"  # a result's subtype: it stopped at Launch.budget
+LOGIN_WAIT_S = (
+    90  # longer than usage_command() may take (USAGE_TIMEOUT_S in executor.py): a task must not fail over that
+)
 
 
 class LoginError(RuntimeError):
@@ -138,9 +141,10 @@ class Cli:
         return []
 
     @contextlib.contextmanager
-    def ready(self, secrets: Path, cfgdir: Path) -> Iterator[None]:
+    def ready(self, secrets: Path, cfgdir: Path, wait_s: float = LOGIN_WAIT_S) -> Iterator[None]:
         """Around the run: what login_args() mounts has to exist meanwhile. LoginError if it can't. For a run on the owner's
-        own model server, /cfg has its settings (server.read()), and there is no login."""
+        own model server, /cfg has its settings (server.read()), and there is no login. `wait_s`: how long to wait for
+        another run that has the login, if two can't share it."""
         yield
 
     def home_args(self, home: Path, at: str) -> list[str]:
@@ -179,6 +183,15 @@ class Cli:
 
     def ask_command(self, ask: Ask) -> list[str]:
         raise NotImplementedError
+
+    def usage_command(self) -> list[str]:
+        """Prints how much of the plan is used, without asking a model. [] if the CLI has no such command."""
+        return []
+
+    def usage(self, out: str, model: str) -> dict:
+        """What usage_command() printed, as a rate_limit_event's info. {} if it isn't that. `model`: the one that runs
+        here, for a plan that counts models apart. A limit that isn't counting yet has no `resetsAt`."""
+        return {}
 
     # ---- what it printed -----------------------------------------------------------------------------
     def messages(self, line: str | bytes, words: tuple[str, ...] = ()) -> list[dict]:

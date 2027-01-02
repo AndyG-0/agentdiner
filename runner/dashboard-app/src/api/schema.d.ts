@@ -98,7 +98,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Turn one agent CLI on or off, pause, resume or test it, or clear its cooldown */
+        /** Turn one agent CLI on or off, pause, resume or test it, clear its cooldown, or ask for its usage */
         post: operations["cliAction"];
         delete?: never;
         options?: never;
@@ -864,9 +864,19 @@ export interface components {
             cap: number | null;
             /** @description Of the cap, today (UTC). */
             spent: number | null;
-            /** @description Its usage limits, as it last reported them. */
+            /** @description Its usage limits, as it last reported them. One without `resetsAt` isn't counting yet. */
             limits: {
                 [key: string]: unknown;
+            } | null;
+            /**
+             * @description What refresh-usage does for it: one small call of its model, or nothing that counts. none: it can't say how much is used.
+             * @enum {string}
+             */
+            refresh: "call" | "free" | "none";
+            /** @description The last refresh-usage: it is under way while `error` is null, and null once there is a newer reading. */
+            usage_check: {
+                asked_at: string;
+                error: string | null;
             } | null;
             /** @description What came of its last test on each runner. */
             tests: components["schemas"]["CliTest"][];
@@ -1700,7 +1710,7 @@ export interface operations {
             header?: never;
             path: {
                 name: string;
-                action: "pause" | "resume" | "clear-cooldown" | "test" | "turn-on" | "turn-off" | "use-config";
+                action: "pause" | "resume" | "clear-cooldown" | "test" | "turn-on" | "turn-off" | "use-config" | "refresh-usage";
             };
             cookie?: never;
         };

@@ -22,7 +22,7 @@ the password (this signs every device out and ends all [API tokens](../reference
 | Pause / Stop everything / Resume | Creates or removes `/srv/claude-runner/PAUSE`. [Pause](pausing.md#what-a-pause-still-does) still finishes open PRs. The current task finishes first. A `PAUSE` file in your queue repo is shown, but only you can remove it, on GitHub. |
 | Check for work | Starts `agentdiner.service` instead of waiting for the timer. The burn window still applies. Not shown while everything is stopped. |
 | Burn this session / Stop burn | Runs tasks until the current Claude session resets, [whatever the pause and the window say](pausing.md#burning-one-session). |
-| Refresh (under Claude usage) | Makes one tiny Claude call on the server that reports both limits, even while paused. It starts a 5-hour session if none is active. |
+| Refresh usage (under Usage, and in Settings under Agent CLIs) | Reads how much of that CLI's plan is used and when it resets, even while it is paused or off. For Claude this is one tiny call, which starts a 5-hour session if none is active. For Antigravity it uses nothing of the plan. |
 | Clear cooldown | Ends the cooldown of every CLI by deleting its file, such as `state/cooldown.json` for Claude. If a CLI is still at its limit, the next task sets it again. |
 | Turn on / Turn off / Use config.toml (Settings, under Agent CLIs) | Says which CLIs get work, [on all runners](add-a-cli.md#turning-a-cli-on-or-off), without a change to `config.toml`. |
 | Pause / Resume / Clear cooldown (Settings, under Agent CLIs) | The same for [one CLI](../reference/agent-clis.md). The others go on. |

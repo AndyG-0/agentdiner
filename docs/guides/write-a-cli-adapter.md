@@ -38,6 +38,7 @@ from `Cli`, as `claude.py` does.
 | How does it get the owner's rules and MCP servers? | `home_files()` turns what is in `/cfg` into its own settings |
 | What did it print? | `messages()` turns each line into the common form |
 | Did it reach a limit, or has the login ended? | `usage_limit()`, `login_over`; `stuck()` with `watched` if it waits for the limit to end |
+| Can it say how much of the plan is used? | `usage_command()`, which mustn't ask a model, and `usage()` for what that prints |
 | Can it use the owner's own model server? | `"server"` in `can`, settings from `server.read()`, and `no_server()` |
 
 Some rules for it:
