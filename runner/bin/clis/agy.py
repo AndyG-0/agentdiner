@@ -22,14 +22,15 @@ MAX_PROMPT = 100_000  # bytes
 class Agy(HomeCli):
     name = "agy"
     label = "Antigravity"
-    # Seen with 1.6.7, which gives no answer without www.googleapis.com (it looks up the account there). It also asks for
-    # play.googleapis.com and lh3.googleusercontent.com, but works without. The last one is where Google renews a login.
+    # Seen with 1.6.7, which gives no answer without www.googleapis.com (it looks up the account there). The last one is
+    # where Google renews a login.
     hosts = (
         "daily-cloudcode-pa.googleapis.com",
         "aicode.googleapis.com",
         "www.googleapis.com",
         "oauth2.googleapis.com",
     )
+    unneeded = ("play.googleapis.com", "lh3.googleusercontent.com")  # 1.6.7 answers and finishes tasks without them
     secret_env = ("GEMINI_API_KEY", "GOOGLE_API_KEY")
     can = frozenset()
     at = "/home/node/.gemini"

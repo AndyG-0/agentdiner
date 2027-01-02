@@ -4237,13 +4237,15 @@ class StartOver(Exception):
 class TaskOwner:
     """What the owner decides on a task's page while a run for it goes on: executor.Owner. Best effort."""
 
-    def __init__(self, runner: Runner, number: int):
+    def __init__(self, runner: Runner, number: int, unneeded: tuple[str, ...] = ()):
         self.runner, self.number = runner, number
+        self.unneeded = unneeded  # hosts that the run's CLI works without: not worth a question
 
     def allowed(self) -> list[str]:
         return self.runner.allowed_rules(self.number)
 
     def refused(self, asks: list) -> bool:
+        asks = [a for a in asks if a.private or a.address not in self.unneeded]
         try:
             self.runner.tasks.note_refused(self.number, [(a.address, a.private, a.urls) for a in asks])
         except Exception as e:  # noqa: BLE001
@@ -7477,14 +7479,17 @@ class Runner:
             pages=pages,
         )
 
-    def task_owner(self, number: int) -> TaskOwner | None:
-        return TaskOwner(self, number) if number else None
+    def task_owner(self, number: int, cli=None) -> TaskOwner | None:
+        return TaskOwner(self, number, cli.unneeded if cli else ()) if number else None
 
-    def note_egress(self, net, logdir: Path, repo: str | None, record: str = "egress.json") -> None:
-        """Keep what a container's gate saw, in this file of its log folder and for the Metrics page."""
+    def note_egress(self, net, logdir: Path, repo: str | None, record: str = "egress.json", cli=None) -> None:
+        """Keep what a container's gate saw, in this file of its log folder and for the Metrics page. That one leaves out what
+        `cli`, if it ran there, works without."""
         if net.seen is not None:
             (logdir / record).write_text(json.dumps(net.seen, indent=1) + "\n")
-            self.note_hosts(logdir, record, repo, net.seen)
+            import egress
+
+            self.note_hosts(logdir, record, repo, egress.worth_showing(net.seen, cli.unneeded if cli else ()))
 
     def task_number(self, task: Task) -> int:
         """The task on this server that a run is for: what the owner allows there counts for it. 0 if there is none."""
@@ -7797,7 +7802,7 @@ class Runner:
         try:
             if flag and flag.parent.is_dir():
                 flag.touch()  # the previewer defers image builds while the agent runs (one heavy job at a time)
-            done = where.run_agent(job, folders, logdir / STREAM_FILE, self.task_owner(number))
+            done = where.run_agent(job, folders, logdir / STREAM_FILE, self.task_owner(number, cli))
         except load_remote().RunnerLost as e:
             log.warning("%s: %s", task.id, e)
             task.lost = str(e)
@@ -7814,7 +7819,7 @@ class Runner:
             if flag:
                 flag.unlink(missing_ok=True)
         err = done.err
-        self.note_egress(done.egress, logdir, task.repo)
+        self.note_egress(done.egress, logdir, task.repo, cli=cli)
         self.note_mcp(mcp, logdir / STREAM_FILE, read_at)
         out, limits = cli.last_result(logdir / STREAM_FILE, task.model)
         if limits and cli.name == load_clis().DEFAULT:
@@ -10900,7 +10905,7 @@ class Runner:
                 )
         except X.ExecutorError as e:
             raise RunnerError(str(e)) from e
-        self.note_egress(net, logdir, repo)
+        self.note_egress(net, logdir, repo, cli=cli)
         self.note_mcp(mcp, logdir / STREAM_FILE, read_at)
         out, _ = cli.last_result(logdir / STREAM_FILE)
         (logdir / "claude.json").write_text(out)

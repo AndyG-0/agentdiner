@@ -30,6 +30,7 @@ from `Cli`, as `claude.py` does.
 |---|---|
 | What is it called, and what can it do? | `name`, `label`, `tested` (leave it `False`), `can` |
 | Which hosts does it need? | `hosts`, or `reaches()` if that depends on the settings |
+| Which hosts does it ask for, but works without? | `unneeded`: they stay refused, and the owner isn't asked about them |
 | What is missing on this machine, and how is it fixed? | `problem()`. `HomeCli` answers it from `wrong()` and `login_help()` |
 | Where is its login, and how is one made? | `at`, `login_at`, `login_command`, `wrong()`, `account()` |
 | Which environment variables hold a login? | `secret_env`: they are never passed on |

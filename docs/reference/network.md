@@ -69,6 +69,10 @@ it.
 - **What it saw** is in `egress.json` in the run's log folder: host, port, how often, whether it is on the list, and
   whether it is on a private network (`lan`). The [Metrics](metrics.md) page adds them up. `runner.log` gets one line per
   run with the addresses that aren't on the list.
+- **What you aren't asked about:** some CLIs ask for addresses that they work without, such as Antigravity for
+  `play.googleapis.com` and `lh3.googleusercontent.com`. They stay refused, but the task's page and the Metrics page leave
+  them out of that CLI's runs. `egress.json` and `runner.log` still have them, so look there if the CLI stops working after
+  an update. If you need one, add it to `[egress] allow` or to `egress` of the repo.
 - **What the proxy can see:** host names only, not what is sent. There are two exceptions: a host that has only rules for
   a part of it, and in a research task every host that isn't on the list. It decrypts the traffic of those, and of no
   others: never that of the AI service, which is always allowed as a whole. Of a request that isn't on the list, it writes
